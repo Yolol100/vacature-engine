@@ -112,15 +112,15 @@ GitHub Actions schedules are **best effort**, not a guaranteed timer: GitHub
 can delay/drop events. As of 2026-11-21, no \`schedule\` events were visible
 for this new workflow even though eight manual runs were recorded and the
 workflow was enabled. The user requested a resilient automatic GitHub scan,
-so the cron was re-registered at minutes **13 / 43 UTC**, with only the
-minute-13 run eligible for the existing free SerpApi 4-hour slot.
+so the cron was re-registered at minutes **14 / 44 UTC**, with only the
+minute-14 run eligible for the existing free SerpApi 4-hour slot.
 
 On an **authorized, logged-in Windows computer** with GitHub CLI already
 authenticated to \`Yolol100\`, optional
 \`automation/windows-fallback/Install-Watchdog.ps1\` installs exactly **one**
 non-elevated Windows user task named
 \`Webactueel Vacature Radar GitHub Fallback\`. It fires every 30 minutes
-starting at the next local **:22 / :52** minute, 9 minutes after the
+starting at the next local **:22 / :52** minute, 8 minutes after the
 native GitHub cron. It skips when a full/deep/scheduled sweep is active, or when
 the actual published \`radar-public-data/latest.json\` is at most 26 minutes old.
 A successful smoke or free-account check **never** proves a new snapshot.

@@ -3,14 +3,14 @@ run-name: "Public radar: ${{ github.event_name == 'schedule' && 'schedule' || in
 
 # Explicitly requested by the account owner on 2026-11-21.
 # Re-registered again on 2026-11-21 after no automatic publication was observed.
-# 13/43 UTC avoids GitHub's high-load start-of-hour window. Native
+# 14/44 UTC avoids GitHub's high-load start-of-hour window. Native
 # scheduling is best effort; Windows watchdog is optional resilience.
 
 # Scan ONLY public job data. No application or private Register data in Actions.
 on:
   schedule:
-    - cron: '13 * * * *'
-    - cron: '43 * * * *'
+    - cron: '14 * * * *'
+    - cron: '44 * * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -115,7 +115,7 @@ jobs:
             exit 0
           fi
           # At most one free Google Jobs search per 4 hours (<=186/month).
-          if [[ "$GITHUB_EVENT_NAME" == "schedule" && "$RADAR_TRIGGER_CRON" == "13 * * * *" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "schedule" && "$RADAR_TRIGGER_CRON" == "14 * * * *" ]]; then
             hour="$(date -u +%H)"
             if (( 10#$hour % 4 == 0 )); then
               export RADAR_GOOGLE_FREE_SLOT=true

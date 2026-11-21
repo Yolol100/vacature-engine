@@ -277,8 +277,8 @@ class FreeDiscoveryTests(unittest.TestCase):
         self.assertNotIn("one_pass_vacancies.py", sync)
         self.assertNotIn("runVacatureRadar", sync)
         browser = (root / ".github/workflows/vacature-public-browser-30m.yml").read_text(encoding="utf-8")
-        self.assertIn("'13 * * * *'", browser)
-        self.assertIn("'43 * * * *'", browser)
+        self.assertIn("'14 * * * *'", browser)
+        self.assertIn("'44 * * * *'", browser)
         self.assertIn("ingestion/scheduled_worker.py", browser)
         self.assertIn("radar-public-data", browser)
         # This extra explicitly authorized public-only route never consumes
