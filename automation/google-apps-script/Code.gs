@@ -1196,6 +1196,18 @@ function radarApplicationMetrics_(register, config) {
   };
 }
 
+// A shared status writer for scheduled and on-demand evidence-only checks.
+function radarUpdateVerificationDashboard_(dashboard, verification, mode) {
+  var v = verification || {};
+  dashboard.getRange('A59:B63').setValues([
+    ['Hercontrole (automatisch/op aanvraag)',String(mode || 'automatisch') + ': ' + String(v.status || 'onbekend')],
+    ['Kandidaten herbeoordeeld (laatste run)',v.updated || 0],
+    ['Officiele pagina-opvragen (laatste run)',v.requests || 0],
+    ['Volledige voorbewijssignalen (nog niet definitief)',v.evidenceReady || 0],
+    ['Bronblokkades (laatste hercontrole)',v.blocked || 0]
+  ]);
+}
+
 function radarUpdateDashboard_(radar, active, run, applicationMetrics) {
   var dashboard = radar.getSheetByName('Dashboard');
   if (!dashboard) return;
@@ -1240,14 +1252,7 @@ function radarUpdateDashboard_(radar, active, run, applicationMetrics) {
       ]);
     }
     if (run.verification) {
-      var v = run.verification;
-      dashboard.getRange('A59:B63').setValues([
-        ['Automatische hercontrole status',v.status],
-        ['Kandidaten herbeoordeeld (laatste run)',v.updated || 0],
-        ['Officiele pagina-opvragen (laatste run)',v.requests || 0],
-        ['Volledige voorbewijssignalen (nog niet definitief)',v.evidenceReady || 0],
-        ['Bronblokkades (laatste hercontrole)',v.blocked || 0]
-      ]);
+      radarUpdateVerificationDashboard_(dashboard,run.verification,'automatisch');
     }
     if (Array.isArray(run.workableHealth)) {
       dashboard.getRange('A50:B51').setValues(run.workableHealth);
@@ -1530,6 +1535,40 @@ function runVacatureRadar(event) {
     };
     props.setProperty('VACATURE_RADAR_LAST_RUN', JSON.stringify(result));
     radarUpdateDashboard_(radar, true, result, radarApplicationMetrics_(register, config));
+    return result;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Explicit owner-requested verification of existing Radar candidates.
+ * Run manually from the EXISTING bound Apps Script project (no new trigger).
+ * One bounded batch per call, preserving all user assessments and application data.
+ * A result is provisional evidence only, never a verified application-ready role.
+ */
+function verifyVacatureRadarOnDemand() {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(2000)) return {status:'busy',updated:0,requests:0};
+  try {
+    var started = Date.now();
+    var register = SpreadsheetApp.openById(VACATURE_RADAR.registerId);
+    var radar = SpreadsheetApp.openById(VACATURE_RADAR.radarId);
+    var config = radarConfig_(register).config;
+    if (String(config.allowed_work_locations || '').trim().toUpperCase() !== 'NL' ||
+        String(config.remote_scope || '').trim().toLowerCase() !== 'worldwide' ||
+        String(config.allowed_listing_languages || '').replace(/\\s/g,'').toLowerCase() !== 'nl,en') {
+      throw new Error('Remote Netherlands or language policy changed; verification disabled');
+    }
+    if ([VACATURE_RADAR.allowedSchedule,VACATURE_RADAR.legacySchedule,
+         'on_demand_chatgpt_only'].indexOf(config.ingestion_schedule) === -1) {
+      return {status:'disabled_by_live_config',updated:0,requests:0};
+    }
+    var result = radarVerifyExistingCandidates_(register,radar,config,started,
+      PropertiesService.getScriptProperties());
+    var dashboard = radar.getSheetByName('Dashboard');
+    if (dashboard) radarUpdateVerificationDashboard_(dashboard,result,'op aanvraag');
+    SpreadsheetApp.flush();
     return result;
   } finally {
     lock.releaseLock();
