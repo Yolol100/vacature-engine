@@ -34,9 +34,8 @@ if ($existing) {
     if ($existing.State -ne 'Ready' -or @($existing.Triggers).Count -ne 1 -or
         $existing.Triggers[0].Repetition.Interval -ne 'PT30M' -or
         $existing.Principal.LogonType -ne 'Interactive' -or
-        -not [string]::Equals($existing.Principal.UserId,
-            ($env:USERDOMAIN + '\' + $env:USERNAME),
-            [System.StringComparison]::OrdinalIgnoreCase)) {
+        $existing.Principal.UserId -notin @(
+            $env:USERNAME, ($env:USERDOMAIN + '\' + $env:USERNAME))) {
         throw 'Unexpected task state, trigger or owner: no upgrade performed'
     }
     if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
