@@ -1086,6 +1086,9 @@ test('automated verification permits only exact official HTTPS roles, never aggr
 
 test('only registered official ATS tenants are allowed for evidence-only page checks', () => {
   const s=load();
+  assert.equal(s.radarVerificationHost_('https://freshteam.com/'),'freshteam.com');
+  assert.equal(s.radarVerificationHost_('https://career2.successfactors.eu/'),'career2.successfactors.eu');
+  assert.equal(s.radarVerificationHost_('https://127.0.0.1/'),'');
   const active=[
     {id:'freshteam-ats',type:'ats',url:'https://freshteam.com/'},
     {id:'workday',type:'ats',url:'https://www.myworkdayjobs.com/'},
