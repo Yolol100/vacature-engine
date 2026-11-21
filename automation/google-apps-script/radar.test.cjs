@@ -91,6 +91,9 @@ test('full candidate audit triages all 115 without verification claims or modify
       row[14]='AUTO_EVIDENCE_READY_REVIEW';
       row[15]='Handmatige bewijsnotitie, niet wijzigen';
     }
+    if (i===17) row[14]='Buiten NL';
+    if (i===18) row[14]='Onvoldoende functiematch';
+    if (i===19) row[14]='Buiten 7 dagen op bronhint';
     return row;
   });
   const baseline=JSON.stringify(rows),out=s.radarCandidateAssessmentRows_(rows,active,now);
@@ -103,6 +106,10 @@ test('full candidate audit triages all 115 without verification claims or modify
   assert.equal(out[15][5],'BESTAANDE_REGISTER_MATCH_CONTROLEREN');
   assert.equal(out[16][5],'VOORBEWIJS_NOG_HANDMATIG_CONTROLEREN');
   assert.equal(out[16][7],'AUTO_EVIDENCE_READY_REVIEW');
+  assert.equal(out[17][5],'NL_NIET_TOEGESTAAN_VOLGENS_BRON');
+  assert.equal(out[18][5],'FUNCTIEMATCH_NIET_BEWEZEN');
+  assert.equal(out[19][5],'HISTORISCHE_BRONHINT');
+  assert.equal(out[17][7],'Buiten NL','the previous human signal stays visible');
   assert.equal(out[113][5],'OFFICIELE_VACATURELINK_NIET_BEWEZEN');
   assert.equal(out[114][5],'BRON_NIET_ACTIEF');
   assert.ok(out.every(row=>row.length===10));

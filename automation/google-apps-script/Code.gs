@@ -1141,6 +1141,15 @@ function radarCandidateAssessmentRows_(rows, activeSources, checkedAt) {
     } else if (status === 'existing_register_role_review') {
       decision = 'BESTAANDE_REGISTER_MATCH_CONTROLEREN';
       next = 'Vergelijk exact rol-ID en sollicitatiehistorie; niets opnieuw indienen.';
+    } else if (signal === 'Buiten NL') {
+      decision = 'NL_NIET_TOEGESTAAN_VOLGENS_BRON';
+      next = 'Bestaande handmatige hercontrole geeft een landbeperking aan; behoud het bewijs.';
+    } else if (signal === 'Onvoldoende functiematch') {
+      decision = 'FUNCTIEMATCH_NIET_BEWEZEN';
+      next = 'Bestaande handmatige hercontrole meldt onvoldoende relevante websitetaken.';
+    } else if (signal === 'Buiten 7 dagen op bronhint') {
+      decision = 'HISTORISCHE_BRONHINT';
+      next = 'Bestaande bronhint is ouder dan zeven dagen; originele datum blijft onbewezen.';
     } else if (signal === 'AUTO_EVIDENCE_READY_REVIEW') {
       decision = 'VOORBEWIJS_NOG_HANDMATIG_CONTROLEREN';
       next = 'Officiele pagina heeft voorlopig datum/NL/taken-signaal; onafhankelijk bevestigen.';
