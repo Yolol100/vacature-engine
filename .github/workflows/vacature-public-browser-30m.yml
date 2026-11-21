@@ -1,11 +1,15 @@
 name: Vacature Radar - openbare bronnen en browser (30m)
 
 # Explicitly requested by the account owner on 2026-11-21.
+# Re-registered on 2026-11-21 after observing no schedule events.
+# 12/42 UTC avoids GitHub's high-load start-of-hour window. Native
+# scheduling is best effort; Windows watchdog is optional resilience.
+
 # Scan ONLY public job data. No application or private Register data in Actions.
 on:
   schedule:
-    - cron: '7 * * * *'
-    - cron: '37 * * * *'
+    - cron: '12 * * * *'
+    - cron: '42 * * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -108,7 +112,7 @@ jobs:
             exit 0
           fi
           # At most one free Google Jobs search per 4 hours (<=186/month).
-          if [[ "$GITHUB_EVENT_NAME" == "schedule" && "$RADAR_TRIGGER_CRON" == "7 * * * *" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "schedule" && "$RADAR_TRIGGER_CRON" == "12 * * * *" ]]; then
             hour="$(date -u +%H)"
             if (( 10#$hour % 4 == 0 )); then
               export RADAR_GOOGLE_FREE_SLOT=true

@@ -40,10 +40,13 @@ The existing SerpApi Free Plan route remains optional, at its separate
    the full current active list against each worker report and **refuses
    stale/mismatched inventories**.
 2. GitHub Actions \`vacature-public-browser-30m.yml\` is scheduled at minutes
-   07 and 37 UTC. It tries the public HTTPS entrypoint of every registered
+   12 and 42 UTC. These off-peak minutes were changed by an account-owner
+   commit to re-register the GitHub cron actor after native scheduled events
+   were absent despite successful manual \`workflow_dispatch\` runs. It tries the public HTTPS entrypoint of every registered
    active source, parses role-specific JobPosting/remote links, uses
    headless Chromium on a rotating subset of pages requiring JavaScript,
-   and additionally performs five targeted public Google searches.
+   and runs up to four SearXNG multi-engine public queries, with a strictly
+   free/verified SerpApi Google Jobs search on at most one four-hour slot.
    Every source gets an honest status and browser coverage label.
 3. GitHub writes **only public job observations** to the isolated
    \`radar-public-data\` branch as \`latest.json\`; no personal history is
@@ -102,6 +105,43 @@ No new paid service, fingerprint impersonation or private data is used.
   subject to GitHub's service limits and policies. Publish uses the built-in
   \`GITHUB_TOKEN\` with contents:write only in the isolated worker job,
   and only after browsing is complete. Keep no secrets in public outputs.
+
+## Best-effort GitHub schedule and Windows backup
+
+GitHub Actions schedules are **best effort**, not a guaranteed timer: GitHub
+can delay/drop events. As of 2026-11-21, no \`schedule\` events were visible
+for this new workflow even though eight manual runs were recorded and the
+workflow was enabled. The user requested a resilient automatic GitHub scan,
+so the cron was re-registered at minutes **12 / 42 UTC**, with only the
+minute-12 run eligible for the existing free SerpApi 4-hour slot.
+
+On an **authorized, logged-in Windows computer** with GitHub CLI already
+authenticated to \`Yolol100\`, optional
+\`automation/windows-fallback/Install-Watchdog.ps1\` installs exactly **one**
+non-elevated Windows user task named
+\`Webactueel Vacature Radar GitHub Fallback\`. It fires every 30 minutes
+starting at the next local **:22 / :52** minute, 10 minutes after the
+native GitHub cron, and reads the last 25 GitHub workflow runs. It skips
+when a recent success or active/queued run exists. Only when absent does it
+dispatch the existing \`mode=full\` public workflow with the **existing
+local gh CLI credential**; no new API tokens or cloud services are stored.
+The GitHub concurrency group serializes simultaneous dispatches.
+
+The local task never reads private candidate data, does not automatically
+apply, does not remove GitHub's native cron, and never treats a dispatch
+request as proof of a successful scan. Logs live under
+\`%LOCALAPPDATA%/Webactueel/VacatureRadar/watchdog.log\` with no secrets.
+Rollback: \`Unregister-ScheduledTask -TaskName
+'Webactueel Vacature Radar GitHub Fallback' -Confirm:$false\` on the same PC.
+
+**Important:** Windows Task Scheduler with interactive user credentials
+requires the PC to remain on and the owner to remain logged in. It will
+run missed tasks once available, not run while the machine is powered off.
+The Windows task and GitHub cron together improve reliability, but do
+**not** make the platform's job execution 100% guaranteed. A formal GO
+requires at least one real \`event=schedule\` run, or a verified Windows
+task dispatch followed by a successful full GitHub job, and a current
+\`radar-public-data/latest.json\` plus Apps Script ingest readback.
 
 ## Verification
 
