@@ -1,0 +1,48 @@
+name: Vacature Radar - owner command dispatch
+run-name: "Owner-requested public vacancy scan"
+
+# Reuses the existing public worker and the existing Google Apps Script cloud
+# trigger. This is NOT a scheduler or a private applicant-data processing job.
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch-public-scan:
+    # Nothing supplied by a commenter is evaluated as code or passed to a shell.
+    # Only the registered owner may issue this one fixed command on issue #355.
+    if: >-
+      ${{ !github.event.issue.pull_request &&
+          github.event.issue.number == 355 &&
+          github.event.comment.user.login == 'Yolol100' &&
+          github.event.comment.author_association == 'OWNER' &&
+          github.event.comment.body == '/vacature-scan full' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Inspect existing public scan queue and dispatch once
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Do not stack repeated scans while the sole public worker is active.
+          active="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/vacature-public-browser-30m.yml/runs?per_page=12" \
+            --jq '[.workflow_runs[] | select(.head_branch == "main" and
+              (.status == "queued" or .status == "in_progress" or
+               .status == "waiting" or .status == "requested"))] | length')"
+          if [[ "${active}" != "0" ]]; then
+            echo 'SKIP_ACTIVE_PUBLIC_SCAN: no duplicate dispatch'
+            exit 0
+          fi
+          # Fixed mode/ref only. Never pass the issue text, job URL, private data
+          # or a user-supplied search query into a public workflow.
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/actions/workflows/vacature-public-browser-30m.yml/dispatches" \
+            -f ref=main -f 'inputs[mode]=full' >/dev/null
+          echo 'PASS: public scan workflow_dispatch accepted; check actual run and separate Apps Script import'
