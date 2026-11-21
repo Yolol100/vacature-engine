@@ -756,6 +756,19 @@ function radarEnsure30MinuteTrigger_(properties) {
 }
 
 
+// Manual editor executions have no event.triggerUid. Inspect ONLY the
+// migration marker and trigger count; never recreate/delete a trigger here.
+function radarManualTriggerState_(properties) {
+  var installed = ScriptApp.getProjectTriggers().filter(function (trigger) {
+    return trigger.getHandlerFunction() === 'runVacatureRadar';
+  });
+  if (installed.length > 1) return 'multiple_triggers_no_change';
+  if (installed.length < 1) return 'no_trigger';
+  return properties.getProperty('VACATURE_RADAR_TRIGGER_30M_V1') === 'done' ?
+    '30m_already_configured' : 'manual_interval_unverified';
+}
+
+
 // Scheduled public-browser worker writes only publicly observable job postings
 // to its isolated data branch. Validate against live active Bronnen before any
 // unverified Radar intake. Never read or publish application history in Actions.
@@ -1139,13 +1152,18 @@ function runVacatureRadar(event) {
     var additions = [], alerts = [], attempts = 0, failures = 0, inspected = 0;
     var reviewCounts = {}, failedAccounts = [];
     var props = PropertiesService.getScriptProperties();
-    var triggerState = 'legacy_15m';
+    var triggerState = fullMode ? 'manual_interval_unverified' : 'legacy_15m';
     if (fullMode && event && event.triggerUid) {
       try { triggerState = radarEnsure30MinuteTrigger_(props); }
       catch (triggerError) {
         triggerState = 'migration_blocked';
         console.warn('30-minute trigger migration failed: ' + String(triggerError).slice(0,140));
       }
+    } else if (fullMode) {
+      // No synthetic 'legacy_15m' on a manual run: the actual UI trigger
+      // was independently verified as Every 30 minutes on 2026-11-21.
+      try { triggerState = radarManualTriggerState_(props); }
+      catch (readError) { console.warn('Trigger read-only inspection unavailable'); }
     }
     radarMigrateWorkableDirectEndpoint_(sourceSpecs, props);
     var sourceReadiness = sourceSpecs.map(function (spec) {

@@ -38,6 +38,29 @@ test('30-minute trigger migration is idempotent and preserves the old trigger un
   assert.equal(events.length,2);
 });
 
+test('manual scans report configured 30m trigger without changing any trigger', () => {
+  const changes=[];
+  let scripts=[{getHandlerFunction(){return 'runVacatureRadar';}}];
+  const s=load({ScriptApp:{
+    getProjectTriggers(){return scripts;},
+    newTrigger(){changes.push('created');throw Error('Manual run must never create');},
+    deleteTrigger(){changes.push('deleted');throw Error('Manual run must never delete');}
+  }});
+  const props={
+    getProperty(key){assert.equal(key,'VACATURE_RADAR_TRIGGER_30M_V1');return 'done';},
+    setProperty(){changes.push('property_written');throw Error('Never write in manual read');}
+  };
+  assert.equal(s.radarManualTriggerState_(props),'30m_already_configured');
+  assert.deepEqual(changes,[]);
+  scripts=[scripts[0],scripts[0]];
+  assert.equal(s.radarManualTriggerState_(props),'multiple_triggers_no_change');
+  scripts=[];
+  assert.equal(s.radarManualTriggerState_(props),'no_trigger');
+  scripts=[{getHandlerFunction(){return 'runVacatureRadar';}}];
+  assert.equal(s.radarManualTriggerState_({getProperty(){return null;}}),
+    'manual_interval_unverified');
+});
+
 test('ambiguous triggers block migration without deleting or creating any trigger', () => {
   let creates = 0;
   const s=load({ScriptApp:{
