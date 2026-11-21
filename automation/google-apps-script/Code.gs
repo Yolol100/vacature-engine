@@ -855,7 +855,8 @@ function radarWorkerRows_(observations, sourceList, known, oldKeys, family, conf
         !/\b(remote|telecommut)\b/i.test(location) ||
         /\b(hybrid|on[ -]?site|in.office|us only|usa only|united states only|uk only|w2 only)\b/i.test(location + ' ' + desc)) return;
     var url = radarNormalizeUrl_(String(item.url || ''));
-    if (!url || already[url]) return;
+    var sharedListing = radarSharedCareersUrl_(url);
+    if (!url || (!sharedListing && already[url])) return;
     // Search snippets are NOT proof of an individual opening. Keep general
     // service directories, Reddit project discussions and listing pages out.
     if (/^\s*hire\b|\bfor hire\b|\b\d{2,}\+?\s+remote\b.{0,45}\broles?\b/i.test(title) ||
@@ -871,13 +872,15 @@ function radarWorkerRows_(observations, sourceList, known, oldKeys, family, conf
     };
     var key = radarObservationKey_({adapter:'public_browser',source_id:s.id},role);
     if (!key || oldKeys[key] ||
-        (!radarSharedCareersUrl_(url) && known[url])) return;
+        (!sharedListing && known[url])) return;
     var result = radarReview_(role,config,nowMs);
     if (result.status === 'not_fully_remote_review' ||
         result.status === 'geography_restricted_review') return;
     oldKeys[key] = true;
-    already[url] = true;
-    if (!radarSharedCareersUrl_(url)) known[url] = true;
+    if (!sharedListing) {
+      already[url] = true;
+      known[url] = true;
+    }
     var stamp = new Date(nowMs).toISOString();
     added.push([
       key,stamp,stamp,role.sourceId,role.jobId,role.employer,role.title,

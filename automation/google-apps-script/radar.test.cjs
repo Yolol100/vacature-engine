@@ -214,6 +214,30 @@ test('public worker candidate intake never promotes, repeats or accepts hybrid/n
     ['wordpress_ecosystem'],config,when).length,0);
 });
 
+test('public worker retains distinct ATS role IDs sharing one careers URL and dedupes exact replays', () => {
+  const s=load();
+  const listing='https://jobs.lever.co/demo?page=2';
+  const sources=[{id:'company-demo',name:'Demo Corp',
+    type:'employer_direct',url:'https://demo.example/careers'}];
+  const base={source_id:'company-demo',employer:'Demo Corp',
+    url:listing,location:'Remote - Netherlands',review_status:'unverified',
+    published_hint:'2026-11-20',description:'Building WordPress websites',
+    evidence:'Distinct role-specific ATS IDs'};
+  const first={...base,job_id:'ats-role-123',title:'Remote WordPress Developer'};
+  const second={...base,job_id:'ats-role-456',title:'Remote WooCommerce Developer'};
+  const known={},old={};
+  const when=Date.parse('2026-11-21T12:00:00Z');
+  const selected=s.radarWorkerRows_([first,second,{...first}],sources,known,old,
+    ['wordpress_ecosystem'],{max_posting_age_days:7},when);
+  assert.equal(selected.length,2);
+  assert.notEqual(selected[0][0],selected[1][0]);
+  assert.equal(selected[0][10],'needs_official_review');
+  assert.equal(selected[1][10],'needs_official_review');
+  assert.equal(Boolean(known[listing]),false);
+  assert.equal(s.radarWorkerRows_([first,second],sources,known,old,
+    ['wordpress_ecosystem'],{max_posting_age_days:7},when).length,0);
+});
+
 test('worker importer rejects generic listings, sales roles, US-based and remote-friendly', () => {
   const s=load();
   const src=[{id:'wordpress-jobs',type:'job_board',name:'WordPress Jobs',url:'https://jobs.wordpress.net/'}];
