@@ -1401,7 +1401,8 @@ function radarFourGateRows_(rows,activeSources,activeEvidence,atMs) {
       official = 'OFFICIELE_HOST_TOEGESTAAN';
       reason.push('Host alleen is geen bewijs van actieve exacte vacature');
     }
-    if (fresh && signal === 'AUTO_EVIDENCE_READY_REVIEW' && !manual) {
+    if (isActive && radarVerificationAllowed_(url,id,activeSources) &&
+        fresh && signal === 'AUTO_EVIDENCE_READY_REVIEW' && !manual) {
       official = 'PAGINA_VOORBEWIJS';
       date = 'DATEPOSTED_VOORBEWIJS';
       nl = 'REMOTE_NL_VOORBEWIJS';
