@@ -968,10 +968,14 @@ function radarVerificationEvidence_(row, html, nowMs, config) {
     return {status:'AUTO_NL_PERMISSION_REVIEW',
       reason:'Volledig remote gesignaleerd, maar Nederland niet expliciet als werkland genoemd'};
   }
+  var actualDuties = String(match.description || '').toLowerCase()
+    .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  var dutyTerm = /\b(?:wordpress|woocommerce|elementor|gutenberg|acf|websites?|front.?end|web design|web development)\b/.test(actualDuties);
+  var dutyAction = /\b(?:build|develop|design|maintain|support|customiz|implement|migrat|create|bouwen|ontwikkel|ontwerp|onderhoud|beheer)\b/.test(actualDuties);
   if (!radarRelevant_(match.title,match.description,
-      String(config.target_role_families || '').split(','))) {
+      String(config.target_role_families || '').split(',')) || !dutyTerm || !dutyAction) {
     return {status:'AUTO_DUTIES_REVIEW',
-      reason:'Web/WordPress-taken onvoldoende aangetoond op vacaturepagina'};
+      reason:'Materiele web/WordPress-taken onvoldoende aangetoond op vacaturepagina'};
   }
   return {status:'AUTO_EVIDENCE_READY_REVIEW',
     reason:'Exacte vacaturepagina noemt remote Nederland, relevante taken en recente datePosted; oorspronkelijke datum, openstelling, authenticiteit en kandidaatfit blijven onafhankelijk te bevestigen'};
