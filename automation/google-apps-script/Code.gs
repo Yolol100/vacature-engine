@@ -1664,8 +1664,10 @@ function radarGithubDispatchFallback_(props, nowMs) {
   }
   var token = String(props.getProperty('VACATURE_RADAR_GITHUB_ACTIONS_TOKEN') || '').trim();
   if (!token) return {status:'missing_scoped_token'};
+  // Reuse the ONE existing 30-minute Apps Script trigger; no extra scheduler.
+  // A 27m guard allows the next 30m tick but blocks overlapping attempts.
   var last = Number(props.getProperty('VACATURE_RADAR_GITHUB_LAST_DISPATCH_AT') || 0);
-  if (last > 0 && nowMs - last < 42 * 60 * 1000) {
+  if (last > 0 && nowMs - last < 27 * 60 * 1000) {
     return {status:'recent_fallback_dispatch'};
   }
   var base = 'https://api.github.com/repos/Yolol100/vacature-engine/actions/workflows/425926899';
@@ -1689,13 +1691,15 @@ function radarGithubDispatchFallback_(props, nowMs) {
       return run.workflow_id === 425926899 &&
         run.head_branch === 'main' &&
         isFinite(timeMs) && timeMs <= nowMs + 5 * 60 * 1000 &&
-        nowMs - timeMs < 42 * 60 * 1000;
+        (nowMs - timeMs < 27 * 60 * 1000 ||
+          (nowMs - timeMs < 90 * 60 * 1000 &&
+            /^(?:queued|in_progress|waiting|requested|pending)$/.test(String(run.status || ''))));
     });
     if (recent) return {status:'recent_github_run'};
     // The public snapshot can be fresher than the list of workflow runs.
     var snapshot = Date.parse(String(props.getProperty('VACATURE_RADAR_LAST_PUBLIC_GENERATED_AT') || ''));
     if (isFinite(snapshot) && snapshot <= nowMs + 5 * 60 * 1000 &&
-        nowMs - snapshot < 42 * 60 * 1000) return {status:'recent_public_snapshot'};
+        nowMs - snapshot < 27 * 60 * 1000) return {status:'recent_public_snapshot'};
     var dispatch = UrlFetchApp.fetch(base + '/dispatches', {
       method:'post',contentType:'application/json',
       payload:JSON.stringify({ref:'main',inputs:{mode:'full'}}),
