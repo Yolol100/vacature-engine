@@ -621,13 +621,46 @@ SITE_INDEX_FALLBACK_STATUS = frozenset({
 })
 
 
-def _same_public_host(candidate: str, expected: str) -> bool:
-    try:
-        actual = (urlparse(candidate).hostname or "").lower().removeprefix("www.")
-        host = (urlparse(expected).hostname or "").lower().removeprefix("www.")
-        return bool(host and actual == host)
-    except (ValueError, UnicodeError):
+# Only approved public ATS tenant-host patterns may count as an extension of
+# a provider index. Generic job boards and employer sites remain exact-host.
+# The provider root must match the registered source exactly; neither site
+# indexes nor tenant domains prove that an individual vacancy is open or
+# can be performed from the Netherlands.
+ATS_TENANT_HOSTS = {
+    "workday": ("www.myworkdayjobs.com",
+                re.compile(r"^(?:[a-z0-9-]+\.)+myworkdayjobs\.com$")),
+    "freshteam-ats": ("freshteam.com",
+                      re.compile(r"^(?:[a-z0-9-]+\.)+freshteam\.com$")),
+    "softgarden-ats": ("career.softgarden.de",
+                       re.compile(r"^(?:[a-z0-9-]+\.)+career\.softgarden\.de$")),
+    "successfactors-ats": ("career2.successfactors.eu",
+                           re.compile(r"^career[0-9]+\.successfactors\.eu$")),
+}
+
+
+def _same_public_host(candidate: str, expected: str, source_id: str = "") -> bool:
+    checked = safe_url(candidate)
+    approved = safe_url(expected)
+    if not checked or not approved:
         return False
+    actual = (urlparse(checked).hostname or "").lower()
+    host = (urlparse(approved).hostname or "").lower()
+    if actual.removeprefix("www.") == host.removeprefix("www."):
+        return True
+    tenant = ATS_TENANT_HOSTS.get(source_id)
+    return bool(tenant and host == tenant[0] and tenant[1].fullmatch(actual))
+
+
+def _source_site_index_query(source: dict) -> str:
+    domain = (urlparse(source["base_url"]).hostname or "").lower()
+    tenant = ATS_TENANT_HOSTS.get(source["source_id"])
+    if tenant and domain == tenant[0]:
+        # Search across publicly indexed customer job portals instead of
+        # repeatedly querying the often empty/404 generic ATS root.
+        domain = tenant[0].removeprefix("www.")
+        if source["source_id"] == "successfactors-ats":
+            domain = "successfactors.eu"
+    return "site:" + domain + " remote WordPress WooCommerce Elementor frontend"
 
 
 def site_index_fallback(
@@ -656,12 +689,11 @@ def site_index_fallback(
     selected = (missing[start:]+missing[:start])[:batch_size]
     checks, leads = [], []
     for i,source in enumerate(selected):
-        domain = urlparse(source["base_url"]).hostname or ""
-        query = ("site:" + domain + " remote WordPress WooCommerce Elementor frontend")
+        query = _source_site_index_query(source)
         label, discovered = discover_searxng(query,i)
         accepted = []
         for lead in discovered:
-            if not _same_public_host(lead["url"],source["base_url"]):
+            if not _same_public_host(lead["url"],source["base_url"],source["source_id"]):
                 continue
             item = dict(lead)
             item["source_id"] = source["source_id"]
