@@ -835,6 +835,12 @@ function radarWorkerRows_(observations, sourceList, known, oldKeys, family, conf
         /\b(hybrid|on[ -]?site|in.office|us only|usa only|united states only|uk only|w2 only)\b/i.test(location + ' ' + desc)) return;
     var url = radarNormalizeUrl_(String(item.url || ''));
     if (!url || already[url]) return;
+    // Search snippets are NOT proof of an individual opening. Keep general
+    // service directories, Reddit project discussions and listing pages out.
+    if (/^\s*hire\b|\bfor hire\b|\b\d{2,}\+?\s+remote\b.{0,45}\broles?\b/i.test(title) ||
+        /https:\/\/[^/]*(?:reddit\.com)\//i.test(url) ||
+        /\/(?:hire-developers|hire-remote|hire-wordpress)\//i.test(url) ||
+        /^https:\/\/(?:www\.)?jobgether\.com\/remote-jobs\/[^/]+\/?(?:\?.*)?$/i.test(url)) return;
     var employer = String(item.employer || s.name || '').slice(0, 120);
     var role = {
       sourceId: s.id, sourceType: s.type, jobId: String(item.job_id || url).slice(0, 500),
