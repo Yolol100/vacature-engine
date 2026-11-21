@@ -111,10 +111,36 @@ Example: “Find new suitable remote jobs posted within the last seven days.”
 **Automatic:** the existing Google Apps Script trigger runs every 30 minutes.
 Each run checks at most 15 eligible pending candidates and makes at most
 four official HTTPS job-page requests. The public GitHub source worker uses
-its existing :13/:43 UTC cron; native GitHub events can be delayed or dropped.
+its existing :14/:44 UTC cron; native GitHub events can be delayed or dropped.
 The optional Windows watchdog remains a fallback only while the PC is on.
 Blocked sources are checked only by permitted public/API methods; 403 and
 CAPTCHA restrictions are never bypassed and remain explicitly recorded.
+
+**Independent GitHub fallback without Cloudflare (opt-in):**
+The already-installed `runVacatureRadar` clock trigger can also check the
+latest GitHub Actions run and public snapshot. If both are stale (at least
+42 minutes), it can dispatch the existing workflow ID `425926899` in
+`mode=full` on `main`. It uses the existing script lock and 30-minute clock
+trigger; it **does not create an additional timer or scanner**. Windows
+Task Scheduler remains a secondary fallback when the MSI PC is online.
+The GitHub native `event=schedule` still has to be audited separately.
+
+To activate, the owner must enter two Script Properties in the **existing
+bound Google Apps Script project**, never in GitHub source or a spreadsheet:
+- `VACATURE_RADAR_GITHUB_ACTIONS_TOKEN`: a secret fine-grained GitHub
+  credential restricted to **only** `Yolol100/vacature-engine`, with
+  **Actions: write** (required by GitHub's workflow_dispatch endpoint).
+- `VACATURE_RADAR_GITHUB_FALLBACK_ENABLED`: `true`, only after verifying
+  the token's rights and expiry. Do **not** share its value in a chat.
+
+Until those properties are set, fallback remains deliberately disabled.
+The dashboard records its status in `A64:B65`. A 200/204 response means
+only that GitHub accepted the **dispatch request**. A completed successful
+`workflow_dispatch` run plus privacy-safe JSON and Sheets import must be
+checked before claiming production PASS; it never proves a native
+`event=schedule` occurred. No cookies, CVs, private application data or
+secrets are included in GitHub requests. On GitHub 401/403/429, the
+fallback **fails closed**; it does not send blind retries or bypass access.
 
 **On request (no new ChatGPT scheduled tasks):**
 - Say **"Zoek nieuwe vacatures"** in ChatGPT: review private Register/Radar

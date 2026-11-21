@@ -1274,6 +1274,12 @@ function radarUpdateDashboard_(radar, active, run, applicationMetrics) {
     if (run.verification) {
       radarUpdateVerificationDashboard_(dashboard,run.verification,'automatisch');
     }
+    if (run.githubFallback) {
+      dashboard.getRange('A64:B65').setValues([
+        ['GitHub fallback via bestaande Apps Script-trigger',run.githubFallback.status],
+        ['Laatste GitHub fallback-dispatch (UTC)',run.githubFallback.at || 'Geen nieuwe dispatch']
+      ]);
+    }
     if (Array.isArray(run.workableHealth)) {
       dashboard.getRange('A50:B51').setValues(run.workableHealth);
     }
@@ -1317,6 +1323,65 @@ function radarMigrateWorkableDirectEndpoint_(specs, props) {
   });
   props.setProperty(marker, 'done');
   return true;
+}
+
+/**
+ * GitHub scan fallback via the EXISTING 30-minute Apps Script clock trigger.
+ * No Cloudflare, no added trigger, and no user/applicant data sent to GitHub.
+ * Enable only after placing a repo-scoped Actions:write token in the bound
+ * project's Script Properties; do not put secrets in this repository/Sheets.
+ */
+function radarGithubDispatchFallback_(props, nowMs) {
+  if (String(props.getProperty('VACATURE_RADAR_GITHUB_FALLBACK_ENABLED') || '') !== 'true') {
+    return {status:'disabled'};
+  }
+  var token = String(props.getProperty('VACATURE_RADAR_GITHUB_ACTIONS_TOKEN') || '').trim();
+  if (!token) return {status:'missing_scoped_token'};
+  var last = Number(props.getProperty('VACATURE_RADAR_GITHUB_LAST_DISPATCH_AT') || 0);
+  if (last > 0 && nowMs - last < 42 * 60 * 1000) {
+    return {status:'recent_fallback_dispatch'};
+  }
+  var base = 'https://api.github.com/repos/Yolol100/vacature-engine/actions/workflows/425926899';
+  var headers = {
+    Accept:'application/vnd.github+json',
+    Authorization:'Bearer ' + token,
+    'X-GitHub-Api-Version':'2022-11-28'
+  };
+  try {
+    // Abort on API errors instead of blind dispatch; never retry 401/403/429.
+    var response = UrlFetchApp.fetch(base + '/runs?per_page=12', {
+      headers:headers,muteHttpExceptions:true,followRedirects:false
+    });
+    if (response.getResponseCode() !== 200) {
+      return {status:'github_run_check_http_' + response.getResponseCode()};
+    }
+    var body = JSON.parse(response.getContentText());
+    if (!Array.isArray(body.workflow_runs)) return {status:'github_run_schema_changed'};
+    var recent = body.workflow_runs.some(function (run) {
+      var timeMs = Date.parse(String(run.created_at || ''));
+      return run.workflow_id === 425926899 &&
+        run.head_branch === 'main' &&
+        isFinite(timeMs) && timeMs <= nowMs + 5 * 60 * 1000 &&
+        nowMs - timeMs < 42 * 60 * 1000;
+    });
+    if (recent) return {status:'recent_github_run'};
+    // The public snapshot can be fresher than the list of workflow runs.
+    var snapshot = Date.parse(String(props.getProperty('VACATURE_RADAR_LAST_PUBLIC_GENERATED_AT') || ''));
+    if (isFinite(snapshot) && snapshot <= nowMs + 5 * 60 * 1000 &&
+        nowMs - snapshot < 42 * 60 * 1000) return {status:'recent_public_snapshot'};
+    var dispatch = UrlFetchApp.fetch(base + '/dispatches', {
+      method:'post',contentType:'application/json',
+      payload:JSON.stringify({ref:'main',inputs:{mode:'full'}}),
+      headers:headers,muteHttpExceptions:true,followRedirects:false
+    });
+    var status = dispatch.getResponseCode();
+    if (status !== 204 && status !== 200) return {status:'dispatch_http_' + status};
+    props.setProperty('VACATURE_RADAR_GITHUB_LAST_DISPATCH_AT',String(nowMs));
+    return {status:'dispatch_accepted',at:new Date(nowMs).toISOString()};
+  } catch (error) {
+    // Never return/log the exception body, which might contain auth context.
+    return {status:'github_api_unavailable'};
+  }
 }
 
 function runVacatureRadar(event) {
@@ -1409,6 +1474,13 @@ function runVacatureRadar(event) {
           updated:0,evidenceReady:0,blocked:0,manualPreserved:0};
       }
     }
+    // This is independent of the broken GitHub-native schedule.
+    // It reuses this same clock trigger and lock; no extra scheduled task.
+    var githubFallback = {status:'manual_run_not_dispatched'};
+    if (fullMode && event && event.triggerUid &&
+        Date.now() - started < VACATURE_RADAR.maxRuntimeMs - 30000) {
+      githubFallback = radarGithubDispatchFallback_(props,Date.now());
+    }
     for (var i = 0; i < sourceDue.length; i++) {
       if (attempts >= VACATURE_RADAR.maxRequests ||
           Date.now() - started > VACATURE_RADAR.maxRuntimeMs) break;
@@ -1486,6 +1558,10 @@ function runVacatureRadar(event) {
           delegated:worker.delegated,errors:worker.errors,pending:worker.pending,candidates:worker.candidates,
           googleStatus:worker.googleStatus,browserStatus:worker.browserStatus,
           generatedAt:worker.generatedAt};
+        var published = Date.parse(String(worker.generatedAt || ''));
+        if (isFinite(published) && published <= Date.now() + 5 * 60 * 1000) {
+          props.setProperty('VACATURE_RADAR_LAST_PUBLIC_GENERATED_AT',String(worker.generatedAt));
+        }
       } catch (workerError) {
         console.warn('Public browser worker unavailable or stale; safe feeds continue: ' +
           String(workerError && workerError.message || workerError).slice(0,150));
@@ -1542,7 +1618,7 @@ function runVacatureRadar(event) {
       newLeads: additions.length,
       inspected: inspected, attemptedSources: attempts, failedSources: failures,
       configuredSources: sourceSpecs.length, dueSources: sourceDue.length,
-      publicSources: publicSources,verification:verification,triggerState:triggerState,
+      publicSources: publicSources,verification:verification,githubFallback:githubFallback,triggerState:triggerState,
       coolingDownSources: coolingDownSources,
       workableHealth: radarWorkableHealth_(props, started),
       lastSourceFetchAt: props.getProperty('VACATURE_RADAR_LAST_SOURCE_FETCH_AT') || '',
