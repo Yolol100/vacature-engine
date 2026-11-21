@@ -17,7 +17,11 @@ var VACATURE_RADAR = {
   maxRuntimeMs: 105000,
   publicBatchSize: 12,
   publicMaxHtmlChars: 180000,
-  publicMaxCandidates: 100
+  publicMaxCandidates: 100,
+  verifyMaxRowsPerRun: 15,
+  verifyMaxFetchesPerRun: 4,
+  verifyMinRemainingMs: 25000,
+  verifyRecheckMs: 48 * 60 * 60 * 1000
 };
 
 var RADAR_LEAD_COLUMNS = [
@@ -914,6 +918,154 @@ function radarWorkerImport_(register,radar,activeIds,known,oldKeys,family,config
   };
 }
 
+// Safe, rotating evidence-only verification. No applicant data is exported,
+// no final verification is granted and no applications are submitted.
+function radarVerificationHost_(url) {
+  var normalized = radarNormalizeUrl_(String(url || ''));
+  var match = normalized.match(/^https:\/\/([a-z0-9.-]+)\//i);
+  return match ? match[1].toLowerCase() : '';
+}
+
+function radarVerificationAllowed_(url, sourceId, activeSources) {
+  var host = radarVerificationHost_(url);
+  if (!host || radarSharedCareersUrl_(url)) return false;
+  if (/^(?:job-boards\.greenhouse\.io|boards\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com|apply\.workable\.com|careers\.personio\.de|careers\.personio\.com|jobs\.wordpress\.net)$/.test(host)) return true;
+  // Employer-owned hosts must match the exact active Register source.
+  return (activeSources || []).some(function (source) {
+    return source.id === sourceId && source.type === 'employer_direct' &&
+      radarVerificationHost_(source.url) === host;
+  });
+}
+
+function radarVerificationEvidence_(row, html, nowMs, config) {
+  var url = radarNormalizeUrl_(String(row[7] || ''));
+  var source = {id:String(row[3] || ''),type:String(row[11] || ''),
+    name:String(row[5] || '')};
+  // Page metadata are provisional employer statements, not independent proof
+  // that a vacancy is open, originally posted recently or legally NL-eligible.
+  var posts = radarPublicJobPostings_(html, source, url);
+  var match = posts.filter(function (post) {
+    return radarNormalizeUrl_(post.url) === url;
+  })[0];
+  if (!match) return {status:'AUTO_OFFICIAL_PAGE_REVIEW',
+    reason:'Exacte vacature met remote JobPosting-gegevens ontbreekt of is niet leesbaar'};
+  if (radarIdentity_('role',match.title) !==
+      radarIdentity_('role',String(row[6] || ''))) {
+    return {status:'AUTO_ROLE_CONFLICT_REVIEW',
+      reason:'Functietitel wijkt af van de geregistreerde vacature'};
+  }
+  var posted = radarPublicationMs_(match.publishedHint);
+  var ageDays = Number(config.max_posting_age_days || 7);
+  if (!isFinite(ageDays) || ageDays < 1 || ageDays > 90) ageDays = 7;
+  if (!isFinite(posted)) return {status:'AUTO_DATE_UNKNOWN_REVIEW',
+    reason:'Geen oorspronkelijke publicatiedatum op exacte vacaturepagina'};
+  if (posted > nowMs + 86400000) return {status:'AUTO_DATE_CONFLICT_REVIEW',
+    reason:'Vacaturepagina bevat een publicatiedatum in de toekomst'};
+  if (nowMs - posted > ageDays * 86400000) return {status:'AUTO_OLDER_DATE_REVIEW',
+    reason:'Vacaturepagina toont een datum buiten de toegestane ' + ageDays + ' dagen'};
+  // Europe, EMEA or worldwide is not by itself proof that NL hires are allowed.
+  if (!/^Remote\s*-\s*(?:the\s+)?(?:Netherlands|Nederland)(?:\b|\s*[,;])/i.test(match.location)) {
+    return {status:'AUTO_NL_PERMISSION_REVIEW',
+      reason:'Volledig remote gesignaleerd, maar Nederland niet expliciet als werkland genoemd'};
+  }
+  if (!radarRelevant_(match.title,match.description,
+      String(config.target_role_families || '').split(','))) {
+    return {status:'AUTO_DUTIES_REVIEW',
+      reason:'Web/WordPress-taken onvoldoende aangetoond op vacaturepagina'};
+  }
+  return {status:'AUTO_EVIDENCE_READY_REVIEW',
+    reason:'Exacte vacaturepagina noemt remote Nederland, relevante taken en recente datePosted; oorspronkelijke datum, openstelling, authenticiteit en kandidaatfit blijven onafhankelijk te bevestigen'};
+}
+
+function radarVerificationFetch_(url) {
+  // HTTPS only, no redirects to unapproved hosts or private endpoints.
+  var response = UrlFetchApp.fetch(url, {
+    muteHttpExceptions:true,followRedirects:false,
+    headers:{Accept:'text/html, application/xhtml+xml'}
+  });
+  var status = response.getResponseCode();
+  if (status !== 200) {
+    return {status:status === 401 || status === 403 || status === 429 || status >= 500 ?
+      'AUTO_SOURCE_BLOCKED_REVIEW' : 'AUTO_HTTP_REVIEW',
+      reason:'Officiele pagina gaf HTTP ' + status + '; niet als gesloten of geverifieerd behandelen'};
+  }
+  var headers = response.getAllHeaders ? response.getAllHeaders() : {};
+  var mime = String(headers['Content-Type'] || headers['content-type'] || '').toLowerCase();
+  if (mime && !/text\/html|application\/xhtml\+xml/.test(mime)) {
+    return {status:'AUTO_CONTENT_TYPE_REVIEW',reason:'Onverwacht response-type op vacaturepagina'};
+  }
+  var html = response.getContentText();
+  if (html.length > 180000) {
+    return {status:'AUTO_PAGE_TOO_LARGE_REVIEW',reason:'HTML groter dan veiligheidsbudget'};
+  }
+  return {html:html};
+}
+
+function radarVerifyExistingCandidates_(register, radar, config, started, props) {
+  var summary = {status:'idle',considered:0,requests:0,updated:0,
+    evidenceReady:0,blocked:0,manualPreserved:0};
+  var sheet = radarTab_(radar,'Bronvondsten');
+  var mapped = radarRecordMap_(sheet);
+  var columns = ['Hercontrole (UTC)','Uitkomst hercontrole',
+    'Bewijs en resterende onzekerheid','Gecontroleerde URL'];
+  if (columns.some(function (x,i) { return mapped.header[13+i] !== x; })) {
+    summary.status = 'review_columns_mismatch';
+    return summary;
+  }
+  var rows = mapped.values;
+  if (!rows.length) return summary;
+  var sources = radarPublicSources_(register), active = {};
+  sources.forEach(function (source) {active[source.id] = source;});
+  var cursor = Math.max(0,Number(props.getProperty('VACATURE_RADAR_VERIFY_CURSOR') || 0) || 0) % rows.length;
+  var scanned = 0;
+  var nowMs = Date.now();
+  while (scanned < Math.min(rows.length,VACATURE_RADAR.verifyMaxRowsPerRun) &&
+         summary.requests < VACATURE_RADAR.verifyMaxFetchesPerRun &&
+         Date.now() - started < VACATURE_RADAR.maxRuntimeMs - VACATURE_RADAR.verifyMinRemainingMs) {
+    var index = (cursor + scanned) % rows.length, row = rows[index];
+    scanned++;
+    if (!row[0] || !active[String(row[3] || '')] ||
+        /^(?:excluded_|closed_official$|historical_review$|geography_restricted_review$|not_fully_remote_review$)/.test(String(row[10] || ''))) continue;
+    var previous = String(row[14] || '');
+    if (previous && previous.indexOf('AUTO_') !== 0) {
+      summary.manualPreserved++;
+      continue;
+    }
+    var at = Date.parse(String(row[13] || ''));
+    if (previous && isFinite(at) && nowMs - at < VACATURE_RADAR.verifyRecheckMs) continue;
+    var url = radarNormalizeUrl_(String(row[7] || ''));
+    var outcome;
+    if (!url) outcome = {status:'AUTO_INVALID_URL_REVIEW',reason:'Geen veilige HTTPS vacature-URL'};
+    else if (!radarVerificationAllowed_(url,String(row[3] || ''),sources)) {
+      outcome = {status:'AUTO_AGGREGATOR_OR_LISTING_REVIEW',
+        reason:'Geen exacte officiële werkgever/ATS-vacaturepagina bewezen; zoek officiële vacaturelink'};
+    } else {
+      summary.requests++;
+      try {
+        var fetch = radarVerificationFetch_(url);
+        outcome = fetch.html == null ? fetch : radarVerificationEvidence_(row,fetch.html,nowMs,config);
+      } catch (error) {
+        outcome = {status:'AUTO_SOURCE_BLOCKED_REVIEW',
+          reason:'HTTPS-bron kon niet veilig worden opgehaald; geen oordeel over vacaturestatus'};
+      }
+    }
+    // Each write updates only N:Q. Never overwrite the manual status or notes
+    // in K/M, or manually approved O values.
+    sheet.getRange(index + 2,14,1,4).setValues([[
+      new Date(nowMs).toISOString(),outcome.status,
+      'Automatische voorlopige broncontrole: ' + outcome.reason, url
+    ].map(radarSafeCell_)]);
+    summary.considered++;
+    summary.updated++;
+    if (outcome.status === 'AUTO_EVIDENCE_READY_REVIEW') summary.evidenceReady++;
+    if (outcome.status === 'AUTO_SOURCE_BLOCKED_REVIEW') summary.blocked++;
+  }
+  props.setProperty('VACATURE_RADAR_VERIFY_CURSOR',String((cursor + scanned) % rows.length));
+  summary.status = summary.updated ? 'checked_pending_manual_evidence' :
+    scanned ? 'no_candidates_due' : 'runtime_budget_exhausted';
+  return summary;
+}
+
 function radarSourceDue_(spec, nowMs, properties) {
   // Public aggregators update slowly; avoid repeated polling and wasted quota.
   var cadenceMinutes = ({
@@ -1073,6 +1225,16 @@ function radarUpdateDashboard_(radar, active, run, applicationMetrics) {
         ['Google publieke zoekroute',run.publicSources.googleStatus],
         ['Javascript-browserpagina\'s',run.publicSources.browserStatus || 'Geen browserdekking bevestigd'],
         ['30-minuten trigger',run.triggerState || 'onbekend']
+      ]);
+    }
+    if (run.verification) {
+      var v = run.verification;
+      dashboard.getRange('A59:B63').setValues([
+        ['Automatische hercontrole status',v.status],
+        ['Kandidaten herbeoordeeld (laatste run)',v.updated || 0],
+        ['Officiele pagina-opvragen (laatste run)',v.requests || 0],
+        ['Volledige voorbewijssignalen (nog niet definitief)',v.evidenceReady || 0],
+        ['Bronblokkades (laatste hercontrole)',v.blocked || 0]
       ]);
     }
     if (Array.isArray(run.workableHealth)) {
@@ -1315,6 +1477,17 @@ function runVacatureRadar(event) {
         }
       }
     }
+    var verification = {status:'disabled_by_live_config',considered:0,requests:0,
+      updated:0,evidenceReady:0,blocked:0,manualPreserved:0};
+    if (fullMode) {
+      try {verification = radarVerifyExistingCandidates_(register,radar,config,started,props);}
+      catch (verifyError) {
+        console.warn('Non-destructive automatic candidate review failed: ' +
+          String(verifyError && verifyError.message || verifyError).slice(0,130));
+        verification = {status:'error_preserved_data',considered:0,requests:0,
+          updated:0,evidenceReady:0,blocked:0,manualPreserved:0};
+      }
+    }
     if (attempts) props.setProperty('VACATURE_RADAR_LAST_SOURCE_FETCH_AT', now);
     if (attempts > failures) props.setProperty('VACATURE_RADAR_LAST_SOURCE_SUCCESS_AT', now);
     var triggered = !!(event && event.triggerUid);
@@ -1329,7 +1502,7 @@ function runVacatureRadar(event) {
       newLeads: additions.length,
       inspected: inspected, attemptedSources: attempts, failedSources: failures,
       configuredSources: sourceSpecs.length, dueSources: sourceDue.length,
-      publicSources: publicSources,triggerState:triggerState,
+      publicSources: publicSources,verification:verification,triggerState:triggerState,
       coolingDownSources: coolingDownSources,
       workableHealth: radarWorkableHealth_(props, started),
       lastSourceFetchAt: props.getProperty('VACATURE_RADAR_LAST_SOURCE_FETCH_AT') || '',
