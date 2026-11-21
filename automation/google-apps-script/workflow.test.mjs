@@ -14,9 +14,9 @@ test('public GitHub worker schedules exact half-hour slots and preserves free AP
   const scheduled = publicWorkflow.match(/  schedule:\n((?:    - cron: '[^']+'\n)+)/);
   assert.ok(scheduled, 'Missing native public worker schedule');
   const slots = [...scheduled[1].matchAll(/cron: '([^']+)'/g)].map(m => m[1]);
-  assert.deepEqual(slots, ['13 * * * *','43 * * * *']);
+  assert.deepEqual(slots, ['14 * * * *','44 * * * *']);
   assert.match(publicWorkflow, /RADAR_TRIGGER_CRON: \$\{\{ github\.event\.schedule \}\}/);
-  assert.match(publicWorkflow, /\$RADAR_TRIGGER_CRON" == "13 \* \* \* \*"/);
+  assert.match(publicWorkflow, /\$RADAR_TRIGGER_CRON" == "14 \* \* \* \*"/);
   assert.match(publicWorkflow, /if \[\[ "\$GITHUB_EVENT_NAME" == "schedule"/);
   assert.match(publicWorkflow, /--delegate-fastlane/);
 });
