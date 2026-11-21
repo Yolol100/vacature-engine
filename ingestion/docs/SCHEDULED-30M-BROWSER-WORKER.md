@@ -106,6 +106,34 @@ No new paid service, fingerprint impersonation or private data is used.
   \`GITHUB_TOKEN\` with contents:write only in the isolated worker job,
   and only after browsing is complete. Keep no secrets in public outputs.
 
+## Directe publieke bronronde vanuit ChatGPT (geen nieuwe login)
+
+Een geauthenticeerde GitHub-connector met het bestaande repo-account kan
+**precies** één vaste publieke opdracht geven. Plaats als eigenaar
+`Yolol100` een nieuw issue-comment met **exact** `/radar full` op
+[het vaste privé-vrije controle-issue #356](https://github.com/Yolol100/vacature-engine/issues/356).
+De bestaande `.github/workflows/vacature-public-browser-30m.yml`
+verwerkt het GitHub `issue_comment:created`-event uitsluitend wanneer
+de issue-ID 356 is, de afzender exact `Yolol100` met GitHub-rol
+`OWNER` is en de gehele tekst exact `/radar full` is. Eén comment
+start hoogstens één door de bestaande concurrency-guard beheerde **publieke**
+scan; het is geen Google Apps Script-hercontrole en geen bewijs van succes.
+
+Verifieer achtereenvolgens het concrete `event=issue_comment`-workflowresultaat,
+de geslaagde privacyguard, een daadwerkelijk nieuw
+`radar-public-data/latest.json` met 191 actieve bronnen en daarna een
+**latere echte** cloud Apps Script-ronde die de publieke resultaten in de
+privé-Radar importeert. GitHub Actions krijgt geen Applicant/CV-informatie.
+Plaats **nooit** privézoektermen, sollicitatiegegevens of geheime sleutels in
+dit publieke issue. Privébeoordeling en handmatige sollicitatie blijven
+in het gekoppelde Google Sheet en ChatGPT.
+
+De bestaande cloud `runVacatureRadar`-trigger elke 30 minuten blijft leidend.
+Deze issue-command-koppeling voegt geen extra schema, Web App of token toe.
+Een onmiddellijke **privé** Apps Script-hercontrole vanuit ChatGPT is hiermee
+niet beschikbaar; die vereist afzonderlijk beveiligde Google autorisatie.
+Geen extra trigger en geen automatische sollicitaties.
+
 ## Best-effort GitHub schedule and Windows backup
 
 GitHub Actions schedules are **best effort**, not a guaranteed timer: GitHub
