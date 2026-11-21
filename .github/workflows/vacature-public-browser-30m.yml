@@ -146,6 +146,12 @@ jobs:
           print("Public multi-engine statuses:",
                 [q["status"] for q in x.get("google",[])])
           PY
+      - name: Verify public-data privacy contract before publication
+        working-directory: trusted-source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python ingestion/public_report_guard.py "$RUNNER_TEMP/radar-latest.json" --expected-sources 233
       - name: Checkout isolated public-results branch after browsing is complete
         if: github.event_name == 'schedule' || inputs.mode == 'full' || inputs.mode == 'deep'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
