@@ -937,7 +937,31 @@ function radarVerificationHost_(url) {
 function radarVerificationAllowed_(url, sourceId, activeSources) {
   var host = radarVerificationHost_(url);
   if (!host || radarSharedCareersUrl_(url)) return false;
-  if (/^(?:job-boards\.greenhouse\.io|boards\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com|apply\.workable\.com|careers\.personio\.de|careers\.personio\.com|jobs\.wordpress\.net)$/.test(host)) return true;
+  // A recognizable ATS host alone is NOT sufficient: discovery/aggregator
+  // IDs must never claim an official ATS verification by borrowing its URL.
+  var officialRoots = {
+    'greenhouse': ['boards.greenhouse.io','ats'],
+    'lever': ['jobs.lever.co','ats'],
+    'ashby': ['jobs.ashbyhq.com','ats'],
+    'workable': ['apply.workable.com','ats'],
+    'personio': ['www.personio.com','ats'],
+    'wordpress-jobs': ['jobs.wordpress.net','job_board']
+  };
+  var official=officialRoots[String(sourceId)] || null;
+  if (official) {
+    var expected=official[0],type=official[1];
+    var approved=(activeSources || []).some(function (s) {
+      return s.id === sourceId && s.type === type &&
+        radarVerificationHost_(s.url) === expected;
+    });
+    if (approved) {
+      if (sourceId === 'greenhouse' &&
+          /^(?:job-boards|boards)\\.greenhouse\\.io$/.test(host)) return true;
+      if (sourceId === 'personio' &&
+          /^(?:careers\\.personio\\.(?:de|com))$/.test(host)) return true;
+      if (host === expected) return true;
+    }
+  }
   // Public ATS tenant hosts need BOTH an exact, active Register ATS source
   // and an approved provider-root mapping. Never trust arbitrary subdomains
   // or promote an indexed vacancy without original date/NL eligibility.
