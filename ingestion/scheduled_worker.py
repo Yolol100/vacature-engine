@@ -690,7 +690,8 @@ def site_index_fallback(
 
 
 def run(registry_path: Path, output_path: Path, *, limit: int = 0,
-        chrome: str | None = None, max_render: int = 90, google: bool = True) -> dict:
+        chrome: str | None = None, max_render: int = 90, google: bool = True,
+        delegate_fastlane: bool = False, specs_path: Path | None = None) -> dict:
     start = time.monotonic()
     registry = json.loads(registry_path.read_text(encoding="utf-8"))
     entries = registry["entries"]
@@ -698,10 +699,33 @@ def run(registry_path: Path, output_path: Path, *, limit: int = 0,
     for src in entries:
         assert safe_url(src["base_url"]), src["source_id"]
     checked = entries[:limit] if limit else entries
-    statuses: dict[str, dict] = {}
+    delegated: set[str] = set()
+    if delegate_fastlane:
+        if specs_path is None:
+            raise ValueError("Delegated mode requires the approved deploy specifications")
+        specs = json.loads(specs_path.read_text(encoding="utf-8"))
+        if not isinstance(specs, list):
+            raise ValueError("Invalid fast-lane specification format")
+        active_ids = {src["source_id"] for src in entries}
+        delegated = {
+            spec["source_id"] for spec in specs
+            if isinstance(spec, dict) and isinstance(spec.get("source_id"), str)
+            and spec["source_id"] in active_ids
+        }
+        if not delegated:
+            raise ValueError("No authorized fast-lane IDs match active source snapshot")
+    scan_targets = [src for src in checked if src["source_id"] not in delegated]
+    statuses: dict[str, dict] = {
+        src["source_id"]: {
+            "source_id": src["source_id"], "status": "delegated_fastlane",
+            "checked_at": "", "browser": "not_attempted", "candidate_count": 0,
+            "coverage": "apps_script_ats_rss_delegated_not_checked",
+            "url": src["base_url"]
+        } for src in checked if src["source_id"] in delegated
+    }
     jobs: list[dict] = []
     with ThreadPoolExecutor(max_workers=14) as pool:
-        tasks = {pool.submit(source_check, src): src for src in checked}
+        tasks = {pool.submit(source_check, src): src for src in scan_targets}
         for f in as_completed(tasks):
             src = tasks[f]
             try:
@@ -717,7 +741,7 @@ def run(registry_path: Path, output_path: Path, *, limit: int = 0,
         path = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
         chrome = path if os.path.isfile(path) else None
     # Round robin browser sampling across all remaining JS-dependent sources.
-    choices = [s for s in checked if statuses[s["source_id"]]["status"] == "http_200" and
+    choices = [s for s in scan_targets if statuses[s["source_id"]]["status"] == "http_200" and
                not statuses[s["source_id"]]["candidate_count"] and
                statuses[s["source_id"]]["coverage"] != "official_public_rss_not_full_historical_catalog"]
     epoch = int(time.time() // 1800)
@@ -762,7 +786,7 @@ def run(registry_path: Path, output_path: Path, *, limit: int = 0,
             # Every registered source gets its own direct attempt; when a
             # public site blocks it, try a small rotating SearXNG site query.
             # This does NOT mark the restricted source as reachable.
-            indexed, recovered = site_index_fallback(checked,statuses,epoch)
+            indexed, recovered = site_index_fallback(scan_targets,statuses,epoch)
             for item in indexed:
                 google_log.append({
                     "status":"source_site_index_"+item["status"],
@@ -808,6 +832,7 @@ def run(registry_path: Path, output_path: Path, *, limit: int = 0,
         "observations": list(unique.values())[:MAX_OUTPUT_LEADS],
         "summary": {
             "registered": len(entries),
+            "delegated_fastlane": len([x for x in statuses.values() if x["status"] == "delegated_fastlane"]),
             "attempted": sum(bool(x["checked_at"]) for x in statuses.values()),
             "http_ok": sum(x["status"] == "http_200" for x in statuses.values()),
             "browser_rendered": sum(x["browser"] == "rendered" for x in statuses.values()),
@@ -828,6 +853,9 @@ def main() -> None:
     p.add_argument("--output", default="worker/latest.json")
     p.add_argument("--limit", type=int, default=0)
     p.add_argument("--max-render", type=int, default=90)
+    p.add_argument("--delegate-fastlane", action="store_true",
+                   help="Leave approved ATS/RSS source IDs to Apps Script; default checks all sources")
+    p.add_argument("--fastlane-specs", default="ingestion/source-specs.deploy.json")
     p.add_argument("--no-browser", action="store_true")
     p.add_argument("--no-google", action="store_true")
     p.add_argument("--google-check-only", action="store_true",
@@ -857,7 +885,9 @@ def main() -> None:
         return
     result = run(Path(a.registry), Path(a.output), limit=a.limit,
                  chrome="" if a.no_browser else None, max_render=0 if a.no_browser else a.max_render,
-                 google=not a.no_google)
+                 google=not a.no_google,
+                 delegate_fastlane=a.delegate_fastlane,
+                 specs_path=Path(a.fastlane_specs) if a.delegate_fastlane else None)
     print(json.dumps({"status": "completed", **result["summary"]}, ensure_ascii=False))
 
 

@@ -65,7 +65,7 @@ and `vacancy_candidate_storage_and_dedupe` rules.
 The existing **30-minute Apps Script Radar** retains the 27 approved
 ATS/feed specifications (17 unique source IDs), and imports public
 observations from a separately scheduled **GitHub Actions browser worker**.
-This worker attempts all **233 registered public source URLs** from a
+This worker records all **233 registered public source IDs** from a
 sanitized snapshot, renders JavaScript pages in headless Chrome and also
 performs public Google discovery queries. Public observations live on the
 isolated \`radar-public-data\` branch and go to **unverified**
@@ -87,6 +87,11 @@ DuckDuckGo/Bing/Brave/Google search fallback, started after checkout with
 inherited engine defaults and JSON output. Search snippets remain pending
 leads only; blocked employer websites are never bypassed.
 
+Scheduled GitHub scans delegate approved direct ATS/RSS sources to Apps Script,
+recorded as `delegated_fastlane` without a duplicate GitHub HTTP check.
+Explicit `deep` workflow dispatch attempts all 233 source IDs. A source
+reachability result is not a verified vacancy.
+
 The on-demand \`vacature-search\` skill still verifies exact employer
 role, posting date, and NL eligibility. Never automatically apply.
 
@@ -105,8 +110,8 @@ Example: “Find new suitable remote jobs posted within the last seven days.”
   [code-only Apps Script sync workflow](automation/google-apps-script/SYNC.md)
   can update the **existing** scanner after Google OAuth and an exact live-hash
   check. It does not perform vacancy searches, create a trigger or run a
-  second scheduler. There are no scheduled or manually triggerable GitHub
-  vacancy searches.
+  second scheduler. The separate public-only browser worker runs on a schedule and on request.
+  It publishes unverified public observations only; applications are never automated.
 - `ingestion/source-specs.deploy.json` and
   `ingestion/source-specs.google-optional.json` are technical adapter examples;
   neither activates a source. Only live `Vacature Register:Bronnen` does.
@@ -124,7 +129,7 @@ Example: “Find new suitable remote jobs posted within the last seven days.”
   Sheets read-only `values:batchGet` call, instead of 7–8 sequential tab
   requests. Public discovery explicitly omits private `CandidateEvidence`.
   Missing or misordered tab results still stop the run before discovery.
-- The code runs no scheduled job searches or applications. Concurrent reads
+- The core ranking code submits no scheduled job searches or applications. Concurrent reads
   are limited to avoid provider rate limits. No source, application history
   or mandatory vacancy verification gate is removed.
 - CI tests assert overlapping public fetches, sequential SQLite writes,

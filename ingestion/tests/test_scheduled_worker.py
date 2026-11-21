@@ -82,6 +82,52 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(len(result["sources"]), 233)
             self.assertEqual(result["summary"]["saved_in_report"], 0)
 
+    def test_approved_fastlane_sources_are_delegated_without_network(self):
+        sources = [
+            {"source_id": "wordpress-jobs", "source_name": "WordPress Jobs",
+             "source_type": "job_board", "base_url": "https://jobs.wordpress.net/"},
+            {"source_id": "company-unique", "source_name": "Independent Employer",
+             "source_type": "employer_direct", "base_url": "https://example.org/jobs/"},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            registry = root / "registered.json"
+            specs = root / "fastlane.json"
+            registry.write_text(json.dumps({"entries": sources, "count": 2,
+                                            "snapshotted_at": "2026-11-21"}))
+            specs.write_text(json.dumps([{"source_id": "wordpress-jobs",
+                                          "adapter": "wordpressjobs"}]))
+            called = []
+            def fetch(source):
+                called.append(source["source_id"])
+                return ({"source_id": source["source_id"], "status": "http_200",
+                         "checked_at": worker.utc_now(), "browser": "not_attempted",
+                         "candidate_count": 0, "coverage": "overview_only",
+                         "url": source["base_url"]}, [])
+            with patch.object(worker, "source_check", fetch):
+                result = worker.run(registry, root / "delegated.json", max_render=0,
+                                    google=False, delegate_fastlane=True, specs_path=specs)
+            self.assertEqual(called, ["company-unique"])
+            self.assertEqual(result["summary"]["registered"], 2)
+            self.assertEqual(result["summary"]["attempted"], 1)
+            self.assertEqual(result["summary"]["delegated_fastlane"], 1)
+            self.assertEqual(result["sources"][0]["status"], "delegated_fastlane")
+            self.assertEqual(result["sources"][0]["checked_at"], "")
+            with patch.object(worker, "source_check", fetch):
+                deep = worker.run(registry, root / "deep.json", max_render=0,
+                                  google=False)
+            self.assertEqual(deep["summary"]["attempted"], 2)
+            self.assertEqual(deep["summary"]["delegated_fastlane"], 0)
+
+    def test_delegation_fails_closed_when_specs_are_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            registry = Path(tmp) / "registry.json"
+            registry.write_text(json.dumps({"entries": [self.src],
+                                            "count": 1, "snapshotted_at": "2026-11-21"}))
+            with self.assertRaisesRegex(ValueError, "approved deploy"):
+                worker.run(registry, Path(tmp) / "out.json", google=False,
+                           delegate_fastlane=True)
+
     def test_public_json_api_remote_role_pending(self):
         raw = json.dumps({"jobs": [
             {"jobTitle": "Remote WordPress Developer",

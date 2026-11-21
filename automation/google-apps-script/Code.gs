@@ -799,7 +799,7 @@ function radarWorkerParse_(raw, activeSources, nowMs) {
     }
     seen[id] = true;
   });
-  var attempted = 0, errors = 0, browserCount = 0;
+  var attempted = 0, errors = 0, browserCount = 0, delegated = 0;
   var logs = sources.map(function (s) {
     var item = data.sources.filter(function (entry) {
       return entry.source_id === s.id;
@@ -807,8 +807,15 @@ function radarWorkerParse_(raw, activeSources, nowMs) {
     var checked = String(item.checked_at || '');
     var code = String(item.status || '').slice(0, 55);
     var browser = String(item.browser || '').slice(0, 40);
-    if (checked) attempted++;
-    if (code !== 'http_200') errors++;
+    if (code === 'delegated_fastlane') {
+      if (checked || browser !== 'not_attempted') {
+        throw new Error('Delegated source cannot claim independent browser coverage');
+      }
+      delegated++;
+    } else {
+      if (checked) attempted++;
+      if (code !== 'http_200') errors++;
+    }
     if (browser === 'rendered') browserCount++;
     return [s.id,s.type,s.url,checked,code,Number(item.candidate_count || 0),
       String(item.coverage || '').slice(0, 100) +
@@ -820,7 +827,8 @@ function radarWorkerParse_(raw, activeSources, nowMs) {
   });
   return {
     observations: data.observations, logs: logs, registered: sources.length,
-    attempted: attempted, errors: errors, pending: sources.length - attempted,
+    attempted: attempted, errors: errors, delegated: delegated,
+    pending: sources.length - attempted - delegated,
     browserCount: browserCount,
     googleStatus: google.length ? google.join(', ').slice(0, 200) : 'not_checked',
     generatedAt: String(data.generated_at)
@@ -892,7 +900,7 @@ function radarWorkerImport_(register,radar,activeIds,known,oldKeys,family,config
   radarPublicHealthSheet_(radar,parsed.logs);
   return {
     total:parsed.registered,attempted:parsed.attempted,
-    errors:parsed.errors,pending:parsed.pending,
+    delegated:parsed.delegated,errors:parsed.errors,pending:parsed.pending,
     candidates:added.length,added:added,
     googleStatus:parsed.googleStatus,
     browserStatus:parsed.browserCount + ' public JS-pagina(s) gerenderd; onvolledige vacaturedekking',
@@ -1256,7 +1264,7 @@ function runVacatureRadar(event) {
           oldKeys,permittedFamily,config,started);
         additions = additions.concat(worker.added).slice(0,VACATURE_RADAR.maxNewRows);
         publicSources = {total:worker.total,attempted:worker.attempted,
-          errors:worker.errors,pending:worker.pending,candidates:worker.candidates,
+          delegated:worker.delegated,errors:worker.errors,pending:worker.pending,candidates:worker.candidates,
           googleStatus:worker.googleStatus,browserStatus:worker.browserStatus,
           generatedAt:worker.generatedAt};
       } catch (workerError) {
