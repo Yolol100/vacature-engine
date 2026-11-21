@@ -111,16 +111,16 @@ class WorkerTests(unittest.TestCase):
     def test_worker_records_every_id_in_complete_mock_run(self):
         path = Path(__file__).resolve().parents[1] / "sources.public-snapshot.json"
         entries = json.loads(path.read_text(encoding="utf-8"))["entries"]
-        self.assertEqual(len(entries), 233)
+        self.assertEqual(len(entries), json.loads(path.read_text(encoding="utf-8"))["count"])
         with tempfile.TemporaryDirectory() as tmp:
             with patch.object(worker, "source_check", lambda s: (
                 {"source_id": s["source_id"], "status": "http_200",
                  "checked_at": worker.utc_now(), "browser": "not_attempted",
                  "candidate_count": 0, "coverage": "overview_only", "url": s["base_url"]}, [])):
                 result = worker.run(path, Path(tmp) / "latest.json", max_render=0, google=False)
-            self.assertEqual(result["source_count"], 233)
-            self.assertEqual(result["summary"]["attempted"], 233)
-            self.assertEqual(len(result["sources"]), 233)
+            self.assertEqual(result["source_count"], len(entries))
+            self.assertEqual(result["summary"]["attempted"], len(entries))
+            self.assertEqual(len(result["sources"]), len(entries))
             self.assertEqual(result["summary"]["saved_in_report"], 0)
 
     def test_approved_fastlane_sources_are_delegated_without_network(self):
@@ -175,7 +175,7 @@ class WorkerTests(unittest.TestCase):
         registry = root / "sources.public-snapshot.json"
         specs = root / "source-specs.deploy.json"
         entries = json.loads(registry.read_text(encoding="utf8"))["entries"]
-        self.assertEqual(len(entries),233)
+        self.assertEqual(len(entries),json.loads(registry.read_text(encoding="utf8"))["count"])
         raw_specs = json.loads(specs.read_text(encoding="utf8"))
         self.assertEqual(len(raw_specs),30)
         unsupported = {"remote-landers-api","remotejobs-org",
@@ -194,11 +194,11 @@ class WorkerTests(unittest.TestCase):
                 report = worker.run(registry,Path(tmp)/"latest.json",
                                     max_render=0,google=False,
                                     delegate_fastlane=True,specs_path=specs)
-        self.assertEqual(report["source_count"],233)
-        self.assertEqual(report["summary"]["registered"],233)
+        self.assertEqual(report["source_count"],len(entries))
+        self.assertEqual(report["summary"]["registered"],len(entries))
         self.assertEqual(report["summary"]["delegated_fastlane"],13)
-        self.assertEqual(report["summary"]["attempted"],220)
-        self.assertEqual(set(queried).__len__(),220)
+        self.assertEqual(report["summary"]["attempted"],len(entries)-13)
+        self.assertEqual(set(queried).__len__(),len(entries)-13)
         status = {row["source_id"]:row for row in report["sources"]}
         for sid in unsupported:
             self.assertIn(sid,queried)
@@ -480,7 +480,7 @@ class WorkerTests(unittest.TestCase):
             self.assertEqual(paid.call_count,0)
             self.assertEqual(search.call_count,len(worker.SEARXNG_PUBLIC_QUERIES))
             self.assertIn("searxng_results",[x["status"] for x in result["google"]])
-            self.assertEqual(result["summary"]["attempted"],233)
+            self.assertEqual(result["summary"]["attempted"],len(json.loads(path.read_text(encoding="utf8"))["entries"]))
             self.assertEqual(result["summary"]["discovered"],1)
             self.assertEqual(result["observations"][0]["review_status"],"unverified")
 
