@@ -1236,9 +1236,12 @@ test('automated verification permits only exact official HTTPS roles, never aggr
   const s=load();
   const active=[
     {id:'company-test',type:'employer_direct',url:'https://jobs.example.org/careers'},
+    {id:'greenhouse',type:'ats',url:'https://boards.greenhouse.io/'},
     {id:'google-jobs',type:'discovery',url:'https://www.google.com/search'}
   ];
   assert.equal(s.radarVerificationAllowed_('https://job-boards.greenhouse.io/acme/jobs/123','greenhouse',active),true);
+  assert.equal(s.radarVerificationAllowed_('https://job-boards.greenhouse.io/acme/jobs/123','google-jobs',active),false);
+  assert.equal(s.radarVerificationAllowed_('https://job-boards.greenhouse.io/acme/jobs/123','greenhouse',[]),false);
   assert.equal(s.radarVerificationAllowed_('https://jobs.example.org/jobs/123','company-test',active),true);
   assert.equal(s.radarVerificationAllowed_('https://jobs.example.org/jobs/123','google-jobs',active),false);
   assert.equal(s.radarVerificationAllowed_('https://jobs.example.org/careers','company-test',active),false);
@@ -1389,6 +1392,143 @@ test('existing 30-minute cloud runner includes private four-gate audit and prese
     runner.indexOf('radarFourGateAudit_('));
   assert.ok(runner.indexOf('radarFourGateAudit_(') <
     runner.indexOf('radarUpdateDashboard_('));
+});
+
+test('official ATS evidence always requires an active matching approved source', () => {
+  const s=load();
+  const roots=[
+    ['greenhouse','https://boards.greenhouse.io/','https://job-boards.greenhouse.io/acme/jobs/123'],
+    ['lever','https://jobs.lever.co/','https://jobs.lever.co/acme/123'],
+    ['ashby','https://jobs.ashbyhq.com/','https://jobs.ashbyhq.com/acme/123'],
+    ['workable','https://apply.workable.com/','https://apply.workable.com/acme/j/123'],
+    ['personio','https://www.personio.com/','https://careers.personio.de/acme/job/123'],
+    ['wordpress-jobs','https://jobs.wordpress.net/','https://jobs.wordpress.net/job/wp-developer']
+  ];
+  for(const [id,root,url] of roots) {
+    const active=[{id,type:id==='wordpress-jobs'?'job_board':'ats',url:root}];
+    assert.equal(s.radarVerificationAllowed_(url,id,active),true,id);
+    assert.equal(s.radarVerificationAllowed_(url,id,[]),false,'unregistered '+id);
+    assert.equal(s.radarVerificationAllowed_(url,'google-jobs',active),false,'aggregator '+id);
+    assert.equal(s.radarVerificationAllowed_(url,id,active.map(x=>({...x,url:'https://evil.example/jobs'}))),false,'wrong origin '+id);
+    assert.equal(s.radarVerificationAllowed_(url,id,active.map(x=>({...x,type:'discovery'}))),false,'wrong source type '+id);
+  }
+});
+
+test('official source redirect stays same-host HTTPS, counted and never follows untrusted targets', () => {
+  const old='https://jobs.wordpress.net/job/wpmu-support';
+  const final='https://jobs.wordpress.net/job/wpmu-support-specialist';
+  const visited=[];
+  const s=load({UrlFetchApp:{fetch(url,options){
+    visited.push({url,options});
+    return url===old ?
+      {getResponseCode(){return 301;},getAllHeaders(){return {Location:'/job/wpmu-support-specialist'};}} :
+      {getResponseCode(){return 200;},getAllHeaders(){return {'Content-Type':'text/html'};},
+        getContentText(){return '<html>official</html>';}}
+  }}});
+  const ok=s.radarVerificationFetch_(old,2);
+  assert.equal(ok.fetches,2);
+  assert.equal(ok.finalUrl,final);
+  assert.match(ok.html,/official/);
+  assert.deepEqual(visited.map(x=>x.url),[old,final]);
+  assert.ok(visited.every(x=>x.options.followRedirects===false));
+  visited.length=0;
+  const budget=s.radarVerificationFetch_(old,1);
+  assert.equal(budget.status,'AUTO_REDIRECT_REVIEW');
+  assert.equal(budget.fetches,1);
+  assert.equal(visited.length,1);
+  for(const location of [
+    'https://another.example/job/123','http://jobs.wordpress.net/job/a',
+    'https://127.0.0.1/job/a','https://jobs.wordpress.net/careers',
+    old]) {
+    const guarded=load({UrlFetchApp:{fetch(){return {
+      getResponseCode(){return 302;},getAllHeaders(){return {Location:location};}
+    };}}});
+    const result=guarded.radarVerificationFetch_(old,2);
+    assert.equal(result.status,'AUTO_REDIRECT_REVIEW',location);
+    assert.equal(result.fetches,1);
+  }
+});
+
+test('every candidate receives four non-promoting evidence gates and private profile check', () => {
+  const s=load(), at='2026-11-22T01:00:00Z';
+  const sources=[{id:'greenhouse',type:'ats',url:'https://boards.greenhouse.io/'},
+    {id:'google-jobs',type:'discovery',url:'https://www.google.com/search'}];
+  const rows=Array.from({length:115},(_,i)=>{
+    const row=new Array(17).fill('');
+    row[0]='key-'+i;row[3]=i===114?'retired':i===113?'google-jobs':'greenhouse';
+    row[6]='WordPress Developer '+i;
+    row[7]=i===113?'https://www.jobleads.com/nl/job/role':
+      'https://job-boards.greenhouse.io/acme/jobs/'+i;
+    row[10]=i===0?'geography_restricted_review':
+      i===1?'historical_review':i===2?'excluded_unrelated_role':'date_unknown_review';
+    if(i===3)row[14]='AUTO_EVIDENCE_READY_REVIEW';
+    if(i===4)row[14]='AUTO_SOURCE_BLOCKED_REVIEW';
+    return row;
+  });
+  const original=JSON.stringify(rows);
+  const result=s.radarFourGateRows_(rows,sources,
+    ['Hands-on WordPress WooCommerce Elementor web development',
+      'Front-end JavaScript HTML CSS responsive UX design'],
+    {target_role_families:'wordpress_ecosystem,web_design_development'},at);
+  assert.equal(result.length,115);
+  assert.equal(JSON.stringify(rows),original,'no overwrite of manual sources or evidence');
+  assert.ok(result.every(row=>row.length===13));
+  assert.ok(result.every(row=>!row[8].includes('GOEDGEKEURD')&&!row[8].includes('VERIFIED')));
+  assert.equal(result[0][6],'NL_UITGESLOTEN');
+  assert.equal(result[0][8],'UITGESLOTEN_OF_HISTORISCH');
+  assert.equal(result[1][5],'HISTORISCH_OF_TE_OUD');
+  assert.equal(result[2][7],'NIET_PASSENDE_FUNCTIE');
+  assert.equal(result[3][4],'OFFICIELE_PAGINA_VOORBEWIJS');
+  assert.equal(result[3][5],'DATE_POSTED_VOORLOPIG');
+  assert.equal(result[3][6],'NL_OP_PAGINA_VOORLOPIG');
+  assert.equal(result[3][7],'WEBTAKEN_EN_CV_VOORBEWIJS');
+  assert.equal(result[3][8],'ONZEKER_BEWIJS_NODIG');
+  assert.equal(result[4][4],'BRON_OPVRAAG_ONZEKER');
+  assert.equal(result[113][4],'OFFICIELE_LINK_ONTBREEKT');
+  assert.equal(result[114][8],'HISTORISCH_BRON_NIET_ACTIEF');
+  assert.equal(s.radarFourGateRows_(rows,sources,[],
+    {target_role_families:'wordpress_ecosystem'},at)[3][7],
+    'GEEN_VOLLEDIG_BEWEZEN_FUNCTIEMATCH');
+});
+
+test('four-gate runner consumes live CandidateEvidence but never approves or sends', () => {
+  const s=load(),events=[];
+  const headers=[...s.RADAR_LEAD_COLUMNS,
+    'Hercontrole (UTC)','Uitkomst hercontrole','Bewijs en resterende onzekerheid','Gecontroleerde URL'];
+  const row=['k','','','greenhouse','1','Acme','WordPress Developer',
+    'https://job-boards.greenhouse.io/acme/jobs/123','','Remote',
+    'date_unknown_review','ats','','','AUTO_EVIDENCE_READY_REVIEW','',''];
+  const sourceSheet=dataSheet('Bronvondsten',[headers,row]);
+  const cv=dataSheet('CandidateEvidence',[
+    ['evidence_id','category','claim','source_type','source_ref','source_locator',
+     'language','confidence','verified_at','active','notes'],
+    ['evidence1','development','WordPress website development','','','','',
+     'high','2026-11-18T00:00:00Z',true,''],
+    ['evidence2','development','Unverified React only','','','','',
+     'low','2026-11-18T00:00:00Z',true,'']
+  ]);
+  const register={getSheetByName(name){
+    if(name==='CandidateEvidence')return cv;
+    throw Error('wrong register tab '+name);
+  }};
+  const radar={getSheetByName(name){
+    if(name==='Bronvondsten')return sourceSheet;
+    throw Error('wrong radar tab '+name);
+  }};
+  s.radarPublicSources_=()=>[{id:'greenhouse',type:'ats',url:'https://boards.greenhouse.io/'}];
+  s.radarWriteAuditSnapshot_=(dest,name,header,rows)=>events.push({name,header,rows});
+  const result=s.radarFourGateAudit_(register,radar,
+    {target_role_families:'wordpress_ecosystem'},Date.parse('2026-11-22T01:00:00Z'));
+  assert.equal(result.candidates,1);
+  assert.equal(result.approved,0);
+  assert.equal(result.activeCvEvidenceCount,1);
+  assert.equal(events.length,1);
+  assert.equal(events[0].name,'Verificatie 4 eisen');
+  assert.equal(events[0].rows[0][8],'ONZEKER_BEWIJS_NODIG');
+  const runner=code.slice(code.indexOf('function runVacatureRadar(event) {'),
+    code.indexOf('function verifyVacatureRadarOnDemand()'));
+  assert.match(runner,/radarFourGateAudit_\(register,radar,config,Date\.now\(\)\)/);
+  assert.match(runner,/fourGateAudit = \{status:'error_preserved_data',approved:0\}/);
 });
 
 test('automated verification distinguishes strong official evidence from missing original date or NL permission', () => {
