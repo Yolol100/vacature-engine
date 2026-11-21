@@ -73,6 +73,110 @@ test('ambiguous triggers block migration without deleting or creating any trigge
   assert.equal(creates,0);
 });
 
+test('full candidate audit triages all 115 without verification claims or modifying evidence', () => {
+  const s=load(), now='2026-11-22T14:00:00.000Z';
+  const active=[{id:'greenhouse',type:'ats',url:'https://job-boards.greenhouse.io/'},
+    {id:'google-jobs',type:'discovery',url:'https://www.google.com/search'}];
+  const rows=Array.from({length:115},(_,i)=>{
+    const row=new Array(17).fill('');
+    row[0]='candidate-'+i;
+    row[3]=i===114?'retired-source':i===113?'google-jobs':'greenhouse';
+    row[6]='WordPress Developer '+i;
+    row[7]=i===113?'https://www.jobleads.com/nl/job/role':
+      'https://job-boards.greenhouse.io/acme/jobs/'+i;
+    row[10]=i<12?'excluded_listing_page':i===12?'closed_official':
+      i===13?'historical_review':i===14?'geography_restricted_review':
+      i===15?'existing_register_role_review':'date_unknown_review';
+    if (i===16) {
+      row[14]='AUTO_EVIDENCE_READY_REVIEW';
+      row[15]='Handmatige bewijsnotitie, niet wijzigen';
+    }
+    return row;
+  });
+  const baseline=JSON.stringify(rows),out=s.radarCandidateAssessmentRows_(rows,active,now);
+  assert.equal(out.length,115);
+  assert.equal(JSON.stringify(rows),baseline,'candidate statuses and notes are unchanged');
+  assert.equal(out[0][5],'BUITEN_VACATURE_SELECTIE');
+  assert.equal(out[12][5],'ALS_GESLOTEN_GEMARKEERD');
+  assert.equal(out[13][5],'HISTORISCHE_BRONHINT');
+  assert.equal(out[14][5],'NL_NIET_TOEGESTAAN_VOLGENS_BRON');
+  assert.equal(out[15][5],'BESTAANDE_REGISTER_MATCH_CONTROLEREN');
+  assert.equal(out[16][5],'VOORBEWIJS_NOG_HANDMATIG_CONTROLEREN');
+  assert.equal(out[16][7],'AUTO_EVIDENCE_READY_REVIEW');
+  assert.equal(out[113][5],'OFFICIELE_VACATURELINK_NIET_BEWEZEN');
+  assert.equal(out[114][5],'BRON_NIET_ACTIEF');
+  assert.ok(out.every(row=>row.length===10));
+  assert.ok(out.every(row=>!/(?:^|_)VERIFIED(?:_|$)|GECONTROLEERD_EN_GEVERIFIEERD/.test(row[5])));
+});
+
+test('audit snapshots trim old derived records without changing the canonical lead sheet', () => {
+  const s=load(),header=['id','triage'],events=[];
+  const tab={
+    getLastRow(){return 116;},getMaxRows(){return 150;},
+    getRange(row,column,height=1,width=1) {
+      return {
+        getValue(){assert.equal(row,1);return header[column-1];},
+        setValues(values){events.push(['write',row,column,height,width,values.length]);},
+        clearContent(){events.push(['clear',row,column,height,width]);}
+      };
+    }
+  };
+  const target={getSheetByName(name){assert.equal(name,'Kandidaatbeoordeling');return tab;}};
+  s.radarWriteAuditSnapshot_(target,'Kandidaatbeoordeling',header,[['active','control needed']]);
+  assert.deepEqual(events,[['write',2,1,1,2,1],['clear',3,1,114,2]]);
+  events.length=0;
+  const bad={
+    getLastRow(){return 4;},getMaxRows(){return 15;},
+    getRange(row,column){return {getValue(){return column===2?'wrong':header[column-1];},
+      setValues(){events.push(['wrong_write']);}};}
+  };
+  assert.throws(()=>s.radarWriteAuditSnapshot_(
+    {getSheetByName(){return bad;}},'Kandidaatbeoordeling',header,[]),
+    /header conflict/);
+  assert.deepEqual(events,[],'corrupted schema must fail closed');
+});
+
+test('fastlane audit reports actual account-specific Apps Script properties and cooldowns', () => {
+  const s=load(),now=Date.parse('2026-11-22T14:00:00Z');
+  const state=new Map([
+    ['RADAR_SOURCE_FAILURE_AT_workable_awesomemotive',String(now-60*60000)],
+    ['RADAR_SOURCE_FAILURE_COUNT_workable_awesomemotive','3'],
+    ['RADAR_SOURCE_RETRY_AT_workable_awesomemotive',String(now+60*60000)],
+    ['RADAR_SOURCE_SUCCESS_remote-ok_global',String(now-20*60000)],
+    ['RADAR_SOURCE_SUCCESS_greenhouse_gitlab',String(now-4*86400000)]
+  ]);
+  const props={getProperty(k){return state.get(k)||null;},
+    setProperty(){throw Error('read-only audit must not update source state');}};
+  const specs=[
+    {adapter:'workable',source_id:'workable',account:'awesomemotive'},
+    {adapter:'remoteok',source_id:'remote-ok',account:'global'},
+    {adapter:'greenhouse',source_id:'greenhouse',account:'gitlab'},
+    {adapter:'lever',source_id:'lever',account:'example'}
+  ];
+  const rows=s.radarFastlaneAuditRows_(specs,props,now);
+  assert.equal(rows.length,4);
+  assert.deepEqual(rows.map(x=>x[3]),[
+    'WACHTTIJD','RECENT_SUCCES','OUD_SUCCES','GEEN_BEWEZEN_SUCCES']);
+  assert.equal(rows[0][6],new Date(now+60*60000).toISOString());
+  assert.equal(rows[1][4],new Date(now-20*60000).toISOString());
+  assert.equal(rows[2][4],new Date(now-4*86400000).toISOString());
+  assert.equal(rows[3][4],'');
+});
+
+test('normal 30-minute runner refreshes candidate and source audits without a new trigger', () => {
+  const codeStart=code.indexOf('function runVacatureRadar(event) {');
+  const codeEnd=code.indexOf('function verifyVacatureRadarOnDemand()',codeStart);
+  const runner=code.slice(codeStart,codeEnd);
+  assert.match(runner,/radarCandidateAssessment_\(register,radar,Date\.now\(\)\)/);
+  assert.match(runner,/radarFastlaneAudit_\(radar,sourceSpecs,props,Date\.now\(\)\)/);
+  assert.ok(runner.indexOf('radarVerifyExistingCandidates_(') <
+    runner.indexOf('radarCandidateAssessment_('));
+  assert.ok(runner.indexOf('radarCandidateAssessment_(') <
+    runner.indexOf('radarUpdateDashboard_('));
+  assert.match(runner,/candidateAudit = \{status:'error_preserved_data'\}/);
+  assert.match(runner,/fastlaneAudit = \{status:'error_preserved_data'\}/);
+});
+
 test('registered source URLs reject private and non-HTTPS targets', () => {
   const s=load();
   assert.equal(s.radarPublicRequestUrl_({id:'source',url:'http://example.com/jobs'},0),'');
