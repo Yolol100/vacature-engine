@@ -43,7 +43,7 @@ test('on-demand public scanner starts only from the exact owner comment on dedic
     'Publish ONLY public-source observations for existing Apps Script intake',
     'Remove ephemeral localhost SearXNG'
   ]) {
-    const anchor = '      - name: ' + name + '\n';
+    const anchor = '      - name: ' + name;
     const at = publicWorkflow.indexOf(anchor);
     assert.ok(at >= 0, 'Missing step: ' + name);
     const next=publicWorkflow.indexOf('\n      - name: ', at+anchor.length);
