@@ -2,7 +2,7 @@
   "schema_version": 1,
   "source": "Vacature Register:Bronnen",
   "snapshotted_at": "2026-11-22",
-  "count": 194,
+  "count": 193,
   "entries": [
     {
       "source_id": "linkedin-jobs",
@@ -741,12 +741,6 @@
       "source_name": "Illustrate Digital",
       "source_type": "employer_direct",
       "base_url": "https://illustrate.digital/careers/"
-    },
-    {
-      "source_id": "flexjobs",
-      "source_name": "FlexJobs",
-      "source_type": "job_board",
-      "base_url": "https://www.flexjobs.com/remote-jobs"
     },
     {
       "source_id": "eu-remote-jobs",
