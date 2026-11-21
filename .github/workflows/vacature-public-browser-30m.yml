@@ -1,4 +1,5 @@
 name: Vacature Radar - openbare bronnen en browser (30m)
+run-name: "Public radar: ${{ github.event_name == 'schedule' && 'schedule' || inputs.mode }}"
 
 # Explicitly requested by the account owner on 2026-11-21.
 # Re-registered again on 2026-11-21 after no automatic publication was observed.
@@ -45,7 +46,9 @@ jobs:
           python-version: '3.12'
       - name: Run no-network security and parsing tests
         working-directory: trusted-source
-        run: python -m unittest discover -s ingestion/tests -p test_scheduled_worker.py -v
+        run: |
+          python -m unittest discover -s ingestion/tests -p test_scheduled_worker.py -v
+          python -m unittest discover -s ingestion/tests -p test_public_report_guard.py -v
       - name: Inspect installed Chrome (do not claim browser coverage if missing)
         shell: bash
         run: |
@@ -147,6 +150,8 @@ jobs:
                 [q["status"] for q in x.get("google",[])])
           PY
       - name: Verify public-data privacy contract before publication
+        # Account-only checks intentionally create no JSON snapshot.
+        if: github.event_name == 'schedule' || (inputs.mode != 'google_check' && inputs.mode != 'google_probe')
         working-directory: trusted-source
         shell: bash
         run: |
