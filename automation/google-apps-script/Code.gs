@@ -937,7 +937,31 @@ function radarVerificationHost_(url) {
 function radarVerificationAllowed_(url, sourceId, activeSources) {
   var host = radarVerificationHost_(url);
   if (!host || radarSharedCareersUrl_(url)) return false;
-  if (/^(?:job-boards\.greenhouse\.io|boards\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com|apply\.workable\.com|careers\.personio\.de|careers\.personio\.com|jobs\.wordpress\.net)$/.test(host)) return true;
+  // A recognizable ATS host alone is NOT sufficient: discovery/aggregator
+  // IDs must never claim an official ATS verification by borrowing its URL.
+  var officialRoots = {
+    'greenhouse': ['boards.greenhouse.io','ats'],
+    'lever': ['jobs.lever.co','ats'],
+    'ashby': ['jobs.ashbyhq.com','ats'],
+    'workable': ['apply.workable.com','ats'],
+    'personio': ['www.personio.com','ats'],
+    'wordpress-jobs': ['jobs.wordpress.net','job_board']
+  };
+  var official=officialRoots[String(sourceId)] || null;
+  if (official) {
+    var expected=official[0],type=official[1];
+    var approved=(activeSources || []).some(function (s) {
+      return s.id === sourceId && s.type === type &&
+        radarVerificationHost_(s.url) === expected;
+    });
+    if (approved) {
+      if (sourceId === 'greenhouse' &&
+          /^(?:job-boards|boards)\.greenhouse\.io$/.test(host)) return true;
+      if (sourceId === 'personio' &&
+          /^(?:careers\.personio\.(?:de|com))$/.test(host)) return true;
+      if (host === expected) return true;
+    }
+  }
   // Public ATS tenant hosts need BOTH an exact, active Register ATS source
   // and an approved provider-root mapping. Never trust arbitrary subdomains
   // or promote an indexed vacancy without original date/NL eligibility.
@@ -1009,28 +1033,56 @@ function radarVerificationEvidence_(row, html, nowMs, config) {
     reason:'Exacte vacaturepagina noemt remote Nederland, relevante taken en recente datePosted; oorspronkelijke datum, openstelling, authenticiteit en kandidaatfit blijven onafhankelijk te bevestigen'};
 }
 
-function radarVerificationFetch_(url) {
-  // HTTPS only, no redirects to unapproved hosts or private endpoints.
-  var response = UrlFetchApp.fetch(url, {
-    muteHttpExceptions:true,followRedirects:false,
-    headers:{Accept:'text/html, application/xhtml+xml'}
-  });
-  var status = response.getResponseCode();
-  if (status !== 200) {
-    return {status:status === 401 || status === 403 || status === 429 || status >= 500 ?
-      'AUTO_SOURCE_BLOCKED_REVIEW' : 'AUTO_HTTP_REVIEW',
-      reason:'Officiele pagina gaf HTTP ' + status + '; niet als gesloten of geverifieerd behandelen'};
+function radarVerificationFetch_(url,maxFetches) {
+  // One tightly bounded same-host HTTPS canonical redirect is acceptable.
+  // NEVER follow cross-host, private, non-HTTPS, looped or listing redirects.
+  var urlNow = radarNormalizeUrl_(String(url || ''));
+  var startHost = radarVerificationHost_(urlNow);
+  var allowed = Math.max(1,Math.min(2,Number(maxFetches || 1)));
+  if (!urlNow || !startHost || radarSharedCareersUrl_(urlNow)) {
+    return {fetches:0,status:'AUTO_INVALID_URL_REVIEW',
+      reason:'Geen exact goedgekeurde HTTPS vacaturelink'};
   }
-  var headers = response.getAllHeaders ? response.getAllHeaders() : {};
-  var mime = String(headers['Content-Type'] || headers['content-type'] || '').toLowerCase();
-  if (mime && !/text\/html|application\/xhtml\+xml/.test(mime)) {
-    return {status:'AUTO_CONTENT_TYPE_REVIEW',reason:'Onverwacht response-type op vacaturepagina'};
+  for (var n=0;n<allowed;n++) {
+    var response = UrlFetchApp.fetch(urlNow, {
+      muteHttpExceptions:true,followRedirects:false,
+      headers:{Accept:'text/html, application/xhtml+xml'}
+    });
+    var status = response.getResponseCode();
+    if ([301,302,307,308].indexOf(status) !== -1) {
+      var heads = response.getAllHeaders ? response.getAllHeaders() : {};
+      var nextRaw = String(heads.Location || heads.location || '').trim();
+      if (/^\/[^\/]/.test(nextRaw)) nextRaw = 'https://' + startHost + nextRaw;
+      var next = radarNormalizeUrl_(nextRaw);
+      if (!next || radarVerificationHost_(next) !== startHost ||
+          radarSharedCareersUrl_(next) || next === urlNow) {
+        return {fetches:n+1,status:'AUTO_REDIRECT_REVIEW',
+          reason:'HTTP-doorverwijzing buiten dezelfde exacte HTTPS vacature of terug naar zichzelf'};
+      }
+      if (n+1 >= allowed) {
+        return {fetches:n+1,status:'AUTO_REDIRECT_REVIEW',
+          reason:'Veilige doorverwijzing herkend maar verzoekbudget is opgebruikt'};
+      }
+      urlNow = next;
+      continue;
+    }
+    if (status !== 200) {
+      return {fetches:n+1,status:status === 401 || status === 403 || status === 429 || status >= 500 ?
+        'AUTO_SOURCE_BLOCKED_REVIEW' : 'AUTO_HTTP_REVIEW',
+        reason:'Officiele pagina gaf HTTP ' + status + '; niet als gesloten of geverifieerd behandelen'};
+    }
+    var headers = response.getAllHeaders ? response.getAllHeaders() : {};
+    var mime = String(headers['Content-Type'] || headers['content-type'] || '').toLowerCase();
+    if (mime && !/text\/html|application\/xhtml\+xml/.test(mime)) {
+      return {fetches:n+1,status:'AUTO_CONTENT_TYPE_REVIEW',reason:'Onverwacht response-type op vacaturepagina'};
+    }
+    var html = response.getContentText();
+    if (html.length > 180000) {
+      return {fetches:n+1,status:'AUTO_PAGE_TOO_LARGE_REVIEW',reason:'HTML groter dan veiligheidsbudget'};
+    }
+    return {html:html,finalUrl:urlNow,fetches:n+1};
   }
-  var html = response.getContentText();
-  if (html.length > 180000) {
-    return {status:'AUTO_PAGE_TOO_LARGE_REVIEW',reason:'HTML groter dan veiligheidsbudget'};
-  }
-  return {html:html};
+  return {fetches:allowed,status:'AUTO_REDIRECT_REVIEW',reason:'Geen definitieve HTTPS vacaturepagina bereikt'};
 }
 
 function radarVerifyExistingCandidates_(register, radar, config, started, props) {
@@ -1082,7 +1134,11 @@ function radarVerifyExistingCandidates_(register, radar, config, started, props)
     } else {
       summary.requests++;
       try {
-        var fetch = radarVerificationFetch_(url);
+        var fetch = radarVerificationFetch_(url,
+          VACATURE_RADAR.verifyMaxFetchesPerRun - summary.requests + 1);
+        // Reserve one request before UrlFetchApp; count a second same-host
+        // redirect fetch against the same global four-request safety budget.
+        summary.requests += Math.max(0,Math.min(1,Number(fetch.fetches || 1)-1));
         outcome = fetch.html == null ? fetch : radarVerificationEvidence_(row,fetch.html,nowMs,config);
       } catch (error) {
         outcome = {status:'AUTO_SOURCE_BLOCKED_REVIEW',
@@ -1200,6 +1256,115 @@ function radarWriteAuditSnapshot_(radar, name, header, rows) {
     tab.getRange(rows.length+2,1,previousLast-rows.length-1,header.length).clearContent();
   }
 }
+
+/**
+ * Read the only authoritative private candidate profile evidence from the
+ * Register. Never publish these claims/IDs to the GitHub browser worker.
+ * Inactive evidence and unsupported confidence levels are not used.
+ */
+function radarActiveProfileEvidence_(register) {
+  var mapped = radarRecordMap_(radarTab_(register,'CandidateEvidence'));
+  ['evidence_id','claim','confidence','active'].forEach(function (key) {
+    if (mapped.names[key] == null) throw new Error('Profile evidence schema conflict: ' + key);
+  });
+  return mapped.values.filter(function (row) {
+    return String(row[mapped.names.active] || '').toLowerCase() === 'true' &&
+      /^(?:high|medium)$/i.test(String(row[mapped.names.confidence] || '')) &&
+      !!String(row[mapped.names.claim] || '').trim();
+  }).map(function (row) {
+    return {id:String(row[mapped.names.evidence_id] || ''),
+      claim:String(row[mapped.names.claim] || '')};
+  }).filter(function (item) {return !!item.id;});
+}
+
+// Every automatic gate is a *preliminary* evidence signal. None of these
+// statuses authorizes an application, a final verified claim or a new Register
+// vacancy. Empty evidence is UNKNOWN, never proof of an empty job market.
+function radarFourGateRows_(rows,sources,evidence,family,nowMs) {
+  // Protect both production and mock fixtures from missing/invalid timestamps.
+  nowMs = Number(nowMs);
+  if (!isFinite(nowMs) || nowMs <= 0) nowMs = Date.now();
+  var active={};
+  (sources || []).forEach(function (source) {active[source.id]=source;});
+  var terms=[
+    /wordpress|woocommerce|elementor|gutenberg|\bacf\b|\bphp\b/i,
+    /front[ -]?end|html|css|javascript|react|vue/i,
+    /web design|web designer|website|web develop|\bux\b|\bui\b|figma|accessibility|wcag/i
+  ];
+  return (rows || []).filter(function (row) {return !!row[0];}).map(function (row) {
+    var sid=String(row[3] || ''), status=String(row[10] || ''),
+      human=String(row[14] || ''), url=radarNormalizeUrl_(String(row[7] || '')),
+      title=String(row[6] || ''), src=active[sid];
+    var direct=!!(src && /^(?:ats|employer_direct|job_board)$/.test(src.type) &&
+      radarVerificationAllowed_(url,sid,sources));
+    var pageCheckedAt=Date.parse(String(row[13] || ''));
+    var hasFreshPage=human === 'AUTO_EVIDENCE_READY_REVIEW' &&
+      isFinite(pageCheckedAt) && pageCheckedAt <= nowMs + 300000 &&
+      nowMs - pageCheckedAt <= VACATURE_RADAR.verifyRecheckMs;
+    var official=direct ? 'PAGINA_NOG_CONTROLEREN' : 'OFFICIELE_LINK_ONBEWEZEN';
+    if (/^AUTO_(?:SOURCE_BLOCKED|HTTP|PAGE_TOO_LARGE|REDIRECT)_REVIEW$/.test(human)) {
+      official='PAGINA_NIET_BEWEZEN_OF_GEBLOKKEERD';
+    } else if (direct && hasFreshPage) {
+      official='OFFICIELE_PAGINA_VOORBEWIJS';
+    }
+    var date='ORIGINELE_DATUM_ONBEKEND';
+    if (status === 'historical_review' || human === 'Buiten 7 dagen op bronhint') {
+      date='OUD_OF_HISTORISCH_SIGNAAL';
+    } else if (human === 'AUTO_OLDER_DATE_REVIEW') {
+      date='BUITEN_ZEVEN_DAGEN_OP_PAGINA';
+    } else if (direct && hasFreshPage) {
+      date='DATEPOSTED_VOORBEWIJS_NIET_ORIGINEEL';
+    }
+    var nl='REMOTE_NL_NIET_BEWEZEN';
+    if (status === 'geography_restricted_review' || human === 'Buiten NL') {
+      nl='NL_GEBLOKKEERD';
+    } else if (direct && hasFreshPage) {
+      nl='NL_WERKLOCATIE_VOORBEWIJS';
+    }
+    var profile='FUNCTIE_EISEN_NOG_NIET_BEWEZEN',matched=[];
+    if (/^excluded_/.test(status) || status === 'role_scope_unverified_review' ||
+        status === 'project_lead_review' || human === 'Onvoldoende functiematch' ||
+        human === 'AUTO_DUTIES_REVIEW' || human === 'AUTO_ROLE_CONFLICT_REVIEW') {
+      profile='FUNCTIE_NIET_PASSEND';
+    } else if (src && radarRelevant_(title,'',String(family || '').split(','))) {
+      var bucket=terms.findIndex(function (re) {return re.test(title);});
+      if (bucket !== -1) matched=(evidence || []).filter(function (item) {
+        return terms[bucket].test(String(item.claim || ''));
+      }).map(function (item) {return item.id;}).slice(0,4);
+      if (matched.length) profile='PROFIEL_VOORBEWIJS_TAKEN_NOG_CHECKEN';
+    }
+    var decision=(nl === 'NL_GEBLOKKEERD' || profile === 'FUNCTIE_NIET_PASSEND' ||
+        status === 'closed_official' || status === 'historical_review' ||
+        /^excluded_/.test(status) || !src) ? 'UITGESLOTEN_OF_HISTORISCH' :
+      'TWIJFELGEVAL_NOG_GEEN_VOLLEDIG_BEWIJS';
+    var reason=decision === 'UITGESLOTEN_OF_HISTORISCH' ?
+      'Bestaande harde blokkade/historische melding; geen automatische goedkeuring' :
+      'Vereist onafhankelijke werkgever/ATS, originele datum, NL-toestemming en rolvereisten';
+    return [row[0],sid,title,String(row[7] || ''),
+      official,date,nl,profile,decision,
+      matched.join(', '),reason,new Date(nowMs).toISOString()].map(radarSafeCell_);
+  });
+}
+
+function radarFourGateAudit_(register,radar,config,nowMs) {
+  var candidates=radarRecordMap_(radarTab_(radar,'Bronvondsten'));
+  var sources=radarPublicSources_(register);
+  if (RADAR_LEAD_COLUMNS.some(function (key,i) {return candidates.header[i] !== key;})) {
+    throw new Error('Four-gate audit candidate schema conflict');
+  }
+  var evidence=radarActiveProfileEvidence_(register);
+  if (!evidence.length) throw new Error('No active verified profile evidence');
+  var rows=radarFourGateRows_(candidates.values,sources,evidence,
+    String(config.target_role_families || ''),nowMs);
+  var header=['candidate_key','source_id','title','candidate_url',
+    'official_link_gate','original_date_gate','remote_nl_gate','profile_fit_gate',
+    'decision_not_final','private_evidence_ids','missing_proof','evaluated_utc'];
+  radarWriteAuditSnapshot_(radar,'Vierpuntscontrole',header,rows);
+  var count={};
+  rows.forEach(function (row) {count[row[8]]=(count[row[8]] || 0)+1;});
+  return {status:'provisional_not_approved',checked:rows.length,decisions:count};
+}
+
 
 function radarCandidateAssessment_(register,radar,nowMs) {
   var mapped = radarRecordMap_(radarTab_(radar,'Bronvondsten'));
@@ -1798,6 +1963,12 @@ function runVacatureRadar(event) {
       console.warn('Candidate audit unavailable; original leads preserved: ' +
         String(assessmentError && assessmentError.message || assessmentError).slice(0,120));
       result.candidateAudit = {status:'error_preserved_data'};
+    }
+    try { result.fourGateAudit = radarFourGateAudit_(register,radar,config,Date.now()); }
+    catch (verificationError) {
+      console.warn('Four-gate audit unavailable; verification policy stays fail-closed: ' +
+        String(verificationError && verificationError.message || verificationError).slice(0,120));
+      result.fourGateAudit = {status:'error_preserved_data',approved:0};
     }
     try { result.fastlaneAudit = radarFastlaneAudit_(radar,sourceSpecs,props,Date.now()); }
     catch (auditError) {
