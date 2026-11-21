@@ -481,6 +481,77 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(status["company"]["status"],"http_403")
         self.assertEqual(status["company"]["site_index_candidates"],0)
 
+    def test_only_registered_ats_tenants_can_recover_indexed_jobs(self):
+        families = (
+            ("workday", "https://www.myworkdayjobs.com/",
+             "https://acme.wd5.myworkdayjobs.com/en-US/careers/job/123",
+             "site:myworkdayjobs.com"),
+            ("freshteam-ats", "https://freshteam.com/",
+             "https://designstudio.freshteam.com/jobs/123",
+             "site:freshteam.com"),
+            ("softgarden-ats", "https://career.softgarden.de/",
+             "https://acme.career.softgarden.de/job/123",
+             "site:career.softgarden.de"),
+            ("successfactors-ats", "https://career2.successfactors.eu/",
+             "https://career5.successfactors.eu/careers/job/123",
+             "site:successfactors.eu"),
+        )
+        for source_id, root, good, prefix in families:
+            with self.subTest(source_id=source_id):
+                self.assertTrue(worker._same_public_host(good, root, source_id))
+                self.assertFalse(worker._same_public_host(good, root, "google-jobs"))
+                self.assertFalse(worker._same_public_host(
+                    "https://attacker.example.com/" + source_id, root, source_id))
+                self.assertFalse(worker._same_public_host(
+                    good.replace("https://", "http://"), root, source_id))
+                self.assertFalse(worker._same_public_host(
+                    good.replace(".com/", ".com.evil.net/")
+                        .replace(".de/", ".de.evil.net/")
+                        .replace(".eu/", ".eu.evil.net/"),
+                    root, source_id))
+                source = {"source_id":source_id, "base_url":root}
+                self.assertTrue(worker._source_site_index_query(source).startswith(prefix))
+        self.assertFalse(worker._same_public_host(
+            "https://foo.freshteam.com/jobs/123", "https://freshteam.com/",
+            "indeed-nl"))
+        self.assertTrue(worker._same_public_host(
+            "https://employer.example.com/jobs/123",
+            "https://employer.example.com/careers", "company-employer"))
+        self.assertFalse(worker._same_public_host(
+            "https://jobs.employer.example.com/jobs/123",
+            "https://employer.example.com/careers", "company-employer"))
+
+    def test_blocked_ats_site_index_recovers_tenant_roles_without_claiming_access(self):
+        source = {"source_id":"freshteam-ats", "source_type":"ats",
+                  "base_url":"https://freshteam.com/", "source_name":"Freshteam public ATS"}
+        status = {"freshteam-ats":{"status":"http_403","coverage":"blocked_or_failed"}}
+        url = "https://designstudio.freshteam.com/jobs/wordpress-role-123"
+        candidates = [
+            {"url":url,"source_id":"google-jobs","source_type":"discovery",
+             "title":"Remote WordPress Developer",
+             "review_status":"unverified","evidence":"Public search index"},
+            {"url":"https://freshteam.com.evil.example/jobs/123",
+             "source_id":"google-jobs","review_status":"unverified"},
+            {"url":"https://another.example.com/jobs/123",
+             "source_id":"google-jobs","review_status":"unverified"},
+        ]
+        queries = []
+        def search(query, index):
+            queries.append(query)
+            return ({"status":"searxng_results","engines_used":["bing"]}, candidates)
+        with patch.object(worker,"discover_searxng",side_effect=search):
+            checked, leads = worker.site_index_fallback([source],status,slot=0)
+        self.assertEqual(len(queries),1)
+        self.assertIn("site:freshteam.com",queries[0])
+        self.assertEqual([lead["url"] for lead in leads],[url])
+        self.assertEqual(leads[0]["source_id"],"freshteam-ats")
+        self.assertEqual(leads[0]["source_type"],"ats")
+        self.assertEqual(leads[0]["review_status"],"unverified")
+        self.assertIn("unverified",leads[0]["evidence"])
+        self.assertEqual(status["freshteam-ats"]["status"],"http_403")
+        self.assertEqual(status["freshteam-ats"]["site_index_candidates"],1)
+        self.assertEqual(checked[0]["accepted"],1)
+
     def test_browser_unavailable_is_honest(self):
         self.assertEqual(worker.render_with_chrome("https://example.com/", ""), ("browser_unavailable", ""))
 
