@@ -975,6 +975,8 @@ test('shared generic careers listings keep separate employer roles while blockin
   assert.equal(s.radarSharedCareersUrl_('https://boards.greenhouse.io/themeco'),true);
   assert.equal(s.radarSharedCareersUrl_('https://jobs.lever.co/themeco/1234'),false);
   assert.equal(s.radarSharedCareersUrl_('https://example.org/vacatures/page/10'),true);
+  assert.equal(s.radarSharedCareersUrl_('https://jobs.example.org/jobs/123'),false);
+  assert.equal(s.radarSharedCareersUrl_('https://jobs.example.org/jobs/page/3'),true);
 });
 
 
