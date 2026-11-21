@@ -21,6 +21,34 @@ test('public GitHub worker schedules exact half-hour slots and preserves free AP
   assert.match(publicWorkflow, /--delegate-fastlane/);
 });
 
+
+test('public worker isolates read-only account checks from the JSON publication gate', () => {
+  assert.match(publicWorkflow, /run-name: "Public radar: /);
+  const at = publicWorkflow.indexOf('      - name: Verify public-data privacy contract before publication\n');
+  assert.notEqual(at, -1, 'Missing privacy step');
+  const before = publicWorkflow.slice(at, publicWorkflow.indexOf('      - name: Checkout isolated', at));
+  assert.match(before, /inputs\.mode != 'google_check'/);
+  assert.match(before, /inputs\.mode != 'google_probe'/);
+  assert.match(before, /github\.event_name == 'schedule'/);
+  assert.match(before, /public_report_guard\.py/);
+  assert.match(publicWorkflow, /test_public_report_guard\.py -v/);
+  assert.match(publicWorkflow, /test_scheduled_worker\.py -v/);
+});
+
+test('Windows fallback checks a published full report, not an arbitrary smoke success', () => {
+  const watchdog = readFileSync(new URL('../windows-fallback/Watchdog.ps1', import.meta.url), 'utf8');
+  const installer = readFileSync(new URL('../windows-fallback/Install-Watchdog.ps1', import.meta.url), 'utf8');
+  assert.match(watchdog, /Public radar: full/);
+  assert.match(watchdog, /Public radar: deep/);
+  assert.match(watchdog, /contents\/latest\.json\?ref=radar-public-data/);
+  assert.match(watchdog, /SKIP_RECENT_PUBLICATION/);
+  assert.doesNotMatch(watchdog, /SKIP_RECENT_SUCCESS/);
+  assert.match(watchdog, /if \(\$VerifyOnly\)/);
+  assert.match(installer, /param\(\[switch\]\$Upgrade\)/);
+  assert.match(installer, /ROLLBACK_BACKUP=/);
+  assert.match(installer, /Read-only watchdog verification failed/);
+});
+
 function stepScript(name) {
   const anchor = '      - name: ' + name + '\n';
   const at = workflow.indexOf(anchor);
