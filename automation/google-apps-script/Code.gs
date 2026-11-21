@@ -1106,6 +1106,151 @@ function radarVerifyExistingCandidates_(register, radar, config, started, props)
   return summary;
 }
 
+
+/**
+ * Derived, fully repeatable triage for EVERY Radar candidate. This is not a
+ * second vacancy register and cannot promote a lead to verified or submitted.
+ * The canonical human status and notes in Bronvondsten are never modified.
+ * Exact official-page checks remain bounded by radarVerifyExistingCandidates_.
+ */
+function radarCandidateAssessmentRows_(rows, activeSources, checkedAt) {
+  var active = {};
+  (activeSources || []).forEach(function (source) { active[source.id] = true; });
+  return (rows || []).filter(function (row) { return !!row[0]; }).map(function (row) {
+    var sourceId = String(row[3] || '');
+    var status = String(row[10] || '');
+    var signal = String(row[14] || '');
+    var url = radarNormalizeUrl_(String(row[7] || ''));
+    var decision = 'OFFICIELE_VERIFICATIE_NODIG';
+    var next = 'Controleer originele datum, volledig remote Nederland, functietaken en werkgever/ATS.';
+    if (!active[sourceId]) {
+      decision = 'BRON_NIET_ACTIEF';
+      next = 'Historische kandidaat; geen nieuwe bronopvraag zonder heractivering in Register.';
+    } else if (/^excluded_/.test(status) || status === 'project_lead_review') {
+      decision = 'BUITEN_VACATURE_SELECTIE';
+      next = 'Geen bewezen passende individuele vacature; bestaande uitsluiting behouden.';
+    } else if (status === 'closed_official') {
+      decision = 'ALS_GESLOTEN_GEMARKEERD';
+      next = 'Bestaande bronbeoordeling behouden; niet opnieuw openen zonder werkgeversbewijs.';
+    } else if (status === 'historical_review') {
+      decision = 'HISTORISCHE_BRONHINT';
+      next = 'Bronhint ouder dan beleidsvenster; oorspronkelijke datum niet zelfstandig bewezen.';
+    } else if (status === 'geography_restricted_review') {
+      decision = 'NL_NIET_TOEGESTAAN_VOLGENS_BRON';
+      next = 'Bronvermelding wijst op landbeperking; onafhankelijke NL-bevestiging ontbreekt.';
+    } else if (status === 'existing_register_role_review') {
+      decision = 'BESTAANDE_REGISTER_MATCH_CONTROLEREN';
+      next = 'Vergelijk exact rol-ID en sollicitatiehistorie; niets opnieuw indienen.';
+    } else if (signal === 'AUTO_EVIDENCE_READY_REVIEW') {
+      decision = 'VOORBEWIJS_NOG_HANDMATIG_CONTROLEREN';
+      next = 'Officiele pagina heeft voorlopig datum/NL/taken-signaal; onafhankelijk bevestigen.';
+    } else if (/^AUTO_(?:OLDER_DATE|DATE_CONFLICT)_REVIEW$/.test(signal)) {
+      decision = 'DATUM_OP_OFFICIELE_PAGINA_ONZEKER';
+      next = 'Oorspronkelijke publicatiedatum en openstelling opnieuw controleren.';
+    } else if (status === 'role_scope_unverified_review') {
+      decision = 'FUNCTIEMATCH_NIET_BEWEZEN';
+      next = 'Materiele WordPress-, WooCommerce-, Elementor- of websitetaken ontbreken.';
+    } else if (!url || !radarVerificationAllowed_(url,sourceId,activeSources)) {
+      decision = 'OFFICIELE_VACATURELINK_NIET_BEWEZEN';
+      next = 'Vind exacte werkgever/ATS-vacature; aggregators en zoekpagina zijn geen bewijs.';
+    } else if (status === 'date_unknown_review') {
+      decision = 'OFFICIELE_DATUMCONTROLE_NODIG';
+      next = 'Officiele URL beschikbaar; oorspronkelijke datum en openstelling zijn onbewezen.';
+    } else if (status === 'remote_nl_unknown_review') {
+      decision = 'REMOTE_NL_CONTROLE_NODIG';
+      next = 'Officiele URL beschikbaar; expliciete toestemming om vanuit NL te werken ontbreekt.';
+    }
+    return [
+      row[0],sourceId,String(row[6] || ''),String(row[7] || ''),
+      status,decision,next,signal || 'geen_paginacontrole',
+      String(row[13] || ''),checkedAt
+    ].map(radarSafeCell_);
+  });
+}
+
+// A stable read-only projection; only derived audit tabs are modified here.
+// Never clear/rewrite the canonical Bronvondsten, Register or application tabs.
+function radarWriteAuditSnapshot_(radar, name, header, rows) {
+  var tab = radar.getSheetByName(name) || radar.insertSheet(name);
+  var previousLast = tab.getLastRow();
+  if (previousLast && header.some(function (column, i) {
+    return String(tab.getRange(1,i+1).getValue() || '') !== column;
+  })) throw new Error('Audit tab header conflict: ' + name);
+  if (rows.length > 5000) throw new Error('Audit row budget exceeded');
+  if (tab.getMaxRows() < rows.length + 1) {
+    tab.insertRowsAfter(tab.getMaxRows(), rows.length + 1 - tab.getMaxRows());
+  }
+  if (!previousLast) {
+    tab.getRange(1,1,1,header.length).setValues([header]);
+    tab.setFrozenRows(1);
+  }
+  if (rows.length) {
+    tab.getRange(2,1,rows.length,header.length).setValues(rows);
+  }
+  if (previousLast > rows.length + 1) {
+    tab.getRange(rows.length+2,1,previousLast-rows.length-1,header.length).clearContent();
+  }
+}
+
+function radarCandidateAssessment_(register,radar,nowMs) {
+  var mapped = radarRecordMap_(radarTab_(radar,'Bronvondsten'));
+  var columns = ['Hercontrole (UTC)','Uitkomst hercontrole',
+    'Bewijs en resterende onzekerheid','Gecontroleerde URL'];
+  if (RADAR_LEAD_COLUMNS.some(function (col,i) {return mapped.header[i] !== col;}) ||
+      columns.some(function (col,i) {return mapped.header[13+i] !== col;})) {
+    throw new Error('Bronvondsten audit source columns changed');
+  }
+  var at = new Date(nowMs).toISOString();
+  var rows = radarCandidateAssessmentRows_(mapped.values,radarPublicSources_(register),at);
+  var header = ['candidate_key','source_id','title','candidate_url',
+    'existing_review_status','automatic_triage_only','missing_evidence_or_next_step',
+    'existing_page_signal','last_page_review_utc','triage_utc'];
+  radarWriteAuditSnapshot_(radar,'Kandidaatbeoordeling',header,rows);
+  var counts = {};
+  rows.forEach(function (row) {counts[row[5]] = (counts[row[5]] || 0) + 1;});
+  return {status:'provisional_only',count:rows.length,triage:counts};
+}
+
+// The 13 GitHub-delegated families are not covered by GitHub HTTP checks.
+// Report individual APPROVED Apps Script feed accounts using actual success,
+// failure and Retry-After properties; old success is never current success.
+function radarFastlaneAuditRows_(specs, props, nowMs) {
+  return (specs || []).map(function (spec) {
+    var due = radarSourceDue_(spec,nowMs,props);
+    var success = Number(props.getProperty(due.key) || 0);
+    var failure = Number(props.getProperty(due.failAtKey) || 0);
+    var failCount = Math.max(0,Math.min(10,Number(props.getProperty(due.failCountKey) || 0)));
+    var backoff = failCount ? Math.min(240,15*Math.pow(2,Math.min(5,failCount-1)))*60000 : 0;
+    var retry = Math.max(Number(props.getProperty(due.retryAtKey) || 0),
+      failCount && failure ? failure + backoff : 0);
+    var state = 'GEEN_BEWEZEN_SUCCES';
+    if (due.coolingDown) state = 'WACHTTIJD';
+    else if (failure && failure >= success) state = 'BRONFOUT';
+    else if (success && nowMs-success <= 48*3600000) state = 'RECENT_SUCCES';
+    else if (success) state = 'OUD_SUCCES';
+    var seenCount = spec.source_id === 'workable' ?
+      String(props.getProperty('RADAR_SOURCE_OBSERVATIONS_workable_' + spec.account) || '') : '';
+    return [
+      spec.source_id,String(spec.account || ''),String(spec.adapter || ''),
+      state,success ? new Date(success).toISOString() : '',
+      failure ? new Date(failure).toISOString() : '',
+      due.coolingDown ? new Date(retry).toISOString() : '',
+      seenCount,new Date(nowMs).toISOString()
+    ].map(radarSafeCell_);
+  });
+}
+
+function radarFastlaneAudit_(radar,specs,props,nowMs) {
+  var rows = radarFastlaneAuditRows_(specs,props,nowMs);
+  var header = ['source_id','account','adapter','apps_script_status',
+    'last_real_success_utc','last_real_failure_utc','retry_not_before_utc',
+    'last_workable_observations','audit_utc'];
+  radarWriteAuditSnapshot_(radar,'Snelle bronstatus',header,rows);
+  var counts = {};
+  rows.forEach(function (row) {counts[row[3]] = (counts[row[3]] || 0) + 1;});
+  return {status:'account_level_evidence',sources:rows.length,health:counts};
+}
+
 function radarSourceDue_(spec, nowMs, properties) {
   // Public aggregators update slowly; avoid repeated polling and wasted quota.
   var cadenceMinutes = ({
@@ -1637,6 +1782,20 @@ function runVacatureRadar(event) {
       failedAccounts: failedAccounts,
       incomplete: attempts < sourceDue.length, at: now
     };
+    // All existing candidates receive an automatically refreshed metadata triage.
+    // These are derived reports only: never verified candidates or submissions.
+    try { result.candidateAudit = radarCandidateAssessment_(register,radar,Date.now()); }
+    catch (assessmentError) {
+      console.warn('Candidate audit unavailable; original leads preserved: ' +
+        String(assessmentError && assessmentError.message || assessmentError).slice(0,120));
+      result.candidateAudit = {status:'error_preserved_data'};
+    }
+    try { result.fastlaneAudit = radarFastlaneAudit_(radar,sourceSpecs,props,Date.now()); }
+    catch (auditError) {
+      console.warn('Fastlane audit unavailable; feed history preserved: ' +
+        String(auditError && auditError.message || auditError).slice(0,120));
+      result.fastlaneAudit = {status:'error_preserved_data'};
+    }
     props.setProperty('VACATURE_RADAR_LAST_RUN', JSON.stringify(result));
     radarUpdateDashboard_(radar, true, result, radarApplicationMetrics_(register, config));
     return result;
