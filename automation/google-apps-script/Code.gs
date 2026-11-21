@@ -1370,6 +1370,20 @@ function runVacatureRadar(event) {
       cursor = cursor % sourceDue.length;
       sourceDue = sourceDue.slice(cursor).concat(sourceDue.slice(0, cursor));
     }
+    // Reserve verification time before slow feed and public-worker requests.
+    // Existing candidates are checked first; newly added rows are eligible
+    // for review on the next normal 30-minute run.
+    var verification = {status:'disabled_by_live_config',considered:0,requests:0,
+      updated:0,evidenceReady:0,blocked:0,manualPreserved:0};
+    if (fullMode) {
+      try {verification = radarVerifyExistingCandidates_(register,radar,config,started,props);}
+      catch (verifyError) {
+        console.warn('Non-destructive automatic candidate review failed: ' +
+          String(verifyError && verifyError.message || verifyError).slice(0,130));
+        verification = {status:'error_preserved_data',considered:0,requests:0,
+          updated:0,evidenceReady:0,blocked:0,manualPreserved:0};
+      }
+    }
     for (var i = 0; i < sourceDue.length; i++) {
       if (attempts >= VACATURE_RADAR.maxRequests ||
           Date.now() - started > VACATURE_RADAR.maxRuntimeMs) break;
@@ -1487,17 +1501,6 @@ function runVacatureRadar(event) {
           console.warn('Notification delivery failed (leads preserved): ' +
             String(error && error.message || error).slice(0, 140));
         }
-      }
-    }
-    var verification = {status:'disabled_by_live_config',considered:0,requests:0,
-      updated:0,evidenceReady:0,blocked:0,manualPreserved:0};
-    if (fullMode) {
-      try {verification = radarVerifyExistingCandidates_(register,radar,config,started,props);}
-      catch (verifyError) {
-        console.warn('Non-destructive automatic candidate review failed: ' +
-          String(verifyError && verifyError.message || verifyError).slice(0,130));
-        verification = {status:'error_preserved_data',considered:0,requests:0,
-          updated:0,evidenceReady:0,blocked:0,manualPreserved:0};
       }
     }
     if (attempts) props.setProperty('VACATURE_RADAR_LAST_SOURCE_FETCH_AT', now);
