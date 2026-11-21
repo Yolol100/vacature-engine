@@ -619,18 +619,26 @@ function radarPublicHealthSheet_(radar, runRows) {
   var tab = radar.getSheetByName(name) || radar.insertSheet(name);
   var header = ['source_id','source_type','source_url','attempted_utc',
     'http_result','remote_candidate_links','coverage_note'];
-  if (tab.getLastRow() && header.some(function (x, i) {
+  var previousLast = tab.getLastRow();
+  if (previousLast && header.some(function (x, i) {
     return String(tab.getRange(1, i + 1).getValue() || '') !== x;
   })) throw new Error('30-minute source log header conflict');
   if (tab.getMaxRows() < runRows.length + 1) {
     tab.insertRowsAfter(tab.getMaxRows(), runRows.length + 1 - tab.getMaxRows());
   }
-  if (!tab.getLastRow()) {
+  if (!previousLast) {
     tab.getRange(1, 1, 1, header.length).setValues([header]);
     tab.setFrozenRows(1);
   }
   if (runRows.length) {
     tab.getRange(2, 1, runRows.length, header.length).setValues(runRows);
+  }
+  // This tab is a last-run snapshot, not a source registry. Old rows beyond
+  // the current active inventory must not claim they were checked this run.
+  // Clear only A:G; never touch historic Register rows or adjacent notes.
+  if (previousLast > runRows.length + 1) {
+    tab.getRange(runRows.length + 2, 1,
+      previousLast - runRows.length - 1, header.length).clearContent();
   }
 }
 
