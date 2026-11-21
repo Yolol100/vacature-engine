@@ -257,7 +257,8 @@ class FreeDiscoveryTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         workflow_files = sorted(p.name for p in (root / ".github/workflows").glob("*.yml"))
         self.assertEqual(
-            ["ingestion-tests.yml", "vacature-public-browser-30m.yml",
+            ["ingestion-tests.yml", "vacature-chat-command.yml",
+             "vacature-public-browser-30m.yml",
              "vacature-radar-script-sync.yml"], workflow_files
         )
         ci = (root / ".github/workflows/ingestion-tests.yml").read_text(encoding="utf-8")
