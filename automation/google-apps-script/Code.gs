@@ -1252,6 +1252,91 @@ function radarCandidateAssessment_(register,radar,nowMs) {
   return {status:'provisional_only',count:rows.length,triage:counts};
 }
 
+/**
+ * Every lead gets four distinct conservative checks. This audit is NOT a
+ * source of approved jobs: an employer's JSON-LD datePosted, remote location
+ * or title cannot independently establish original date, hiring eligibility,
+ * legitimacy, open application route or the full candidate skill match.
+ * The four gate evidence comes only from canonical private sheets; never
+ * push CandidateEvidence or applicant history to public GitHub.
+ */
+function radarFourGateRows_(rows, sources, claims, config, at) {
+  var registered = {};
+  (sources || []).forEach(function (source) { registered[source.id] = source; });
+  var cv = (claims || []).join(' ').toLowerCase();
+  var wordpressKnown = /\\b(?:wordpress|woocommerce|elementor|gutenberg|acf)\\b/.test(cv);
+  var frontendKnown = /\\b(?:javascript|html|css|frontend|front.end|web design|responsive)\\b/.test(cv);
+  var designKnown = /\\b(?:ux|ui|design|wireframe|prototype|website)\\b/.test(cv);
+  return (rows || []).filter(function (row) {return !!row[0];}).map(function (row) {
+    var id=String(row[3] || ''), title=String(row[6] || ''),
+      status=String(row[10] || ''), signal=String(row[14] || '');
+    var url=radarNormalizeUrl_(String(row[7] || ''));
+    var knownSource=registered[id];
+    var official=!!knownSource && !!url &&
+      radarVerificationAllowed_(url,id,sources) && !radarSharedCareersUrl_(url);
+    var page=signal === 'AUTO_EVIDENCE_READY_REVIEW';
+    var excluded=/^excluded_/.test(status) || status === 'project_lead_review' ||
+      status === 'closed_official' || status === 'role_scope_unverified_review' ||
+      signal === 'Onvoldoende functiematch';
+    var old=status === 'historical_review' ||
+      signal === 'Buiten 7 dagen op bronhint' ||
+      signal === 'AUTO_OLDER_DATE_REVIEW';
+    var outOfNl=status === 'geography_restricted_review' ||
+      signal === 'Buiten NL' || status === 'not_fully_remote_review';
+    var blocked=/^AUTO_(?:HTTP|REDIRECT|SOURCE_BLOCKED|PAGE_TOO_LARGE|CONTENT_TYPE|INVALID_URL)_REVIEW$/.test(signal);
+    var verifiedOfficial=official && page ? 'OFFICIELE_PAGINA_VOORBEWIJS' :
+      blocked ? 'BRON_OPVRAAG_ONZEKER' :
+      official ? 'OFFICIELE_HOST_NOG_NIET_GEVERIFIEERD' : 'OFFICIELE_LINK_ONTBREEKT';
+    var posted=old ? 'HISTORISCH_OF_TE_OUD' :
+      /^AUTO_DATE_CONFLICT_REVIEW$/.test(signal) ? 'DATUM_CONFLICT' :
+      page ? 'DATE_POSTED_VOORLOPIG' : 'ORIGINELE_DATUM_ONBEWEZEN';
+    var nl=outOfNl ? 'NL_UITGESLOTEN' :
+      page ? 'NL_OP_PAGINA_VOORLOPIG' : 'REMOTE_VANUIT_NL_ONBEWEZEN';
+    var relevant=radarRelevant_(title,'',String(config.target_role_families || '').split(','));
+    var matched=(/\\b(?:wordpress|woocommerce|elementor|gutenberg|acf)\\b/i.test(title) && wordpressKnown) ||
+      (/\\b(?:frontend|front.end|web developer|web development|javascript|html|css)\\b/i.test(title) && frontendKnown) ||
+      (/\\b(?:web.?design|website|ux|ui)\\b/i.test(title) && designKnown);
+    var fit=excluded ? 'NIET_PASSENDE_FUNCTIE' :
+      relevant && matched && page ? 'WEBTAKEN_EN_CV_VOORBEWIJS' :
+      relevant && matched ? 'TITEL_EN_CV_VOORBEWIJS' :
+      'GEEN_VOLLEDIG_BEWEZEN_FUNCTIEMATCH';
+    var decision=!knownSource ? 'HISTORISCH_BRON_NIET_ACTIEF' :
+      outOfNl || excluded || old ? 'UITGESLOTEN_OF_HISTORISCH' :
+      'ONZEKER_BEWIJS_NODIG';
+    var gap=decision === 'ONZEKER_BEWIJS_NODIG' ?
+      'Originele werkgeverspublicatie, open rol, juridische NL-toelating, profiel- en werkgeverbewijs onafhankelijk verifiëren.' :
+      'Harde eerdere uitsluiting of historisch signaal behouden; niet heractiveren zonder nieuw officieel bewijs.';
+    return [row[0],id,title,String(row[7] || ''),
+      verifiedOfficial,posted,nl,fit,decision,gap,
+      signal || 'geen_paginacontrole',String(row[13] || ''),at].map(radarSafeCell_);
+  });
+}
+
+function radarFourGateAudit_(register,radar,config,nowMs) {
+  var cvMap=radarRecordMap_(radarTab_(register,'CandidateEvidence'));
+  var activeClaims=cvMap.values.filter(function (row) {
+    return String(row[cvMap.names.active] || '').toLowerCase() === 'true' &&
+      /^(?:high|medium)$/i.test(String(row[cvMap.names.confidence] || ''));
+  }).map(function (row) {return String(row[cvMap.names.claim] || '');});
+  var leads=radarRecordMap_(radarTab_(radar,'Bronvondsten'));
+  if (RADAR_LEAD_COLUMNS.some(function (c,i) {return leads.header[i] !== c;}) ||
+      leads.header[14] !== 'Uitkomst hercontrole') {
+    throw new Error('Four-gate input schema drift');
+  }
+  var checkedAt=new Date(nowMs).toISOString();
+  var output=radarFourGateRows_(leads.values,radarPublicSources_(register),
+    activeClaims,config,checkedAt);
+  var header=['candidate_key','source_id','title','found_url',
+    'gate_official_source','gate_original_publication','gate_remote_from_nl',
+    'gate_real_web_role_and_cv','final_status','missing_evidence',
+    'last_source_signal','last_source_page_check_utc','assessed_utc'];
+  radarWriteAuditSnapshot_(radar,'Verificatie 4 eisen',header,output);
+  var byStatus={};
+  output.forEach(function (r) {byStatus[r[8]]=(byStatus[r[8]]||0)+1;});
+  return {status:'provisional_four_gate_only',candidates:output.length,
+    approved:0,triage:byStatus,activeCvEvidenceCount:activeClaims.length};
+}
+
 // The 13 GitHub-delegated families are not covered by GitHub HTTP checks.
 // Report individual APPROVED Apps Script feed accounts using actual success,
 // failure and Retry-After properties; old success is never current success.
@@ -1830,6 +1915,12 @@ function runVacatureRadar(event) {
       console.warn('Candidate audit unavailable; original leads preserved: ' +
         String(assessmentError && assessmentError.message || assessmentError).slice(0,120));
       result.candidateAudit = {status:'error_preserved_data'};
+    }
+    try { result.fourGateAudit = radarFourGateAudit_(register,radar,config,Date.now()); }
+    catch (verificationError) {
+      console.warn('Four-gate audit unavailable; verification policy stays fail-closed: ' +
+        String(verificationError && verificationError.message || verificationError).slice(0,120));
+      result.fourGateAudit = {status:'error_preserved_data',approved:0};
     }
     try { result.fastlaneAudit = radarFastlaneAudit_(radar,sourceSpecs,props,Date.now()); }
     catch (auditError) {
