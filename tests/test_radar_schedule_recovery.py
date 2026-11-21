@@ -9,8 +9,8 @@ class ScheduleRecoveryTests(unittest.TestCase):
     def test_re_registered_cron_exactly_half_hour_and_off_peak(self):
         w=(ROOT/".github/workflows/vacature-public-browser-30m.yml").read_text(encoding="utf8")
         crons=re.findall(r"^\s+- cron: '([^']+)'",w,re.M)
-        self.assertEqual(crons,["12 * * * *","42 * * * *"])
-        self.assertIn('"$RADAR_TRIGGER_CRON" == "12 * * * *"',w)
+        self.assertEqual(crons,["13 * * * *","43 * * * *"])
+        self.assertIn('"$RADAR_TRIGGER_CRON" == "13 * * * *"',w)
         self.assertIn('10#$hour % 4 == 0',w)
         self.assertIn('concurrency:',w)
         self.assertIn('cancel-in-progress: false',w)
