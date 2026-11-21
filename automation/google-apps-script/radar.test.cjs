@@ -1166,6 +1166,62 @@ test('rotating automatic review keeps manual N:Q notes and K status, skips aggre
   assert.equal(requests.length,1);
 });
 
+test('automatic review scans past manual and excluded rows before applying the 15-candidate quota', () => {
+  const s=load();
+  const headers=[...s.RADAR_LEAD_COLUMNS,
+    'Hercontrole (UTC)','Uitkomst hercontrole','Bewijs en resterende onzekerheid','Gecontroleerde URL'];
+  const rows=[headers];
+  for(let n=0;n<21;n++) {
+    rows.push(['manual'+n,'','','greenhouse','m'+n,'Acme','WordPress Developer',
+      'https://job-boards.greenhouse.io/acme/jobs/'+(100+n),
+      '','Remote - Netherlands','date_unknown_review','ats','',
+      '2026-11-20T12:00:00Z','Handmatig beoordeeld',
+      'Handmatige notitie bewaren','https://job-boards.greenhouse.io/acme/jobs/'+(100+n)]);
+  }
+  for(let n=0;n<11;n++) {
+    rows.push(['historical'+n,'','','greenhouse','h'+n,'Acme','WordPress Developer',
+      'https://job-boards.greenhouse.io/acme/jobs/'+(300+n),
+      '2026-10-01','Remote - Netherlands','historical_review','ats','','','','','']);
+  }
+  const vacancyUrl='https://job-boards.greenhouse.io/acme/jobs/999';
+  rows.push(['candidate','','','greenhouse','999','Acme','WordPress Developer',vacancyUrl,
+    '','Remote - Netherlands','date_unknown_review','ats','','','','','']);
+  const sheet=dataSheet('Bronvondsten',rows);
+  const sources=dataSheet('Bronnen',[
+    ['source_id','source_name','source_type','base_url','status'],
+    ['greenhouse','Greenhouse','ats','https://boards.greenhouse.io/','active']]);
+  const register={getSheetByName(name){assert.equal(name,'Bronnen');return sources;}};
+  const radar={getSheetByName(name){assert.equal(name,'Bronvondsten');return sheet;}};
+  const propsData=new Map();
+  const props={getProperty(k){return propsData.get(k)||'';},
+    setProperty(k,v){propsData.set(k,String(v));}};
+  const requests=[];
+  const context=load({UrlFetchApp:{fetch(url,options) {
+    requests.push(url);
+    const html='<script type="application/ld+json">'+JSON.stringify({
+      '@context':'https://schema.org','@type':'JobPosting',title:'WordPress Developer',
+      url:vacancyUrl,datePosted:new Date(Date.now()-3600000).toISOString(),
+      jobLocationType:'TELECOMMUTE',
+      applicantLocationRequirements:{name:'Netherlands'},
+      hiringOrganization:{name:'Acme'},
+      description:'Build and maintain WordPress websites with Elementor'
+    })+'</script>';
+    return {getResponseCode(){return 200;},getContentText(){return html;},
+      getAllHeaders(){return {'Content-Type':'text/html'};}};
+  }}});
+  const result=context.radarVerifyExistingCandidates_(register,radar,
+    {max_posting_age_days:7,target_role_families:'wordpress_ecosystem'},Date.now(),props);
+  assert.equal(result.status,'checked_pending_manual_evidence');
+  assert.equal(result.updated,1);
+  assert.equal(result.considered,1);
+  assert.equal(result.requests,1);
+  assert.equal(result.manualPreserved,21);
+  assert.deepEqual(requests,[vacancyUrl]);
+  assert.equal(rows[1][14],'Handmatig beoordeeld');
+  assert.equal(rows.at(-1)[14],'AUTO_EVIDENCE_READY_REVIEW');
+  assert.equal(rows.at(-1)[10],'date_unknown_review');
+});
+
 test('blocked official pages never become closed or verified; no redirect following', () => {
   const calls=[];
   const s=load({UrlFetchApp:{fetch(url,options) {
