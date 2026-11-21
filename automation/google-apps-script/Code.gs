@@ -956,9 +956,9 @@ function radarVerificationAllowed_(url, sourceId, activeSources) {
     });
     if (approved) {
       if (sourceId === 'greenhouse' &&
-          /^(?:job-boards|boards)\\.greenhouse\\.io$/.test(host)) return true;
+          /^(?:job-boards|boards)\.greenhouse\.io$/.test(host)) return true;
       if (sourceId === 'personio' &&
-          /^(?:careers\\.personio\\.(?:de|com))$/.test(host)) return true;
+          /^(?:careers\.personio\.(?:de|com))$/.test(host)) return true;
       if (host === expected) return true;
     }
   }
