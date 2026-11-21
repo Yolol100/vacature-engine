@@ -537,8 +537,11 @@ def _searxng_candidate_rows(data: dict) -> list[dict]:
         # Search engines rank directory/category pages above actual job ads.
         # Never store those as distinct vacancies just because their snippet
         # repeats a relevant query. Keep candidate records role-specific.
-        if re.search(r"\b(jobs|job openings|job listings|vacancies|opportunities|opdrachten)\b",
-                     title,re.I):
+        if (re.search(r"\b(jobs|job openings|job listings|vacancies|opportunities|opdrachten)\b",
+                      title,re.I)
+                or re.match(r"^\s*hire\b",title,re.I)
+                or re.search(r"\b(?:for hire|developers? for hire|\d{2,}\+?\s+remote\s+.*?roles?)\b",
+                             title,re.I)):
             continue
         url = job_url(str(match.get("url") or ""), "https://example.com/")
         if not url or url in unique:
@@ -561,6 +564,13 @@ def _searxng_candidate_rows(data: dict) -> list[dict]:
                      parsed.path, re.I):
             continue
         if re.search(r"^/q-[^/]+-jobs\.html$",parsed.path,re.I):
+            continue
+        # Prevent service-marketing and category pages entering the job table.
+        if parsed.hostname in ("reddit.com","www.reddit.com") or re.search(
+                r"^/(?:hire-developers|hire-remote|hire-wordpress)/",parsed.path,re.I):
+            continue
+        if parsed.hostname in ("jobgether.com","www.jobgether.com") and re.match(
+                r"^/remote-jobs/[^/]+/?$",parsed.path,re.I):
             continue
         unique.add(url)
         jobs.append({

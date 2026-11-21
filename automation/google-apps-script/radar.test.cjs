@@ -217,6 +217,35 @@ test('worker importer rejects generic listings, sales roles, US-based and remote
   assert.equal(rows[0][6],ok.title);
 });
 
+test('public worker intake rejects service and generic listings after SearXNG', () => {
+  const s=load();
+  const source=[{id:'google-jobs',name:'Public search discovery',
+    type:'discovery',url:'https://www.google.com/search'}];
+  const base={source_id:'google-jobs',review_status:'unverified',
+    employer:'Unknown',location:'Remote - unverified',
+    description:'WordPress Elementor fully remote websites',
+    published_hint:'',evidence:'Public SearXNG search snippet'};
+  const cases=[
+    ['Hire Remote WordPress Developer in Europe | Ajay Maanju',
+      'https://ajaymaanju.com/hire-wordpress-developer-europe'],
+    ['600+ Remote Frontend Developer Roles - WFH & Flexible Schedules',
+      'https://jobgether.com/remote-jobs/frontend-developer'],
+    ['The Best Freelance Front-End Developers for Hire in Nov 2026',
+      'https://arc.dev/hire-developers/front-end'],
+    ['Looking for freelance Elementor website designer - Reddit',
+      'https://www.reddit.com/r/elementor/comments/test/role']
+  ];
+  const invalid=cases.map(([title,url],i)=>({...base,title,url,job_id:'bad'+i}));
+  const valid={...base,title:'Remote WordPress Front-End Developer',
+    job_id:'valid',url:'https://weworkremotely.com/remote-jobs/example-company-front-end-wordpress-developer'};
+  const rows=s.radarWorkerRows_([...invalid,valid],source,{},{},
+    ['wordpress_ecosystem','web_design_development'],
+    {max_posting_age_days:7},Date.parse('2026-11-21T12:55:00Z'));
+  assert.equal(rows.length,1);
+  assert.equal(rows[0][7],valid.url);
+  assert.equal(rows[0][10],'date_unknown_review');
+});
+
 test('Apps Script code parses in V8 without executing a schedule', () => {
   const ctx = load();
   assert.equal(typeof ctx.runVacatureRadar, 'function');

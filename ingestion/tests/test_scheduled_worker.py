@@ -279,6 +279,29 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(len(matches),1)
         self.assertEqual(matches[0]["url"],"https://jobs.lever.co/webstudio/abc123")
 
+    def test_searxng_does_not_claim_services_catalogues_or_reddit_as_jobs(self):
+        rejected=[
+            ("Hire Remote WordPress Developer in Europe | Ajay Maanju",
+             "https://ajaymaanju.com/hire-wordpress-developer-europe"),
+            ("600+ Remote Frontend Developer Roles - WFH & Flexible Schedules",
+             "https://jobgether.com/remote-jobs/frontend-developer"),
+            ("The Best Freelance Front-End Developers for Hire in Nov 2026",
+             "https://arc.dev/hire-developers/front-end"),
+            ("Looking for freelance Elementor website designer - Reddit",
+             "https://www.reddit.com/r/elementor/comments/example/post"),
+        ]
+        payload={"results":[{"title":title,"url":url,
+                            "content":"WordPress Elementor fully remote website design",
+                            "engines":["bing"]} for title,url in rejected] + [
+            {"title":"WordPress Front-End Developer - WPZOOM",
+             "url":"https://www.wpzoom.com/careers/wordpress-front-end-developer",
+             "content":"Fully remote WordPress development of websites",
+             "engines":["duckduckgo"]}],"unresponsive_engines":[]}
+        jobs=worker._searxng_candidate_rows(payload)
+        self.assertEqual(len(jobs),1)
+        self.assertEqual(jobs[0]["url"],
+                         "https://www.wpzoom.com/careers/wordpress-front-end-developer")
+
     def test_searxng_errors_and_provider_blocks_not_claimed_as_empty_search(self):
         with patch.object(worker,"_searxng_json",return_value=None):
             status, found=worker.discover_searxng("WordPress remote",1)
