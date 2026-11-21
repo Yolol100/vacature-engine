@@ -1743,6 +1743,128 @@ test('on-demand review refuses unknown country, conflicting language and concurr
   assert.equal(busy.verifyVacatureRadarOnDemand().status,'busy');
 });
 
+
+test('HTTP redirect only follows one exact same-host HTTPS vacancy within four-fetch safety limit',()=>{
+  let calls=[];
+  const url='https://job-boards.greenhouse.io/acme/jobs/123';
+  const redirect='https://job-boards.greenhouse.io/acme/jobs/123-new';
+  function mock(target){
+    calls.push(target);
+    if(target===url) return {getResponseCode(){return 301;},
+      getAllHeaders(){return {Location:'/acme/jobs/123-new'};}};
+    if(target===redirect) return {getResponseCode(){return 200;},
+      getAllHeaders(){return {'Content-Type':'text/html'};},
+      getContentText(){return '<html><title>Exact role</title></html>';}};
+    throw Error('Unexpected fetch: '+target);
+  }
+  const s=load({UrlFetchApp:{fetch:mock}});
+  const out=s.radarVerificationFetch_(url,4);
+  assert.equal(out.fetches,2);
+  assert.equal(out.finalUrl,redirect);
+  assert.match(out.html,/Exact role/);
+  assert.deepEqual(calls,[url,redirect]);
+  calls=[];
+  const budget=s.radarVerificationFetch_(url,1);
+  assert.equal(budget.status,'AUTO_REDIRECT_REVIEW');
+  assert.equal(budget.fetches,1);
+  assert.deepEqual(calls,[url]);
+});
+
+test('HTTP redirect refuses different hosts, plain HTTP, same-URL loops and careers root',()=>{
+  const source='https://job-boards.greenhouse.io/acme/jobs/123';
+  for(const bad of [
+    'https://job-boards.greenhouse.io.evil.test/acme/jobs/123',
+    'https://example.org/jobs/123',
+    'http://job-boards.greenhouse.io/acme/jobs/123',
+    source,
+    '/acme'
+  ]) {
+    const requests=[];
+    const s=load({UrlFetchApp:{fetch(url){requests.push(url);
+      return {getResponseCode(){return 302;},getAllHeaders(){return {Location:bad};}};
+    }}});
+    const result=s.radarVerificationFetch_(source,4);
+    assert.equal(result.status,'AUTO_REDIRECT_REVIEW');
+    assert.equal(result.fetches,1);
+    assert.deepEqual(requests,[source]);
+  }
+});
+
+test('independent four-gate audit keeps all candidates pending until hard employer evidence',()=>{
+  const s=load(),now=Date.parse('2026-11-22T07:00:00.000Z');
+  const official='https://job-boards.greenhouse.io/acme/jobs/123';
+  const active=[
+    {id:'greenhouse',type:'ats',url:'https://job-boards.greenhouse.io/'},
+    {id:'google-jobs',type:'discovery',url:'https://www.google.com/search/'}
+  ];
+  const evidence=[
+    {evidence_id:'cv2026:wp',claim:'WordPress WooCommerce Elementor experience',active:true,confidence:'high'},
+    {evidence_id:'deprecated',claim:'Branding skill only',active:false,confidence:'high'}
+  ];
+  const rows=Array.from({length:115},(_,i)=>{
+    const r=new Array(17).fill('');
+    r[0]='candidate-'+i;
+    r[3]=i===114?'retired-source':i===113?'google-jobs':'greenhouse';
+    r[6]=i===112?'Unrelated Sales Engineer':'WordPress Developer';
+    r[7]=i===113?'https://www.jobleads.com/jobs/role':official;
+    r[10]=i===1?'historical_review':i===2?'geography_restricted_review':
+      i===3?'excluded_listing_page':i===112?'role_scope_unverified_review':'date_unknown_review';
+    if(i===0){
+      r[13]=new Date(now-3600000).toISOString();
+      r[14]='AUTO_EVIDENCE_READY_REVIEW';
+      r[15]='Automatische voorlopige broncontrole: employer job posting signals';
+    }
+    return r;
+  });
+  const before=JSON.stringify(rows),result=s.radarFourGateRows_(rows,active,evidence,now);
+  assert.equal(result.length,115);
+  assert.equal(JSON.stringify(rows),before,'No in-place mutation');
+  assert.ok(result.every(x=>x.length===10));
+  assert.equal(result[0][3],'PAGINA_VOORBEWIJS');
+  assert.equal(result[0][4],'DATEPOSTED_VOORBEWIJS');
+  assert.equal(result[0][5],'REMOTE_NL_VOORBEWIJS');
+  assert.equal(result[0][6],'PROFIELBEWIJS_VOORLOPIG');
+  assert.equal(result[0][7],'ONZEKER','preliminary signals never authorize a shortlist');
+  assert.equal(result[1][7],'NIET_SELECTEREN');
+  assert.equal(result[2][5],'BUITEN_NEDERLAND');
+  assert.equal(result[3][7],'NIET_SELECTEREN');
+  assert.equal(result[112][6],'FUNCTIETAKEN_NIET_PASSEND');
+  assert.equal(result[113][3],'GEEN_OFFICIELE_VACATURELINK');
+  assert.equal(result[114][3],'BRON_NIET_ACTIEF');
+  assert.equal(result[114][7],'NIET_SELECTEREN');
+  assert.ok(result.every(x=>!/(^|_)VERIFIED($|_)/.test(x[7])));
+});
+
+test('stale four-gate page evidence never becomes fresh official date or NL permission',()=>{
+  const s=load(),now=Date.parse('2026-11-22T07:00:00Z');
+  const row=new Array(17).fill('');
+  row[0]='test';row[3]='greenhouse';row[6]='WordPress Developer';
+  row[7]='https://job-boards.greenhouse.io/acme/jobs/123';
+  row[10]='date_unknown_review';
+  row[13]=new Date(now-100*3600000).toISOString();
+  row[14]='AUTO_EVIDENCE_READY_REVIEW';
+  const active=[{id:'greenhouse',type:'ats',url:'https://job-boards.greenhouse.io/'}];
+  const res=s.radarFourGateRows_([row],active,[],now)[0];
+  assert.equal(res[3],'OFFICIELE_HOST_TOEGESTAAN');
+  assert.equal(res[4],'ONBEWEZEN');
+  assert.equal(res[5],'ONBEWEZEN');
+  assert.equal(res[7],'ONZEKER');
+});
+
+test('30m cloud run writes the four independent gate audit, without application mutation',()=>{
+  const begin=code.indexOf('function runVacatureRadar(event) {');
+  const finish=code.indexOf('function verifyVacatureRadarOnDemand()',begin);
+  const run=code.slice(begin,finish);
+  assert.match(run,/radarFourGateAudit_\(register,radar,Date\.now\(\)\)/);
+  assert.match(run,/fourGateAudit = \{status:'error_preserved_data'\}/);
+  assert.ok(run.indexOf('radarFourGateAudit_(')>run.indexOf('radarCandidateAssessment_('));
+  const gateStart=code.indexOf('function radarFourGateAudit_(');
+  const gate=code.slice(gateStart,code.indexOf('function radarCandidateAssessment_(',gateStart));
+  assert.match(gate,/CandidateEvidence/);
+  assert.match(gate,/Verificatiegates/);
+  assert.doesNotMatch(gate,/getSheetByName\('Vacatures'\)|MailApp|sendEmail/);
+});
+
 test('blocked official pages never become closed or verified; no redirect following', () => {
   const calls=[];
   const s=load({UrlFetchApp:{fetch(url,options) {
