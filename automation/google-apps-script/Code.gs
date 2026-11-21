@@ -183,14 +183,14 @@ function radarSharedCareersUrl_(url) {
   var host = match[1].toLowerCase();
   var pathname = String(match[2] || '/').replace(/\/+$/, '').toLowerCase() || '/';
   // Employer careers overviews, including ordinary pagination, are not role URLs.
-  var listing = /^(?:\/(?:careers?|jobs?|vacatures?|werken-bij|werkenbij|work-with-us|open-positions|openings|join-us|join-our-team|opportunities|about\/careers?|company\/careers?|career\/openings|job-openings))(?:\/(?:page\/\d+|\d+))?$/.test(pathname);
+  var listing = /^(?:\/(?:careers?|jobs?|vacatures?|werken-bij|werkenbij|work-with-us|open-positions|openings|join-us|join-our-team|opportunities|about\/careers?|company\/careers?|career\/openings|job-openings))(?:\/page\/\d+)?$/.test(pathname);
   if (listing) return true;
   // Hosted ATS tenant landing pages; an actual provider job path remains distinct.
   if (/^(?:jobs\.lever\.co|boards\.greenhouse\.io|job-boards\.greenhouse\.io|apply\.workable\.com|jobs\.ashbyhq\.com|careers\.personio\.(?:de|com))$/.test(host)) {
     return /^\/[a-z0-9_-]+(?:\/page\/\d+)?$/i.test(pathname);
   }
   if (/^(?:careers?|jobs?|werkenbij|vacatures?)\./.test(host)) {
-    return pathname === '/' || /^\/(?:page\/\d+|\d+)$/.test(pathname);
+    return pathname === '/' || /^\/page\/\d+$/.test(pathname);
   }
   return false;
 }
