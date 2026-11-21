@@ -40,10 +40,10 @@ OFFICIAL_REMOTE_RSS = {
     "remote-ok": "https://remoteok.com/api?tag=dev",
 }
 
-// Keep this set in lockstep with the literal adapter cases in the bound
-// Apps Script Code.gs radarSpecUrl_ function. Only an actually supported
-// fast-lane adapter may be delegated; approved publicfeeds descriptors are
-// not evidence that Apps Script fetches those four registered sources.
+# Keep this set in lockstep with the literal adapter cases in the bound
+# Apps Script Code.gs radarSpecUrl_ function. Only an actually supported
+# fast-lane adapter may be delegated; approved publicfeeds descriptors are
+# not evidence that Apps Script fetches those four registered sources.
 APPS_SCRIPT_SUPPORTED_ADAPTERS = frozenset({
     "greenhouse", "ashby", "lever", "workable", "personio", "teamtailor",
     "wordpressjobs", "weworkremotely", "remoteok", "himalayas", "jobicy",
