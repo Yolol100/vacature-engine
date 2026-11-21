@@ -1358,6 +1358,127 @@ function radarFourGateAudit_(register,radar,config,nowMs) {
   return {status:'provisional_not_approved',checked:rows.length,decisions:count};
 }
 
+
+/**
+ * Every candidate receives four independent fail-closed gate outcomes.
+ * Public dates and matching titles are discovery evidence, not a final
+ * employer-attested original posting date or job-specific candidate fit.
+ * Never promote this audit to 'verified' or write to Vacatures.
+ */
+function radarFourGateRows_(rows,activeSources,activeEvidence,atMs) {
+  var active = {};
+  (activeSources || []).forEach(function (s) { active[s.id] = true; });
+  var supported = (activeEvidence || []).filter(function (ev) {
+    return String(ev.active || '').toLowerCase() === 'true' &&
+      ['high','medium'].indexOf(String(ev.confidence || '').toLowerCase()) !== -1;
+  });
+  var skills = [
+    {term:/\b(wordpress|woocommerce|elementor|gutenberg|acf|php)\b/i,
+      proof:/\b(wordpress|woocommerce|elementor|gutenberg|acf|php)\b/i},
+    {term:/\b(front.?end|web\s?develop|html|css|javascript|react|vue)\b/i,
+      proof:/\b(front.?end|html|css|javascript|react|vue|web development)\b/i},
+    {term:/\b(web\s?design|web\s?ux|web\s?ui|figma|webflow|shopify)\b/i,
+      proof:/\b(web\s?design|ux|ui|figma|webflow|shopify)\b/i}
+  ];
+  return (rows || []).filter(function (row) { return !!row[0]; }).map(function (row) {
+    var id = String(row[3] || ''),url = String(row[7] || '');
+    var status = String(row[10] || ''),signal = String(row[14] || '');
+    var manual = signal.indexOf('AUTO_') !== 0;
+    var latestMs = Date.parse(String(row[13] || ''));
+    var fresh = isFinite(latestMs) && atMs >= latestMs && atMs-latestMs <= 48*3600000;
+    var official = 'ONBEWEZEN',date = 'ONBEWEZEN',nl = 'ONBEWEZEN';
+    var role = 'PROFIELMATCH_ONBEWEZEN',decision = 'ONZEKER';
+    var reason = [];
+    var isActive = !!active[id];
+    if (!isActive) {
+      official = 'BRON_NIET_ACTIEF';
+      decision = 'NIET_SELECTEREN';
+      reason.push('Bron is niet actief in canoniek Register');
+    } else if (!radarVerificationAllowed_(url,id,activeSources)) {
+      official = 'GEEN_OFFICIELE_VACATURELINK';
+      reason.push('Geen exact aangetoonde werkgever/ATS-vacaturepagina');
+    } else {
+      official = 'OFFICIELE_HOST_TOEGESTAAN';
+      reason.push('Host alleen is geen bewijs van actieve exacte vacature');
+    }
+    if (fresh && signal === 'AUTO_EVIDENCE_READY_REVIEW' && !manual) {
+      official = 'PAGINA_VOORBEWIJS';
+      date = 'DATEPOSTED_VOORBEWIJS';
+      nl = 'REMOTE_NL_VOORBEWIJS';
+      reason.push('JobPosting zegt recent en NL; oorspronkelijke datum en werktoelating nog onafhankelijk bevestigen');
+    }
+    if (status === 'historical_review' || signal === 'Buiten 7 dagen op bronhint' ||
+        signal === 'AUTO_OLDER_DATE_REVIEW') {
+      date = 'BRONHINT_TE_OUD';
+      decision = 'NIET_SELECTEREN';
+      reason.push('Datum ouder dan live leeftijdsgrens volgens eerdere controle');
+    }
+    if (status === 'geography_restricted_review' || signal === 'Buiten NL') {
+      nl = 'BUITEN_NEDERLAND';
+      decision = 'NIET_SELECTEREN';
+      reason.push('Bestaande bronbeoordeling sluit NL uit');
+    }
+    if (/^excluded_/.test(status) || status === 'project_lead_review' ||
+        status === 'closed_official' || status === 'existing_register_role_review') {
+      decision = 'NIET_SELECTEREN';
+      reason.push('Bestaande uitsluiting, gesloten vacature of sollicitatiehistorie');
+    }
+    if (status === 'role_scope_unverified_review' || signal === 'Onvoldoende functiematch' ||
+        signal === 'AUTO_ROLE_CONFLICT_REVIEW' || signal === 'AUTO_DUTIES_REVIEW') {
+      role = 'FUNCTIETAKEN_NIET_PASSEND';
+      decision = 'NIET_SELECTEREN';
+      reason.push('Functietaken sluiten niet aantoonbaar aan op profiel');
+    } else {
+      var text = String(row[6] || '') + ' ' + String(row[12] || '');
+      var matching = supported.filter(function (ev) {
+        return skills.some(function (skill) {
+          return skill.term.test(text) && skill.proof.test(String(ev.claim || ''));
+        });
+      });
+      if (matching.length) {
+        role = 'PROFIELBEWIJS_VOORLOPIG';
+        reason.push('Actief kandidaatbewijs: ' + matching.slice(0,3).map(function (ev) {
+          return ev.evidence_id;
+        }).join(', '));
+      } else {
+        reason.push('Geen bevestigd profielbewijs voor specifieke functietaken');
+      }
+    }
+    if (decision === 'ONZEKER') reason.push('Nog niet alle vier harde gates onafhankelijk bevestigd');
+    return [row[0],id,url,official,date,nl,role,decision,reason.join(' | '),
+      new Date(atMs).toISOString()].map(radarSafeCell_);
+  });
+}
+
+function radarFourGateAudit_(register,radar,nowMs) {
+  var leads = radarRecordMap_(radarTab_(radar,'Bronvondsten'));
+  if (RADAR_LEAD_COLUMNS.some(function (name,i) {return leads.header[i] !== name;})) {
+    throw new Error('Candidate gate source schema changed');
+  }
+  var evidence = radarRecordMap_(radarTab_(register,'CandidateEvidence'));
+  var expected = ['evidence_id','claim','confidence','active'];
+  if (expected.some(function (name) {return evidence.names[name] == null;})) {
+    throw new Error('CandidateEvidence evidence fields missing');
+  }
+  var activeEvidence = evidence.values.map(function (row) {
+    return {
+      evidence_id:row[evidence.names.evidence_id],
+      claim:row[evidence.names.claim],
+      confidence:row[evidence.names.confidence],
+      active:row[evidence.names.active]
+    };
+  });
+  var rows = radarFourGateRows_(leads.values,radarPublicSources_(register),
+    activeEvidence,nowMs);
+  var header = ['candidate_key','source_id','candidate_url',
+    'official_source_gate','original_date_gate','remote_nl_gate',
+    'candidate_profile_gate','final_selection','missing_evidence','checked_utc'];
+  radarWriteAuditSnapshot_(radar,'Verificatiegates',header,rows);
+  var counts = {};
+  rows.forEach(function (r) { counts[r[7]] = (counts[r[7]] || 0) + 1; });
+  return {status:'fail_closed',count:rows.length,outcomes:counts};
+}
+
 function radarCandidateAssessment_(register,radar,nowMs) {
   var mapped = radarRecordMap_(radarTab_(radar,'Bronvondsten'));
   var columns = ['Hercontrole (UTC)','Uitkomst hercontrole',
@@ -1967,6 +2088,12 @@ function runVacatureRadar(event) {
       console.warn('Fastlane audit unavailable; feed history preserved: ' +
         String(auditError && auditError.message || auditError).slice(0,120));
       result.fastlaneAudit = {status:'error_preserved_data'};
+    }
+    try { result.fourGateAudit = radarFourGateAudit_(register,radar,Date.now()); }
+    catch (gateError) {
+      console.warn('Four-gate evidence audit unavailable; candidates unchanged: ' +
+        String(gateError && gateError.message || gateError).slice(0,120));
+      result.fourGateAudit = {status:'error_preserved_data'};
     }
     props.setProperty('VACATURE_RADAR_LAST_RUN', JSON.stringify(result));
     radarUpdateDashboard_(radar, true, result, radarApplicationMetrics_(register, config));
