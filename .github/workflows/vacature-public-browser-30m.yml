@@ -17,7 +17,7 @@ on:
         required: true
         type: choice
         default: smoke
-        options: [smoke, searxng_smoke, full, google_check, google_probe]
+        options: [smoke, searxng_smoke, full, deep, google_check, google_probe]
 
 permissions:
   contents: read
@@ -55,7 +55,7 @@ jobs:
             echo 'BROWSER_NOT_AVAILABLE: JS rendering will be recorded as not attempted'
           fi
       - name: Start private SearXNG after checkout (never a service volume)
-        if: github.event_name == 'schedule' || inputs.mode == 'full' || inputs.mode == 'searxng_smoke'
+        if: github.event_name == 'schedule' || inputs.mode == 'full' || inputs.mode == 'deep' || inputs.mode == 'searxng_smoke'
         shell: bash
         run: |
           set -euo pipefail
@@ -131,7 +131,8 @@ jobs:
               --output "$RUNNER_TEMP/radar-latest.json" --limit 6 --no-browser
           else
             python ingestion/scheduled_worker.py --registry ingestion/sources.public-snapshot.json \
-              --output "$RUNNER_TEMP/radar-latest.json" --max-render 90
+              --output "$RUNNER_TEMP/radar-latest.json" --max-render 90 \
+              $(if [[ "$mode" == "deep" ]]; then echo ""; else echo "--delegate-fastlane"; fi)
           fi
           python - "$RUNNER_TEMP/radar-latest.json" <<'PY'
           import json,sys
@@ -146,14 +147,14 @@ jobs:
                 [q["status"] for q in x.get("google",[])])
           PY
       - name: Checkout isolated public-results branch after browsing is complete
-        if: github.event_name == 'schedule' || inputs.mode == 'full'
+        if: github.event_name == 'schedule' || inputs.mode == 'full' || inputs.mode == 'deep'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: radar-public-data
           path: public-results
           persist-credentials: true
       - name: Publish ONLY public-source observations for existing Apps Script intake
-        if: github.event_name == 'schedule' || inputs.mode == 'full'
+        if: github.event_name == 'schedule' || inputs.mode == 'full' || inputs.mode == 'deep'
         shell: bash
         run: |
           set -euo pipefail
@@ -170,6 +171,6 @@ jobs:
           git push origin HEAD:radar-public-data
           echo 'PASS: public observations published; Google Sheets ingestion is separate'
       - name: Remove ephemeral localhost SearXNG
-        if: always() && (github.event_name == 'schedule' || inputs.mode == 'full' || inputs.mode == 'searxng_smoke')
+        if: always() && (github.event_name == 'schedule' || inputs.mode == 'full' || inputs.mode == 'deep' || inputs.mode == 'searxng_smoke')
         shell: bash
         run: docker rm --force vacancy-radar-searxng >/dev/null 2>&1 || true

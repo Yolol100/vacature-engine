@@ -966,3 +966,31 @@ test('one-time Workable migration clears only stale old-URL cooldown and preserv
   assert.equal(s.radarMigrateWorkableDirectEndpoint_(specs,props),false);
   assert.equal(values.get('RADAR_SOURCE_FAILURE_COUNT_workable_humanmade'),'1');
 });
+
+
+test('delegated ATS sources are neither failed nor claimed as GitHub-checked', () => {
+  const s=load();
+  const now=Date.parse('2026-11-21T14:00:00Z');
+  const active=[
+    {id:'wordpress-jobs',type:'job_board',url:'https://jobs.wordpress.net/'},
+    {id:'company-demo',type:'employer_direct',url:'https://demo.example/jobs/'}
+  ];
+  const report={
+    schema_version:1, generated_at:new Date(now).toISOString(), source_count:2,
+    sources:[
+      {source_id:'wordpress-jobs',url:active[0].url,status:'delegated_fastlane',
+       checked_at:'',browser:'not_attempted',candidate_count:0,coverage:'apps_script_ats_rss_delegated_not_checked'},
+      {source_id:'company-demo',url:active[1].url,status:'http_200',
+       checked_at:new Date(now).toISOString(),browser:'rendered',candidate_count:0,coverage:'rendered_public_page_only'}
+    ], observations:[],google:[]
+  };
+  const parsed=s.radarWorkerParse_(JSON.stringify(report),active,now);
+  assert.equal(parsed.registered,2);
+  assert.equal(parsed.attempted,1);
+  assert.equal(parsed.delegated,1);
+  assert.equal(parsed.pending,0);
+  assert.equal(parsed.errors,0);
+  assert.equal(parsed.browserCount,1);
+  report.sources[0].checked_at=new Date(now).toISOString();
+  assert.throws(()=>s.radarWorkerParse_(JSON.stringify(report),active,now),/Delegated source/);
+});
