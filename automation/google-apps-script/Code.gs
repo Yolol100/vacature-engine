@@ -922,7 +922,7 @@ function radarWorkerImport_(register,radar,activeIds,known,oldKeys,family,config
 // no final verification is granted and no applications are submitted.
 function radarVerificationHost_(url) {
   var normalized = radarNormalizeUrl_(String(url || ''));
-  var match = normalized.match(/^https:\/\/([a-z0-9.-]+)\//i);
+  var match = normalized.match(/^https:\/\/([a-z0-9.-]+)(?:\/|$)/i);
   return match ? match[1].toLowerCase() : '';
 }
 
