@@ -1,5 +1,5 @@
 name: Vacature Radar - openbare bronnen en browser (30m)
-run-name: "Public radar: ${{ github.event_name == 'schedule' && 'schedule' || inputs.mode }}"
+run-name: "Public radar: ${{ github.event_name == 'schedule' && 'schedule' || github.event_name == 'issue_comment' && 'owner-command' || inputs.mode }}"
 
 # Explicitly requested by the account owner on 2026-11-21.
 # Re-registered again on 2026-11-21 after no automatic publication was observed.
@@ -8,6 +8,8 @@ run-name: "Public radar: ${{ github.event_name == 'schedule' && 'schedule' || in
 
 # Scan ONLY public job data. No application or private Register data in Actions.
 on:
+  issue_comment:
+    types: [created]
   schedule:
     - cron: '14 * * * *'
     - cron: '44 * * * *'
@@ -29,7 +31,16 @@ concurrency:
 
 jobs:
   public-vacancy-sweep:
-    if: github.ref == 'refs/heads/main'
+    # Public comments are DATA, not instructions. Only the signed-in repo owner
+    # may request a full public scan on the exact dedicated command issue.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name != 'issue_comment' ||
+        (github.event.issue.number == 358 &&
+         github.event.issue.pull_request == null &&
+         github.event.comment.user.id == 22932777 &&
+         github.actor == 'Yolol100' &&
+         github.event.comment.body == '/vacature-scan full'))
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
@@ -58,7 +69,7 @@ jobs:
             echo 'BROWSER_NOT_AVAILABLE: JS rendering will be recorded as not attempted'
           fi
       - name: Start private SearXNG after checkout (never a service volume)
-        if: github.event_name == 'schedule' || inputs.mode == 'full' || inputs.mode == 'deep' || inputs.mode == 'searxng_smoke'
+        if: github.event_name == 'schedule' || github.event_name == 'issue_comment' || inputs.mode == 'full' || inputs.mode == 'deep' || inputs.mode == 'searxng_smoke'
         shell: bash
         run: |
           set -euo pipefail
@@ -152,7 +163,7 @@ jobs:
           PY
       - name: Verify public-data privacy contract before publication
         # Account-only checks intentionally create no JSON snapshot.
-        if: github.event_name == 'schedule' || (inputs.mode != 'google_check' && inputs.mode != 'google_probe')
+        if: github.event_name == 'schedule' || github.event_name == 'issue_comment' || (inputs.mode != 'google_check' && inputs.mode != 'google_probe')
         working-directory: trusted-source
         shell: bash
         run: |
@@ -160,14 +171,14 @@ jobs:
           count="$(python -c 'import json;print(json.load(open("ingestion/sources.public-snapshot.json"))["count"])')"
           python ingestion/public_report_guard.py "$RUNNER_TEMP/radar-latest.json" --expected-sources "$count"
       - name: Checkout isolated public-results branch after browsing is complete
-        if: github.event_name == 'schedule' || inputs.mode == 'full' || inputs.mode == 'deep'
+        if: github.event_name == 'schedule' || github.event_name == 'issue_comment' || inputs.mode == 'full' || inputs.mode == 'deep'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: radar-public-data
           path: public-results
           persist-credentials: true
       - name: Publish ONLY public-source observations for existing Apps Script intake
-        if: github.event_name == 'schedule' || inputs.mode == 'full' || inputs.mode == 'deep'
+        if: github.event_name == 'schedule' || github.event_name == 'issue_comment' || inputs.mode == 'full' || inputs.mode == 'deep'
         shell: bash
         run: |
           set -euo pipefail
@@ -184,6 +195,6 @@ jobs:
           git push origin HEAD:radar-public-data
           echo 'PASS: public observations published; Google Sheets ingestion is separate'
       - name: Remove ephemeral localhost SearXNG
-        if: always() && (github.event_name == 'schedule' || inputs.mode == 'full' || inputs.mode == 'deep' || inputs.mode == 'searxng_smoke')
+        if: always() && (github.event_name == 'schedule' || github.event_name == 'issue_comment' || inputs.mode == 'full' || inputs.mode == 'deep' || inputs.mode == 'searxng_smoke')
         shell: bash
         run: docker rm --force vacancy-radar-searxng >/dev/null 2>&1 || true
