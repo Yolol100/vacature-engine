@@ -113,7 +113,7 @@ can delay/drop events. As of 2026-11-21, no \`schedule\` events were visible
 for this new workflow even though eight manual runs were recorded and the
 workflow was enabled. The user requested a resilient automatic GitHub scan,
 so the cron was re-registered at minutes **13 / 43 UTC**, with only the
-minute-12 run eligible for the existing free SerpApi 4-hour slot.
+minute-13 run eligible for the existing free SerpApi 4-hour slot.
 
 On an **authorized, logged-in Windows computer** with GitHub CLI already
 authenticated to \`Yolol100\`, optional
