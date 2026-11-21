@@ -1281,6 +1281,9 @@ function radarActiveProfileEvidence_(register) {
 // statuses authorizes an application, a final verified claim or a new Register
 // vacancy. Empty evidence is UNKNOWN, never proof of an empty job market.
 function radarFourGateRows_(rows,sources,evidence,family,nowMs) {
+  // Protect both production and mock fixtures from missing/invalid timestamps.
+  nowMs = Number(nowMs);
+  if (!isFinite(nowMs) || nowMs <= 0) nowMs = Date.now();
   var active={};
   (sources || []).forEach(function (source) {active[source.id]=source;});
   var terms=[
@@ -1294,10 +1297,14 @@ function radarFourGateRows_(rows,sources,evidence,family,nowMs) {
       title=String(row[6] || ''), src=active[sid];
     var direct=!!(src && /^(?:ats|employer_direct|job_board)$/.test(src.type) &&
       radarVerificationAllowed_(url,sid,sources));
+    var pageCheckedAt=Date.parse(String(row[13] || ''));
+    var hasFreshPage=human === 'AUTO_EVIDENCE_READY_REVIEW' &&
+      isFinite(pageCheckedAt) && pageCheckedAt <= nowMs + 300000 &&
+      nowMs - pageCheckedAt <= VACATURE_RADAR.verifyRecheckMs;
     var official=direct ? 'PAGINA_NOG_CONTROLEREN' : 'OFFICIELE_LINK_ONBEWEZEN';
     if (/^AUTO_(?:SOURCE_BLOCKED|HTTP|PAGE_TOO_LARGE|REDIRECT)_REVIEW$/.test(human)) {
       official='PAGINA_NIET_BEWEZEN_OF_GEBLOKKEERD';
-    } else if (direct && human === 'AUTO_EVIDENCE_READY_REVIEW') {
+    } else if (direct && hasFreshPage) {
       official='OFFICIELE_PAGINA_VOORBEWIJS';
     }
     var date='ORIGINELE_DATUM_ONBEKEND';
@@ -1305,13 +1312,13 @@ function radarFourGateRows_(rows,sources,evidence,family,nowMs) {
       date='OUD_OF_HISTORISCH_SIGNAAL';
     } else if (human === 'AUTO_OLDER_DATE_REVIEW') {
       date='BUITEN_ZEVEN_DAGEN_OP_PAGINA';
-    } else if (direct && human === 'AUTO_EVIDENCE_READY_REVIEW') {
+    } else if (direct && hasFreshPage) {
       date='DATEPOSTED_VOORBEWIJS_NIET_ORIGINEEL';
     }
     var nl='REMOTE_NL_NIET_BEWEZEN';
     if (status === 'geography_restricted_review' || human === 'Buiten NL') {
       nl='NL_GEBLOKKEERD';
-    } else if (direct && human === 'AUTO_EVIDENCE_READY_REVIEW') {
+    } else if (direct && hasFreshPage) {
       nl='NL_WERKLOCATIE_VOORBEWIJS';
     }
     var profile='FUNCTIE_EISEN_NOG_NIET_BEWEZEN',matched=[];
