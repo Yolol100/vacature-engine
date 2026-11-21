@@ -1222,6 +1222,22 @@ test('automatic review scans past manual and excluded rows before applying the 1
   assert.equal(rows.at(-1)[10],'date_unknown_review');
 });
 
+test('existing candidate verification runs before slow ATS requests and public-worker intake', () => {
+  const runStart = code.indexOf('function runVacatureRadar(event) {');
+  const runEnd = code.indexOf('function enableVacatureRadar()', runStart);
+  assert.ok(runStart >= 0 && runEnd > runStart);
+  const runner = code.slice(runStart, runEnd);
+  const verify = runner.indexOf('verification = radarVerifyExistingCandidates_(');
+  const feed = runner.indexOf('radarFetchSource_(spec)');
+  const publicWorker = runner.indexOf('radarWorkerImport_(');
+  assert.ok(verify > 0, 'Expected scheduled candidate review');
+  assert.ok(feed > verify, 'Feed requests must not consume the review time reserve');
+  assert.ok(publicWorker > verify, 'Public worker intake must follow review');
+  assert.equal((runner.match(/verification = radarVerifyExistingCandidates_\(/g)||[]).length,1);
+  assert.match(runner,/verifyError[\s\S]*error_preserved_data/,
+    'Review failure must not drop existing data or prevent normal intake');
+});
+
 test('blocked official pages never become closed or verified; no redirect following', () => {
   const calls=[];
   const s=load({UrlFetchApp:{fetch(url,options) {
