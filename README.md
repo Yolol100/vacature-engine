@@ -98,6 +98,39 @@ role, posting date, and NL eligibility. Never automatically apply.
 
 Example: “Find new suitable remote jobs posted within the last seven days.”
 
+## Automatic and on-demand verification: one source of truth
+
+**Automatic:** the existing Google Apps Script trigger runs every 30 minutes.
+Each run checks at most 15 eligible pending candidates and makes at most
+four official HTTPS job-page requests. The public GitHub source worker uses
+its existing :13/:43 UTC cron; native GitHub events can be delayed or dropped.
+The optional Windows watchdog remains a fallback only while the PC is on.
+Blocked sources are checked only by permitted public/API methods; 403 and
+CAPTCHA restrictions are never bypassed and remain explicitly recorded.
+
+**On request (no new ChatGPT scheduled tasks):**
+- Say **"Zoek nieuwe vacatures"** in ChatGPT: review private Register/Radar
+  and all application history first, then research every active source ID,
+  official ATS and permitted public search. The vacancy-search skill owns
+  final independent official role and NL eligibility verification.
+- In the **existing bound Google Apps Script editor**, manually run
+  **verifyVacatureRadarOnDemand()**. One bounded batch is reviewed immediately.
+  Repeat the function to continue with other pending candidates. It uses
+  the same Radar N:Q evidence queue, creates no trigger, and never changes
+  submitted applications or manually assessed candidate evidence.
+  Dashboard A59:B63 labels the outcome "op aanvraag".
+- In the existing GitHub Actions workflow vacancy-public-browser-30m.yml,
+  choose **Run workflow -> deep** to attempt all 233 registered public
+  source IDs (including delegated ATS/RSS feeds). Its public snapshot is
+  imported by the next regular Apps Script run. It does not touch
+  private application history and does not independently verify candidates.
+
+**Evidence boundary:** AUTO_EVIDENCE_READY_REVIEW is preliminary page
+evidence, never a confirmed open, eligible or application-ready vacancy.
+The exact employer, original date, work-from-NL permission, vacancy opening
+and candidate-fit requirements require separate proof. Unknown remains
+unverified. No automatic email or job application.
+
 ## Maintained components
 
 - `src/vacature_engine/`: deterministic canonicalization, gates,
