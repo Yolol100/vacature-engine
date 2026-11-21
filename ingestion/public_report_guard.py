@@ -49,7 +49,7 @@ CREDENTIAL = re.compile(
     r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----)"
 )
 MOBILE_NL = re.compile(r"(?<!\d)(?:\+31[\s().-]?6|06)[\s().-]?(?:\d[\s().-]?){8}(?!\d)")
-FIELD_NAME = re.compile(r"^[a-z0-9_]{1,64}$")
+FIELD_NAME = re.compile(r"^[a-z0-9_-]{1,120}$")
 MAX_PUBLIC_BYTES = 1_500_000
 
 
