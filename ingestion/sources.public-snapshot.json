@@ -2,7 +2,7 @@
   "schema_version": 1,
   "source": "Vacature Register:Bronnen",
   "snapshotted_at": "2026-11-22",
-  "count": 193,
+  "count": 192,
   "entries": [
     {
       "source_id": "linkedin-jobs",
@@ -885,12 +885,6 @@
       "source_name": "YoungCapital Thuiswerk",
       "source_type": "job_board",
       "base_url": "https://www.youngcapital.nl/thuiswerk-vacatures"
-    },
-    {
-      "source_id": "careerjet-nl",
-      "source_name": "Careerjet Netherlands",
-      "source_type": "job_board",
-      "base_url": "https://www.careerjet.nl/"
     },
     {
       "source_id": "remote-rebellion",
