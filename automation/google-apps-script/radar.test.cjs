@@ -1345,3 +1345,96 @@ test('blocked official pages never become closed or verified; no redirect follow
   assert.equal(calls.length,1);
   assert.equal(calls[0].followRedirects,false);
 });
+
+
+test('independent GitHub fallback is disabled without explicit opt-in and never reads token', () => {
+  const reads=[],calls=[];
+  const props={getProperty(k){reads.push(k);return '';},setProperty(){throw Error('unexpected write');}};
+  const script=load({UrlFetchApp:{fetch(){calls.push('network');throw Error('no network');}}});
+  assert.equal(script.radarGithubDispatchFallback_(props,Date.now()).status,'disabled');
+  assert.deepEqual(reads,['VACATURE_RADAR_GITHUB_FALLBACK_ENABLED']);
+  assert.deepEqual(calls,[]);
+});
+
+test('GitHub fallback requires a scoped token before accessing API', () => {
+  const props={getProperty(k){return k==='VACATURE_RADAR_GITHUB_FALLBACK_ENABLED'?'true':'';}};
+  const s=load({UrlFetchApp:{fetch(){throw Error('no network without secret');}}});
+  assert.equal(s.radarGithubDispatchFallback_(props,Date.now()).status,'missing_scoped_token');
+});
+
+test('GitHub fallback avoids duplicate runs and dispatches full mode only after staleness', () => {
+  const now=Date.parse('2026-11-22T10:00:00Z'), token='test-only-not-a-secret';
+  const settings=new Map([
+    ['VACATURE_RADAR_GITHUB_FALLBACK_ENABLED','true'],
+    ['VACATURE_RADAR_GITHUB_ACTIONS_TOKEN',token]
+  ]);
+  const calls=[],props={
+    getProperty(k){return settings.get(k)||'';},
+    setProperty(k,v){settings.set(k,String(v));}
+  };
+  const state={recent:true};
+  const script=load({UrlFetchApp:{fetch(url,options){
+    calls.push({url,method:options.method||'get'});
+    assert.equal(options.headers.Authorization,'Bearer '+token);
+    assert.equal(options.followRedirects,false);
+    if(url.endsWith('/runs?per_page=12')){
+      return {getResponseCode(){return 200;},getContentText(){
+        return JSON.stringify({workflow_runs:state.recent?[{
+          workflow_id:425926899,head_branch:'main',
+          created_at:new Date(now-20*60000).toISOString(),status:'completed'
+        }]:[]});
+      }};
+    }
+    assert.ok(url.endsWith('/dispatches'));
+    assert.equal(options.method,'post');
+    assert.deepEqual(JSON.parse(options.payload),{ref:'main',inputs:{mode:'full'}});
+    return {getResponseCode(){return 204;}};
+  }}});
+  assert.equal(script.radarGithubDispatchFallback_(props,now).status,'recent_github_run');
+  assert.equal(calls.length,1);
+  state.recent=false;
+  assert.equal(script.radarGithubDispatchFallback_(props,now).status,'dispatch_accepted');
+  assert.equal(calls.length,3);
+  assert.equal(settings.get('VACATURE_RADAR_GITHUB_LAST_DISPATCH_AT'),String(now));
+  assert.equal(script.radarGithubDispatchFallback_(props,now+5*60000).status,'recent_fallback_dispatch');
+  assert.equal(calls.length,3);
+});
+
+test('recent public scan and failed GitHub access prevent blind dispatch', () => {
+  const now=Date.parse('2026-11-22T10:00:00Z'),settings=new Map([
+    ['VACATURE_RADAR_GITHUB_FALLBACK_ENABLED','true'],
+    ['VACATURE_RADAR_GITHUB_ACTIONS_TOKEN','synthetic'],
+    ['VACATURE_RADAR_LAST_PUBLIC_GENERATED_AT',new Date(now-12*60000).toISOString()]
+  ]);
+  const props={getProperty(k){return settings.get(k)||'';},
+    setProperty(){throw Error('Do not write after skipped dispatch');}};
+  let count=0;
+  const s=load({UrlFetchApp:{fetch(url){
+    count++;
+    assert.ok(url.endsWith('/runs?per_page=12'));
+    return {getResponseCode(){return 200;},getContentText(){return '{"workflow_runs":[]}';}};
+  }}});
+  assert.equal(s.radarGithubDispatchFallback_(props,now).status,'recent_public_snapshot');
+  assert.equal(count,1);
+  settings.delete('VACATURE_RADAR_LAST_PUBLIC_GENERATED_AT');
+  const denied=load({UrlFetchApp:{fetch(){return {getResponseCode(){return 403;}};}}});
+  assert.equal(denied.radarGithubDispatchFallback_(props,now).status,'github_run_check_http_403');
+  assert.equal(count,1);
+});
+
+test('GitHub fallback cannot report PASS on rejected dispatch or API errors', () => {
+  const now=Date.parse('2026-11-22T10:00:00Z'),settings=new Map([
+    ['VACATURE_RADAR_GITHUB_FALLBACK_ENABLED','true'],
+    ['VACATURE_RADAR_GITHUB_ACTIONS_TOKEN','synthetic']
+  ]);
+  const props={getProperty(k){return settings.get(k)||'';},
+    setProperty(){throw Error('Do not write on failure');}};
+  const failed=load({UrlFetchApp:{fetch(url){
+    if(url.endsWith('/runs?per_page=12'))return {getResponseCode(){return 200;},
+      getContentText(){return '{"workflow_runs":[]}';}};
+    return {getResponseCode(){return 422;}};
+  }}});
+  assert.equal(failed.radarGithubDispatchFallback_(props,now).status,'dispatch_http_422');
+  const offline=load({UrlFetchApp:{fetch(){throw Error('synthetic failure');}}});
+  assert.equal(offline.radarGithubDispatchFallback_(props,now).status,'github_api_unavailable');
+});
