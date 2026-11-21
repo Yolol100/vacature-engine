@@ -472,7 +472,8 @@ function radarCandidates_(spec, raw) {
       sourceId: spec.source_id,
       sourceType: spec.source_type,
       jobId: String(spec.account || '') + ':' + String(jobId || canonical),
-      employer: String(spec.employer || spec.account || ''),
+      // An RSS category such as 'general' is not the hiring employer.
+      employer: String(spec.employer || (adapter === 'wordpressjobs' ? '' : spec.account) || ''),
       title: String(title),
       url: canonical,
       publishedHint: String(dateHint || ''),
