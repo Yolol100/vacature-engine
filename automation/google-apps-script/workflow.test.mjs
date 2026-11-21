@@ -22,6 +22,41 @@ test('public GitHub worker schedules exact half-hour slots and preserves free AP
 });
 
 
+
+test('on-demand public scanner starts only from the exact owner comment on dedicated command issue', () => {
+  assert.match(publicWorkflow,/^  issue_comment:\s*\n    types: \[created\]$/m);
+  assert.match(publicWorkflow,/github\.event\.issue\.number == 358/);
+  assert.match(publicWorkflow,/github\.event\.issue\.pull_request == null/);
+  assert.match(publicWorkflow,/github\.event\.comment\.user\.id == 22932777/);
+  assert.match(publicWorkflow,/github\.actor == 'Yolol100'/);
+  assert.match(publicWorkflow,/github\.event\.comment\.body == '\/vacature-scan full'/);
+  assert.match(publicWorkflow,/github\.ref == 'refs\/heads\/main'/);
+  assert.match(publicWorkflow,/github\.event_name != 'issue_comment'/);
+  const opts = publicWorkflow.slice(publicWorkflow.indexOf('jobs:\n'),
+    publicWorkflow.indexOf('    runs-on:', publicWorkflow.indexOf('jobs:\n')));
+  assert.match(opts,/github\.event\.comment\.body/);
+  assert.doesNotMatch(opts,/contains\(|startsWith\(|github\.event\.comment\.body\s*!=/);
+  for (const name of [
+    'Start private SearXNG after checkout',
+    'Verify public-data privacy contract before publication',
+    'Checkout isolated public-results branch after browsing is complete',
+    'Publish ONLY public-source observations for existing Apps Script intake',
+    'Remove ephemeral localhost SearXNG'
+  ]) {
+    const anchor = '      - name: ' + name + '\n';
+    const at = publicWorkflow.indexOf(anchor);
+    assert.ok(at >= 0, 'Missing step: ' + name);
+    const next=publicWorkflow.indexOf('\n      - name: ', at+anchor.length);
+    const portion=publicWorkflow.slice(at, next>=0?next:undefined);
+    assert.match(portion,/github\.event_name == 'issue_comment'/, 'Command event must take same secure path: '+name);
+  }
+  assert.match(publicWorkflow,/python ingestion\/public_report_guard\.py/);
+  assert.match(publicWorkflow,/--delegate-fastlane/);
+  assert.match(publicWorkflow,/mode="full"/);
+  assert.match(publicWorkflow,/if \[\[ "\$GITHUB_EVENT_NAME" == "workflow_dispatch" \]\]/);
+  assert.doesNotMatch(publicWorkflow,/secrets\.RADAR_GOOGLE_/);
+});
+
 test('public worker isolates read-only account checks from the JSON publication gate', () => {
   assert.match(publicWorkflow, /run-name: "Public radar: /);
   const at = publicWorkflow.indexOf('      - name: Verify public-data privacy contract before publication\n');
