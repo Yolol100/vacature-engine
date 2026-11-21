@@ -1027,7 +1027,12 @@ function radarVerifyExistingCandidates_(register, radar, config, started, props)
     if (!row[0] || !active[String(row[3] || '')] ||
         /^(?:excluded_|closed_official$|historical_review$|geography_restricted_review$|not_fully_remote_review$)/.test(String(row[10] || ''))) continue;
     var previous = String(row[14] || '');
-    if (previous && previous.indexOf('AUTO_') !== 0) {
+    var hasHumanEvidence = row.slice(13,17).some(function (value) {
+      return String(value == null ? '' : value).trim() !== '';
+    });
+    var isOwnAutomaticEvidence = previous.indexOf('AUTO_') === 0 &&
+      String(row[15] || '').indexOf('Automatische voorlopige broncontrole:') === 0;
+    if (hasHumanEvidence && !isOwnAutomaticEvidence) {
       summary.manualPreserved++;
       continue;
     }
