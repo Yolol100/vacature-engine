@@ -451,6 +451,25 @@ test('Lever EU region is explicit and invalid ATS tokens are rejected', () => {
   assert.equal(s.radarSpecUrl_({adapter: 'lever', account: '../evil'}), '');
 });
 
+test('five official WordPress RSS categories are pinned and non-web roles are rejected', () => {
+  const s=load();
+  for(const account of ['development','design','general','support','plugin-development']) {
+    assert.equal(s.radarSpecUrl_({adapter:'wordpressjobs',account}),
+      'https://jobs.wordpress.net/job_category/'+account+'/feed/');
+  }
+  for(const account of ['writing','translation','../secret','']) {
+    assert.equal(s.radarSpecUrl_({adapter:'wordpressjobs',account}), '');
+  }
+  const family=['wordpress_ecosystem','web_design_development'];
+  assert.equal(s.radarRelevant_('Web Developer/Partner',
+    'We build and maintain WordPress websites with Elementor',family),true);
+  assert.equal(s.radarRelevant_('WordPress Technical Support Specialist','',family),true);
+  assert.equal(s.radarRelevant_('WordPress Plugin Developer','',family),true);
+  assert.equal(s.radarRelevant_('WordPress Plugin Growth Marketer - Remote','',family),false);
+  assert.equal(s.radarRelevant_('WordPress Sales Support Specialist Remote','',family),false);
+  assert.equal(s.radarRelevant_('WordPress Designer Elementor AI QA','',family),true);
+});
+
 test('SmartRecruiters cannot manufacture a job URL from just a job ID', () => {
   const s = load();
   const spec = {adapter: 'smartrecruiters', account: 'acme', source_id: 'smartrecruiters', source_type: 'ats'};
