@@ -351,6 +351,82 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(worker.SEARXNG_SEARCH_ENDPOINT,
                          "http://127.0.0.1:8080/search")
 
+    def test_restricted_sources_rotate_safe_site_index_without_bypass(self):
+        sources=[
+            {"source_id":"employer-blocked","source_type":"employer_direct",
+             "base_url":"https://careers.example.com/jobs","source_name":"Company"},
+            {"source_id":"board-blocked","source_type":"job_board",
+             "base_url":"https://jobboard.example.org/","source_name":"Board"},
+            {"source_id":"ats-root","source_type":"ats",
+             "base_url":"https://jobs.ats.example.net/","source_name":"ATS"},
+            {"source_id":"reachable","source_type":"job_board",
+             "base_url":"https://working.example.com/jobs","source_name":"Working"}
+        ]
+        states={
+            "employer-blocked":{"status":"http_403","coverage":"blocked_or_failed"},
+            "board-blocked":{"status":"http_429","coverage":"blocked_or_failed"},
+            "ats-root":{"status":"http_404","coverage":"blocked_or_failed"},
+            "reachable":{"status":"http_200","coverage":"public_response_only"},
+        }
+        urls=[
+            "https://careers.example.com/jobs/wordpress-123",
+            "https://www.other.example.com/jobs/word-456"
+        ]
+        calls=[]
+        def index(query,idx):
+            calls.append(query)
+            return ({"status":"searxng_results","engines_used":["bing","brave"]},
+                    [{"url":url,"source_id":"google-jobs",
+                      "source_type":"discovery","job_id":url,"title":"Remote WordPress Developer",
+                      "evidence":"public index","review_status":"unverified"} for url in urls])
+        with patch.object(worker,"discover_searxng",side_effect=index):
+            checked,leads=worker.site_index_fallback(sources,states,slot=0,batch_size=2)
+        self.assertEqual(len(checked),2)
+        self.assertEqual(len(calls),2)
+        self.assertTrue(all(query.startswith("site:") for query in calls))
+        self.assertEqual(len(leads),1)
+        self.assertEqual(leads[0]["source_id"],"employer-blocked")
+        self.assertEqual(leads[0]["source_type"],"employer_direct")
+        self.assertIn("unverified",leads[0]["evidence"])
+        self.assertEqual(states["employer-blocked"]["status"],"http_403")
+        self.assertEqual(states["board-blocked"]["status"],"http_429")
+        self.assertEqual(states["ats-root"]["status"],"http_404")
+        self.assertEqual(states["reachable"]["status"],"http_200")
+        self.assertIn("site_index=searxng_results",states["employer-blocked"]["coverage"])
+        self.assertNotIn("site_index",states["reachable"]["coverage"])
+
+    def test_targeted_index_rotation_covers_failed_sources_without_clearing_errors(self):
+        sources=[{"source_id":f"source-{i:02d}",
+                  "source_name":f"Board {i}",
+                  "source_type":"job_board",
+                  "base_url":f"https://source{i}.example.com/jobs"} for i in range(53)]
+        statuses={s["source_id"]:{"status":"http_403","coverage":"blocked_or_failed"}
+                  for s in sources}
+        batches=[]
+        with patch.object(worker,"discover_searxng",
+                          return_value=({"status":"searxng_empty","engines_used":[]},[])):
+            for slot in range(14):
+                log,jobs=worker.site_index_fallback(sources,statuses,slot,batch_size=4)
+                self.assertLessEqual(len(log),4)
+                self.assertEqual(jobs,[])
+                batches.extend(row["source_id"] for row in log)
+        self.assertEqual(len(set(batches)),53)
+        self.assertEqual(len(batches),56)
+        self.assertEqual(sum(s["status"]=="http_403" for s in statuses.values()),53)
+        self.assertTrue(all("site_index=" in s["coverage"] for s in statuses.values()))
+
+    def test_no_direct_bypass_for_inaccessible_urls_when_index_unavailable(self):
+        source={"source_id":"company","source_type":"employer_direct",
+                "base_url":"https://company.example.com/careers"}
+        status={"company":{"status":"http_403","coverage":"blocked_or_failed"}}
+        with patch.object(worker,"discover_searxng",
+                          return_value=({"status":"searxng_unavailable_or_invalid_json"},[])):
+            checked,jobs=worker.site_index_fallback([source],status,slot=0)
+        self.assertEqual(jobs,[])
+        self.assertEqual(checked[0]["status"],"searxng_unavailable_or_invalid_json")
+        self.assertEqual(status["company"]["status"],"http_403")
+        self.assertEqual(status["company"]["site_index_candidates"],0)
+
     def test_browser_unavailable_is_honest(self):
         self.assertEqual(worker.render_with_chrome("https://example.com/", ""), ("browser_unavailable", ""))
 

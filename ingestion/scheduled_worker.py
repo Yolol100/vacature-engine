@@ -611,6 +611,84 @@ def discover_searxng(query: str, index: int) -> tuple[dict,list[dict]]:
             "blocked_engine_count":len(failed)},found
 
 
+# Public search-index fallback, never a direct-access bypass. Restricted
+# websites stay explicitly restricted. Four targeted site queries per 30-minute
+# run rotate through the active sources that could not be fetched.
+SITE_INDEX_FALLBACK_BATCH = 4
+SITE_INDEX_FALLBACK_STATUS = frozenset({
+    "http_401", "http_403", "http_404", "http_429", "http_502",
+    "request_failed", "redirect_limit", "unsupported_content",
+})
+
+
+def _same_public_host(candidate: str, expected: str) -> bool:
+    try:
+        actual = (urlparse(candidate).hostname or "").lower().removeprefix("www.")
+        host = (urlparse(expected).hostname or "").lower().removeprefix("www.")
+        return bool(host and actual == host)
+    except (ValueError, UnicodeError):
+        return False
+
+
+def site_index_fallback(
+        checked: list[dict], status_by_id: dict[str, dict], slot: int,
+        batch_size: int = SITE_INDEX_FALLBACK_BATCH
+    ) -> tuple[list[dict], list[dict]]:
+    """Try public search indexes for a bounded slice of inaccessible sources.
+
+    Search discovery is not direct site access or complete catalogue coverage.
+    Search engines may ignore a site filter, so reattribute only exact-host
+    individual job links, never generic aggregators or off-domain snippets.
+    """
+    if batch_size <= 0:
+        return [], []
+    priority = {
+        "employer_direct":0,"wordpress_discovery":1,
+        "wordpress_directory":2,"job_board":3,
+        "discovery":4,"ats":5,"discovery_api":6,
+    }
+    missing = [s for s in checked
+               if status_by_id[s["source_id"]]["status"] in SITE_INDEX_FALLBACK_STATUS]
+    missing.sort(key=lambda x:(priority.get(x["source_type"],7),x["source_id"]))
+    if not missing:
+        return [], []
+    start = (slot * batch_size) % len(missing)
+    selected = (missing[start:]+missing[:start])[:batch_size]
+    checks, leads = [], []
+    for i,source in enumerate(selected):
+        domain = urlparse(source["base_url"]).hostname or ""
+        query = ("site:" + domain + " remote WordPress WooCommerce Elementor frontend")
+        label, discovered = discover_searxng(query,i)
+        accepted = []
+        for lead in discovered:
+            if not _same_public_host(lead["url"],source["base_url"]):
+                continue
+            item = dict(lead)
+            item["source_id"] = source["source_id"]
+            item["source_type"] = source["source_type"]
+            item["evidence"] = (
+                "Public SearXNG site-index discovery on inaccessible source " +
+                source["source_id"] +
+                "; original site HTTP access denied/unavailable; date, employer "
+                "and Netherlands eligibility unverified"
+            )
+            accepted.append(item)
+        current = status_by_id[source["source_id"]]
+        current["site_index_status"] = label["status"]
+        current["site_index_candidates"] = len(accepted)
+        # Keep original http_403/404/429/etc; never count a search hit as
+        # successful direct access or remove source restrictions.
+        current["coverage"] = (str(current["coverage"]).split(" ; site_index=")[0] +
+                               " ; site_index=" + label["status"][:38] + ":" +
+                               str(len(accepted)))
+        checks.append({
+            "source_id":source["source_id"],"status":label["status"],
+            "accepted":len(accepted),"engines_used":label.get("engines_used",[]),
+        })
+        leads.extend(accepted)
+    return checks,leads
+
+
 def run(registry_path: Path, output_path: Path, *, limit: int = 0,
         chrome: str | None = None, max_render: int = 90, google: bool = True) -> dict:
     start = time.monotonic()
@@ -681,6 +759,19 @@ def run(registry_path: Path, output_path: Path, *, limit: int = 0,
                 label, found = discover_searxng(query,i)
                 google_log.append(label)
                 jobs.extend(found)
+            # Every registered source gets its own direct attempt; when a
+            # public site blocks it, try a small rotating SearXNG site query.
+            # This does NOT mark the restricted source as reachable.
+            indexed, recovered = site_index_fallback(checked,statuses,epoch)
+            for item in indexed:
+                google_log.append({
+                    "status":"source_site_index_"+item["status"],
+                    "search_index":len(google_log),
+                    "browser":"local_searxng",
+                    "candidate_count":item["accepted"],
+                    "source_id":item["source_id"],
+                })
+            jobs.extend(recovered)
         else:
             google_log.append({"status":"searxng_not_running",
                                "browser":"not_attempted","candidate_count":0})

@@ -56,6 +56,24 @@ The existing SerpApi Free Plan route remains optional, at its separate
    \`Bronvondsten\` only; \`Broncontrole 30m\` records source coverage.
    No automated sending, applications, or promotion to verified roles.
 
+## Blocked-source public index fallback
+
+A direct 401/403/404/429/502, DNS or connection failure never becomes
+a successful HTTP scan. When local SearXNG is working, a rotating queue
+tries up to **four** additional \`site:<source-host>\` public search queries
+for blocked registered sources per half-hour. The exact host of any
+result must match the registered source; cross-domain suggestions are
+discarded. Any individual job link is stored as **unverified** with the
+origin source ID and a site-index warning. The per-source audit retains
+its original direct HTTP failure and includes \`site_index=...\` evidence.
+
+With 53 consistently failing URLs, roughly 14 successful half-hour
+runs would *attempt* an index search for every affected source. Search
+results are not guaranteed. This does not bypass 403/429 restrictions,
+does not reopen invalid ATS roots, and cannot prove full vacancy coverage.
+Missing employer-specific ATS tenants remain a separate mapping task.
+No new paid service, fingerprint impersonation or private data is used.
+
 ## Limits and safety
 
 - Public source homepages, generic ATS roots, search results and directories
