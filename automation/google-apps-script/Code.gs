@@ -1023,7 +1023,10 @@ function radarVerifyExistingCandidates_(register, radar, config, started, props)
   var cursor = Math.max(0,Number(props.getProperty('VACATURE_RADAR_VERIFY_CURSOR') || 0) || 0) % rows.length;
   var scanned = 0;
   var nowMs = Date.now();
-  while (scanned < Math.min(rows.length,VACATURE_RADAR.verifyMaxRowsPerRun) &&
+  // Cheap in-memory skips must not consume the per-run review limit.
+  // Inspect at most one full rotation and cap actual N:Q writes and HTTPS fetches.
+  while (scanned < rows.length &&
+         summary.considered < Math.min(rows.length,VACATURE_RADAR.verifyMaxRowsPerRun) &&
          summary.requests < VACATURE_RADAR.verifyMaxFetchesPerRun &&
          Date.now() - started < VACATURE_RADAR.maxRuntimeMs - VACATURE_RADAR.verifyMinRemainingMs) {
     var index = (cursor + scanned) % rows.length, row = rows[index];
