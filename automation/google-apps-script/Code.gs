@@ -78,6 +78,8 @@ function radarRelevant_(title, description, family) {
   if (/\b(?:manager|management|director|head of|vp|vice president|chief executive|chief technology|team lead|technical lead)\b/.test(t)) return false;
   if (/\b(ai automation|sales engineer|systems engineer|onboarding engineer|product designer|mobile developer|data engineer)\b/.test(t) &&
       !/\b(wordpress|woocommerce|elementor|gutenberg|acf|wpml)\b/.test(t)) return false;
+  // WordPress in an employer/product name does not turn sales, marketing or AI into web work.
+  if (/\b(?:marketer|marketing (?:specialist|strategist|coordinator)|sales support|sales specialist|applied ai developer|business intelligence|data scientist)\b/.test(t)) return false;
   if (/\b(wordpress|woocommerce|elementor|gutenberg|wpml|acf)\b/.test(t)) return true;
   var relevantTitle = /\b(web\s?designer|web\s?developer|frontend|front.end|php developer|php engineer|website|web ux|web ui|theme developer|plugin developer)\b/.test(t);
   var relevantDuty = /(?:build|develop|maintain|customiz|migrat|implement|design|support|create|work with|bouwen|ontwikkel|onderhoud|beheer|ontwerp|migrer|plugins|themes)[\s\S]{0,90}\b(wordpress|woocommerce|elementor|gutenberg|acf|wpml)\b|\b(wordpress|woocommerce|elementor|gutenberg|acf|wpml)\b[\s\S]{0,90}(?:build|develop|maintain|customiz|migrat|implement|design|support|create|bouwen|ontwikkel|onderhoud|beheer|ontwerp|plugins|themes)/.test(d);
@@ -307,7 +309,7 @@ function radarSpecUrl_(spec) {
         spec.options && spec.options.registry_source_id === 'company-servebolt' ?
         spec.endpoint : '';
     case 'wordpressjobs':
-      return ['development', 'design'].indexOf(account) !== -1 ?
+      return ['development', 'design', 'general', 'support', 'plugin-development'].indexOf(account) !== -1 ?
         'https://jobs.wordpress.net/job_category/' + account + '/feed/' : '';
     case 'weworkremotely':
       return account === 'programming' ?
@@ -470,7 +472,8 @@ function radarCandidates_(spec, raw) {
       sourceId: spec.source_id,
       sourceType: spec.source_type,
       jobId: String(spec.account || '') + ':' + String(jobId || canonical),
-      employer: String(spec.employer || spec.account || ''),
+      // An RSS category such as 'general' is not the hiring employer.
+      employer: String(spec.employer || (adapter === 'wordpressjobs' ? '' : spec.account) || ''),
       title: String(title),
       url: canonical,
       publishedHint: String(dateHint || ''),

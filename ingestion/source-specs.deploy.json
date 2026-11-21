@@ -30,6 +30,51 @@
     "retries": 1
   },
   {
+    "source_id": "wordpress-jobs",
+    "source_type": "wordpress_discovery",
+    "adapter": "wordpressjobs",
+    "account": "general",
+    "endpoint": "https://jobs.wordpress.net/job_category/general/feed/",
+    "listing_language": "en",
+    "max_jobs": 80,
+    "options": {
+      "discovery_only": true
+    },
+    "max_response_bytes": 1048576,
+    "timeout_seconds": 12,
+    "retries": 1
+  },
+  {
+    "source_id": "wordpress-jobs",
+    "source_type": "wordpress_discovery",
+    "adapter": "wordpressjobs",
+    "account": "support",
+    "endpoint": "https://jobs.wordpress.net/job_category/support/feed/",
+    "listing_language": "en",
+    "max_jobs": 80,
+    "options": {
+      "discovery_only": true
+    },
+    "max_response_bytes": 1048576,
+    "timeout_seconds": 12,
+    "retries": 1
+  },
+  {
+    "source_id": "wordpress-jobs",
+    "source_type": "wordpress_discovery",
+    "adapter": "wordpressjobs",
+    "account": "plugin-development",
+    "endpoint": "https://jobs.wordpress.net/job_category/plugin-development/feed/",
+    "listing_language": "en",
+    "max_jobs": 80,
+    "options": {
+      "discovery_only": true
+    },
+    "max_response_bytes": 1048576,
+    "timeout_seconds": 12,
+    "retries": 1
+  },
+  {
     "source_id": "greenhouse",
     "source_type": "ats",
     "adapter": "greenhouse",
