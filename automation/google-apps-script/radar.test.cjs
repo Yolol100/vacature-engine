@@ -470,6 +470,34 @@ test('five official WordPress RSS categories are pinned and non-web roles are re
   assert.equal(s.radarRelevant_('WordPress Designer Elementor AI QA','',family),true);
 });
 
+test('WordPress general RSS cannot substitute category name for employer or NL eligibility', () => {
+  const fields={
+    guid:'https://jobs.wordpress.net/job/web-developer-partner/',
+    title:'Web Developer/Partner',
+    link:'https://jobs.wordpress.net/job/web-developer-partner/',
+    pubDate:'Tue, 17 Nov 2026 12:00:00 +0000',
+    description:'Build and maintain WordPress websites with Elementor for remote clients.'
+  };
+  const item={getChild(name){
+    return Object.prototype.hasOwnProperty.call(fields,name) ?
+      {getText(){return fields[name];}} : null;
+  }};
+  const document={getRootElement(){return {getChild(name){
+    return name==='channel' ? {getChildren(n){return n==='item'?[item]:[];}} : null;
+  }};}};
+  const s=load({XmlService:{parse(){return document;}}});
+  const spec={adapter:'wordpressjobs',account:'general',
+    source_id:'wordpress-jobs',source_type:'wordpress_discovery'};
+  const jobs=s.radarCandidates_(spec,'<rss/>');
+  assert.equal(jobs.length,1);
+  assert.equal(jobs[0].sourceId,'wordpress-jobs');
+  assert.equal(jobs[0].employer,'');
+  assert.equal(s.radarRelevant_(jobs[0].title,jobs[0].description,
+    ['wordpress_ecosystem','web_design_development']),true);
+  assert.equal(s.radarReview_(jobs[0],{max_posting_age_days:7},
+    Date.parse('2026-11-21T12:00:00Z')).status,'remote_nl_unknown_review');
+});
+
 test('SmartRecruiters cannot manufacture a job URL from just a job ID', () => {
   const s = load();
   const spec = {adapter: 'smartrecruiters', account: 'acme', source_id: 'smartrecruiters', source_type: 'ats'};
