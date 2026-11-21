@@ -1238,6 +1238,64 @@ test('existing candidate verification runs before slow ATS requests and public-w
     'Review failure must not drop existing data or prevent normal intake');
 });
 
+test('on-demand candidate review uses the existing private sheets without scheduling, emailing, or source scans', () => {
+  const actions=[],writes={};
+  const register={};
+  const dashboard={getRange(id){
+    assert.equal(id,'A59:B63');
+    return {setValues(rows){writes[id]=rows;}};
+  }};
+  const radar={getSheetByName(name){
+    assert.equal(name,'Dashboard');
+    return dashboard;
+  }};
+  const lock={tryLock(ms){actions.push('lock:'+ms);return true;},releaseLock(){actions.push('unlock');}};
+  let reads=0;
+  const props={getProperty(){return '';},setProperty(){throw Error('Do not change schedule');}};
+  const s=load({
+    LockService:{getScriptLock(){return lock;}},
+    SpreadsheetApp:{openById(){return ++reads===1?register:radar;},flush(){actions.push('flush');}},
+    PropertiesService:{getScriptProperties(){return props;}},
+    ScriptApp:{getProjectTriggers(){throw Error('No new triggers or reads');},
+      newTrigger(){throw Error('Never schedule');}},
+    UrlFetchApp:{fetch(){throw Error('No source scan');}},
+    MailApp:{sendEmail(){throw Error('No automatic mail');}}
+  });
+  s.radarConfig_=()=>({config:{allowed_work_locations:'NL',
+    remote_scope:'worldwide',allowed_listing_languages:'nl,en',
+    ingestion_schedule:'on_demand_chatgpt_only'}});
+  s.radarVerifyExistingCandidates_=(a,b,config,started,p)=>{
+    assert.equal(a,register);
+    assert.equal(b,radar);
+    assert.equal(p,props);
+    assert.ok(started>0);
+    actions.push('verified');
+    return {status:'checked_pending_manual_evidence',updated:1,requests:1,evidenceReady:0,blocked:0};
+  };
+  const result=s.verifyVacatureRadarOnDemand();
+  assert.equal(result.updated,1);
+  assert.deepEqual(actions,['lock:2000','verified','flush','unlock']);
+  assert.equal(reads,2);
+  assert.equal(writes['A59:B63'][0][1],'op aanvraag: checked_pending_manual_evidence');
+  assert.equal(writes['A59:B63'][1][1],1);
+});
+
+test('on-demand review refuses unknown country, conflicting language and concurrent scans', () => {
+  const actions=[];
+  const s=load({
+    LockService:{getScriptLock(){return {tryLock(){return true;},releaseLock(){actions.push('unlock');}};}},
+    SpreadsheetApp:{openById(){return {};},flush(){actions.push('flush');}}
+  });
+  s.radarConfig_=()=>({config:{allowed_work_locations:'US',
+    remote_scope:'worldwide',allowed_listing_languages:'nl,en',
+    ingestion_schedule:'on_demand_chatgpt_only'}});
+  s.radarVerifyExistingCandidates_=()=>{throw Error('Must not review on policy drift');};
+  assert.throws(()=>s.verifyVacatureRadarOnDemand(),/Remote Netherlands or language policy/);
+  assert.deepEqual(actions,['unlock']);
+  const busy=load({LockService:{getScriptLock(){return {tryLock(){return false;}};}}});
+  assert.equal(busy.verifyVacatureRadarOnDemand().status,'busy');
+});
+
 test('blocked official pages never become closed or verified; no redirect following', () => {
   const calls=[];
   const s=load({UrlFetchApp:{fetch(url,options) {
