@@ -1084,6 +1084,41 @@ test('automated verification permits only exact official HTTPS roles, never aggr
   assert.equal(s.radarVerificationAllowed_('http://job-boards.greenhouse.io/acme/jobs/123','greenhouse',active),false);
 });
 
+test('only registered official ATS tenants are allowed for evidence-only page checks', () => {
+  const s=load();
+  const active=[
+    {id:'freshteam-ats',type:'ats',url:'https://freshteam.com/'},
+    {id:'workday',type:'ats',url:'https://www.myworkdayjobs.com/'},
+    {id:'softgarden-ats',type:'ats',url:'https://career.softgarden.de/'},
+    {id:'successfactors-ats',type:'ats',url:'https://career2.successfactors.eu/'}
+  ];
+  const examples=[
+    ['freshteam-ats','https://jensdev.freshteam.com/jobs/wp-123'],
+    ['workday','https://acme.wd5.myworkdayjobs.com/en-US/careers/job/123'],
+    ['softgarden-ats','https://acme.career.softgarden.de/jobs/123'],
+    ['successfactors-ats','https://career5.successfactors.eu/jobs/123']
+  ];
+  for(const [sourceId,url] of examples) {
+    assert.equal(s.radarVerificationAllowed_(url,sourceId,active),true);
+    assert.equal(s.radarVerificationAllowed_(url,'google-jobs',active),false);
+    assert.equal(s.radarVerificationAllowed_(url,sourceId,[]),false);
+    assert.equal(s.radarVerificationAllowed_(url,sourceId,
+      active.map(x=>({...x,type:'job_board'}))),false);
+    assert.equal(s.radarVerificationAllowed_(url,sourceId,
+      active.map(x=>({...x,url:'https://untrusted.example.com/careers'}))),false);
+    assert.equal(s.radarVerificationAllowed_(url.replace('https://','http://'),
+      sourceId,active),false);
+    assert.equal(s.radarVerificationAllowed_(
+      url.replace(/\.([a-z]+)\//,'.'$1+'.evil.example/'),sourceId,active),false);
+  }
+  assert.equal(s.radarVerificationAllowed_(
+    'https://jensdev.freshteam.com.evil.example/jobs/123','freshteam-ats',active),false);
+  assert.equal(s.radarVerificationAllowed_(
+    'https://freshteam.com/jobs/123','freshteam-ats',active),false);
+  assert.equal(s.radarVerificationAllowed_(
+    'https://127.0.0.1/jobs/123','freshteam-ats',active),false);
+});
+
 test('automated verification distinguishes strong official evidence from missing original date or NL permission', () => {
   const s=load(), at=Date.parse('2026-11-21T12:00:00Z');
   const url='https://job-boards.greenhouse.io/acme/jobs/123';
