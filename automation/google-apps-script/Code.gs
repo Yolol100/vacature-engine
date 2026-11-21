@@ -493,7 +493,7 @@ function radarCandidates_(spec, raw) {
  * Return new UNVERIFIED leads, not verified matches or applications.
  */
 
-// All 233 live registered IDs remain authoritative, including discovery portals
+// All live active registered IDs remain authoritative, including discovery portals
 // that are not direct job feeds. GET reachability is NOT vacancy verification.
 function radarPublicSources_(register) {
   var rows = radarRecordMap_(radarTab_(register, 'Bronnen'));

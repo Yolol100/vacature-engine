@@ -33,14 +33,14 @@ The existing SerpApi Free Plan route remains optional, at its separate
 ## Flow
 
 1. \`Vacature Register:Bronnen\` remains authoritative. This repository contains
-   a **public URL-only snapshot** of the 233 active IDs, with no private
+   a **public URL-only snapshot** of the 194 active IDs, with no private
    applications, candidate evidence, emails, or credentials. When the live
    active ID/URL list changes, update this snapshot via an authorized
    register-to-repo sync before declaring coverage complete. Apps Script checks
    the full current active list against each worker report and **refuses
    stale/mismatched inventories**.
 2. GitHub Actions \`vacature-public-browser-30m.yml\` is scheduled at minutes
-   13 and 43 UTC. These off-peak minutes were changed by an account-owner
+   14 and 44 UTC. These off-peak minutes were changed by an account-owner
    commit to re-register the GitHub cron actor after native scheduled events
    were absent despite successful manual \`workflow_dispatch\` runs. It tries the public HTTPS entrypoint of every registered
    active source, parses role-specific JobPosting/remote links, uses
@@ -53,7 +53,7 @@ The existing SerpApi Free Plan route remains optional, at its separate
    fetched or published. Job pages, titles, URLs and search queries are public.
 4. The existing Apps Script \`runVacatureRadar\` 30-minute trigger imports
    the most recent snapshot by fixed GitHub Raw URL. It validates timestamp,
-   all 233 identities/URLs, role scope, remote evidence, per-source provenance
+   all current active source identities/URLs, role scope, remote evidence, per-source provenance
    and duplicates against \`Vacatures\`, \`Applications\`, \`JobSnapshots\`
    and \`Radar:Bronvondsten\`. New leads are written to **unverified**
    \`Bronvondsten\` only; \`Broncontrole 30m\` records source coverage.

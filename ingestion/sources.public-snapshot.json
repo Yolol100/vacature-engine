@@ -1,38 +1,14 @@
 {
   "schema_version": 1,
   "source": "Vacature Register:Bronnen",
-  "snapshotted_at": "2026-11-21",
-  "count": 233,
+  "snapshotted_at": "2026-11-22",
+  "count": 194,
   "entries": [
     {
       "source_id": "linkedin-jobs",
       "source_name": "LinkedIn Jobs",
       "source_type": "job_board",
       "base_url": "https://www.linkedin.com/jobs/"
-    },
-    {
-      "source_id": "indeed-nl",
-      "source_name": "Indeed NL",
-      "source_type": "job_board",
-      "base_url": "https://nl.indeed.com/"
-    },
-    {
-      "source_id": "indeed-uk",
-      "source_name": "Indeed UK",
-      "source_type": "job_board",
-      "base_url": "https://uk.indeed.com/"
-    },
-    {
-      "source_id": "indeed-us",
-      "source_name": "Indeed US",
-      "source_type": "job_board",
-      "base_url": "https://www.indeed.com/"
-    },
-    {
-      "source_id": "glassdoor",
-      "source_name": "Glassdoor",
-      "source_type": "discovery",
-      "base_url": "https://www.glassdoor.com/"
     },
     {
       "source_id": "welcome-jungle",
@@ -71,12 +47,6 @@
       "base_url": "https://www.iamexpat.nl/career/jobs-netherlands"
     },
     {
-      "source_id": "eu-startups",
-      "source_name": "EU-Startups Jobs",
-      "source_type": "job_board",
-      "base_url": "https://www.eu-startups.com/job-board/"
-    },
-    {
       "source_id": "yc-jobs",
       "source_name": "Y Combinator Jobs",
       "source_type": "job_board",
@@ -113,12 +83,6 @@
       "base_url": "https://www.workingnomads.com/jobs"
     },
     {
-      "source_id": "remote-co",
-      "source_name": "Remote.co",
-      "source_type": "job_board",
-      "base_url": "https://remote.co/remote-jobs/"
-    },
-    {
       "source_id": "flexa",
       "source_name": "Flexa",
       "source_type": "job_board",
@@ -129,12 +93,6 @@
       "source_name": "Authentic Jobs",
       "source_type": "job_board",
       "base_url": "https://authenticjobs.com/"
-    },
-    {
-      "source_id": "jobgether",
-      "source_name": "Jobgether",
-      "source_type": "discovery",
-      "base_url": "https://jobgether.com/"
     },
     {
       "source_id": "wordpress-jobs",
@@ -401,12 +359,6 @@
       "base_url": "https://wordpressshepherd.com/"
     },
     {
-      "source_id": "workday",
-      "source_name": "Workday public ATS",
-      "source_type": "ats",
-      "base_url": "https://www.myworkdayjobs.com/"
-    },
-    {
       "source_id": "icims",
       "source_name": "iCIMS public ATS",
       "source_type": "ats",
@@ -431,108 +383,6 @@
       "base_url": "https://www.jazzhr.com/"
     },
     {
-      "source_id": "indeed-fr",
-      "source_name": "Indeed France",
-      "source_type": "job_board",
-      "base_url": "https://fr.indeed.com/"
-    },
-    {
-      "source_id": "indeed-de",
-      "source_name": "Indeed Germany",
-      "source_type": "job_board",
-      "base_url": "https://de.indeed.com/"
-    },
-    {
-      "source_id": "indeed-be",
-      "source_name": "Indeed Belgium",
-      "source_type": "job_board",
-      "base_url": "https://be.indeed.com/"
-    },
-    {
-      "source_id": "indeed-at",
-      "source_name": "Indeed Austria",
-      "source_type": "job_board",
-      "base_url": "https://at.indeed.com/"
-    },
-    {
-      "source_id": "indeed-ch",
-      "source_name": "Indeed Switzerland",
-      "source_type": "job_board",
-      "base_url": "https://ch.indeed.com/"
-    },
-    {
-      "source_id": "indeed-es",
-      "source_name": "Indeed Spain",
-      "source_type": "job_board",
-      "base_url": "https://es.indeed.com/"
-    },
-    {
-      "source_id": "indeed-pt",
-      "source_name": "Indeed Portugal",
-      "source_type": "job_board",
-      "base_url": "https://pt.indeed.com/"
-    },
-    {
-      "source_id": "indeed-it",
-      "source_name": "Indeed Italy",
-      "source_type": "job_board",
-      "base_url": "https://it.indeed.com/"
-    },
-    {
-      "source_id": "indeed-ie",
-      "source_name": "Indeed Ireland",
-      "source_type": "job_board",
-      "base_url": "https://ie.indeed.com/"
-    },
-    {
-      "source_id": "indeed-dk",
-      "source_name": "Indeed Denmark",
-      "source_type": "job_board",
-      "base_url": "https://dk.indeed.com/"
-    },
-    {
-      "source_id": "indeed-se",
-      "source_name": "Indeed Sweden",
-      "source_type": "job_board",
-      "base_url": "https://se.indeed.com/"
-    },
-    {
-      "source_id": "indeed-no",
-      "source_name": "Indeed Norway",
-      "source_type": "job_board",
-      "base_url": "https://no.indeed.com/"
-    },
-    {
-      "source_id": "indeed-fi",
-      "source_name": "Indeed Finland",
-      "source_type": "job_board",
-      "base_url": "https://fi.indeed.com/"
-    },
-    {
-      "source_id": "indeed-lu",
-      "source_name": "Indeed Luxembourg",
-      "source_type": "job_board",
-      "base_url": "https://lu.indeed.com/"
-    },
-    {
-      "source_id": "indeed-ca",
-      "source_name": "Indeed Canada",
-      "source_type": "job_board",
-      "base_url": "https://ca.indeed.com/"
-    },
-    {
-      "source_id": "indeed-au",
-      "source_name": "Indeed Australia",
-      "source_type": "job_board",
-      "base_url": "https://au.indeed.com/"
-    },
-    {
-      "source_id": "indeed-nz",
-      "source_name": "Indeed New Zealand",
-      "source_type": "job_board",
-      "base_url": "https://nz.indeed.com/"
-    },
-    {
       "source_id": "hellowork-fr",
       "source_name": "HelloWork France",
       "source_type": "job_board",
@@ -543,12 +393,6 @@
       "source_name": "France Travail",
       "source_type": "job_board",
       "base_url": "https://www.francetravail.fr/"
-    },
-    {
-      "source_id": "apec-fr",
-      "source_name": "Apec France",
-      "source_type": "job_board",
-      "base_url": "https://www.apec.fr/"
     },
     {
       "source_id": "stepstone-de",
@@ -567,12 +411,6 @@
       "source_name": "VDAB Vacatures",
       "source_type": "job_board",
       "base_url": "https://www.vdab.be/vindeenjob/vacatures"
-    },
-    {
-      "source_id": "jobat-be",
-      "source_name": "Jobat Belgium",
-      "source_type": "job_board",
-      "base_url": "https://www.jobat.be/"
     },
     {
       "source_id": "leforem-be",
@@ -647,18 +485,6 @@
       "base_url": "https://www.reed.co.uk/jobs"
     },
     {
-      "source_id": "totaljobs-uk",
-      "source_name": "Totaljobs UK",
-      "source_type": "job_board",
-      "base_url": "https://www.totaljobs.com/jobs"
-    },
-    {
-      "source_id": "cv-library-uk",
-      "source_name": "CV-Library UK",
-      "source_type": "job_board",
-      "base_url": "https://www.cv-library.co.uk/search-jobs"
-    },
-    {
       "source_id": "jobindex-dk",
       "source_name": "Jobindex Denmark",
       "source_type": "job_board",
@@ -695,12 +521,6 @@
       "base_url": "https://www.finn.no/job/"
     },
     {
-      "source_id": "duunitori-fi",
-      "source_name": "Duunitori Finland",
-      "source_type": "job_board",
-      "base_url": "https://duunitori.fi/tyopaikat"
-    },
-    {
       "source_id": "alfred-is",
       "source_name": "Alfreð Iceland",
       "source_type": "job_board",
@@ -713,28 +533,10 @@
       "base_url": "https://www.jobs.lu/"
     },
     {
-      "source_id": "moovijob-lu",
-      "source_name": "Moovijob Luxembourg",
-      "source_type": "job_board",
-      "base_url": "https://www.moovijob.com/"
-    },
-    {
       "source_id": "jobbank-ca",
       "source_name": "Canada Job Bank",
       "source_type": "job_board",
       "base_url": "https://www.jobbank.gc.ca/findajob"
-    },
-    {
-      "source_id": "seek-au",
-      "source_name": "SEEK Australia",
-      "source_type": "job_board",
-      "base_url": "https://www.seek.com.au/"
-    },
-    {
-      "source_id": "seek-nz",
-      "source_name": "SEEK New Zealand",
-      "source_type": "job_board",
-      "base_url": "https://www.seek.co.nz/"
     },
     {
       "source_id": "post-status-jobs",
@@ -791,12 +593,6 @@
       "base_url": "https://nodesk.co/remote-jobs/wordpress/"
     },
     {
-      "source_id": "wpjobs-com",
-      "source_name": "WPJobs.com",
-      "source_type": "wordpress_discovery",
-      "base_url": "https://wpjobs.com/job-modes/remote"
-    },
-    {
       "source_id": "remote-io-europe",
       "source_name": "Remote.io Europe",
       "source_type": "job_board",
@@ -807,12 +603,6 @@
       "source_name": "Jobdex Europe",
       "source_type": "discovery",
       "base_url": "https://jobdex.io/"
-    },
-    {
-      "source_id": "landing-jobs-eu",
-      "source_name": "Landing.Jobs Europe",
-      "source_type": "job_board",
-      "base_url": "https://landing.jobs/"
     },
     {
       "source_id": "eurotoptech-remote",
@@ -875,12 +665,6 @@
       "base_url": "https://careers.servebolt.com/jobs"
     },
     {
-      "source_id": "company-newfold-digital",
-      "source_name": "Newfold Digital",
-      "source_type": "employer_direct",
-      "base_url": "https://www.newfold.com/careers"
-    },
-    {
       "source_id": "company-liquid-web",
       "source_name": "Liquid Web",
       "source_type": "employer_direct",
@@ -911,22 +695,10 @@
       "base_url": "https://talentlyft.com/"
     },
     {
-      "source_id": "freshteam-ats",
-      "source_name": "Freshteam public ATS",
-      "source_type": "ats",
-      "base_url": "https://freshteam.com/"
-    },
-    {
       "source_id": "factorial-ats",
       "source_name": "Factorial public ATS",
       "source_type": "ats",
       "base_url": "https://factorialhr.com/"
-    },
-    {
-      "source_id": "softgarden-ats",
-      "source_name": "softgarden public ATS",
-      "source_type": "ats",
-      "base_url": "https://career.softgarden.de/"
     },
     {
       "source_id": "jobylon-ats",
@@ -939,12 +711,6 @@
       "source_name": "The Hub",
       "source_type": "job_board",
       "base_url": "https://thehub.io/jobs"
-    },
-    {
-      "source_id": "ictergezocht",
-      "source_name": "ICTerGezocht",
-      "source_type": "job_board",
-      "base_url": "https://www.ictergezocht.nl/"
     },
     {
       "source_id": "company-rocket-net",
@@ -1023,36 +789,6 @@
       "source_name": "Talent.com Netherlands",
       "source_type": "job_board",
       "base_url": "https://nl.talent.com/"
-    },
-    {
-      "source_id": "adzuna-nl",
-      "source_name": "Adzuna Netherlands",
-      "source_type": "job_board",
-      "base_url": "https://www.adzuna.nl/"
-    },
-    {
-      "source_id": "jooble-nl",
-      "source_name": "Jooble Netherlands",
-      "source_type": "job_board",
-      "base_url": "https://nl.jooble.org/"
-    },
-    {
-      "source_id": "ziprecruiter",
-      "source_name": "ZipRecruiter",
-      "source_type": "job_board",
-      "base_url": "https://www.ziprecruiter.com/Jobs/Remote"
-    },
-    {
-      "source_id": "monster",
-      "source_name": "Monster",
-      "source_type": "job_board",
-      "base_url": "https://www.monster.com/"
-    },
-    {
-      "source_id": "remotehub",
-      "source_name": "RemoteHub",
-      "source_type": "job_board",
-      "base_url": "https://www.remotehub.com/jobs.hub"
     },
     {
       "source_id": "huzzle",
@@ -1151,12 +887,6 @@
       "base_url": "https://magnet.me/nl-NL/vacatures"
     },
     {
-      "source_id": "werkzoeken-nl",
-      "source_name": "Werkzoeken.nl",
-      "source_type": "job_board",
-      "base_url": "https://www.werkzoeken.nl/"
-    },
-    {
       "source_id": "youngcapital-thuiswerk",
       "source_name": "YoungCapital Thuiswerk",
       "source_type": "job_board",
@@ -1187,12 +917,6 @@
       "base_url": "https://www.wearedevelopers.com/jobs"
     },
     {
-      "source_id": "successfactors-ats",
-      "source_name": "SAP SuccessFactors public ATS",
-      "source_type": "ats",
-      "base_url": "https://career2.successfactors.eu/"
-    },
-    {
       "source_id": "hrmanager-ats",
       "source_name": "Talentech HR-Manager public ATS",
       "source_type": "ats",
@@ -1203,12 +927,6 @@
       "source_name": "JobScore public ATS",
       "source_type": "ats",
       "base_url": "https://careers.jobscore.com/"
-    },
-    {
-      "source_id": "pageup-ats",
-      "source_name": "PageUp public ATS",
-      "source_type": "ats",
-      "base_url": "https://careers.pageuppeople.com/"
     },
     {
       "source_id": "cvwarehouse-ats",
@@ -1325,12 +1043,6 @@
       "base_url": "https://aworkado.co/remote/software-engineering/netherlands"
     },
     {
-      "source_id": "company-level-level",
-      "source_name": "Level Level",
-      "source_type": "employer_direct",
-      "base_url": "https://level-level.com/team/werken-bij/"
-    },
-    {
       "source_id": "company-caballero",
       "source_name": "Caballero Careers (WordPress/PHP)",
       "source_type": "employer_direct",
@@ -1401,6 +1113,60 @@
       "source_name": "Fun Studio careers",
       "source_type": "employer_direct",
       "base_url": "https://thisisfun.studio/careers/"
+    },
+    {
+      "source_id": "coroflot-remote",
+      "source_name": "Coroflot Remote Design Jobs",
+      "source_type": "job_board",
+      "base_url": "https://www.coroflot.com/design-jobs/remote"
+    },
+    {
+      "source_id": "ifyoucouldjobs",
+      "source_name": "If You Could Jobs",
+      "source_type": "job_board",
+      "base_url": "https://www.ifyoucouldjobs.com/"
+    },
+    {
+      "source_id": "creativepool-jobs",
+      "source_name": "Creativepool Jobs",
+      "source_type": "job_board",
+      "base_url": "https://jobs.creativepool.com/jobs/"
+    },
+    {
+      "source_id": "findwork-dev",
+      "source_name": "Findwork.dev Remote Developer Jobs",
+      "source_type": "discovery",
+      "base_url": "https://findwork.dev/"
+    },
+    {
+      "source_id": "company-framer",
+      "source_name": "Framer careers",
+      "source_type": "employer_direct",
+      "base_url": "https://www.framer.com/careers/"
+    },
+    {
+      "source_id": "company-webflow",
+      "source_name": "Webflow careers",
+      "source_type": "employer_direct",
+      "base_url": "https://webflow.com/company/careers/roles"
+    },
+    {
+      "source_id": "company-netlify",
+      "source_name": "Netlify careers",
+      "source_type": "employer_direct",
+      "base_url": "https://www.netlify.com/careers/"
+    },
+    {
+      "source_id": "company-vercel",
+      "source_name": "Vercel careers",
+      "source_type": "employer_direct",
+      "base_url": "https://vercel.com/careers"
+    },
+    {
+      "source_id": "company-shopify",
+      "source_name": "Shopify careers",
+      "source_type": "employer_direct",
+      "base_url": "https://www.shopify.com/careers"
     }
   ]
 }

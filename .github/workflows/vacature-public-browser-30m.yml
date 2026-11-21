@@ -141,8 +141,9 @@ jobs:
           import json,sys
           from pathlib import Path
           x=json.loads(Path(sys.argv[1]).read_text(encoding="utf8"))
-          assert x["schema_version"]==1 and x["source_count"]==233
-          assert len(x["sources"])==233
+          registry=json.loads(Path("ingestion/sources.public-snapshot.json").read_text(encoding="utf8"))
+          assert x["schema_version"]==1 and x["source_count"]==registry["count"]
+          assert len(x["sources"])==registry["count"]
           assert all(s["source_id"] and s["status"] for s in x["sources"])
           assert all(j["review_status"]=="unverified" for j in x["observations"])
           print("Scan saved:",x["summary"])
@@ -156,7 +157,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python ingestion/public_report_guard.py "$RUNNER_TEMP/radar-latest.json" --expected-sources 233
+          count="$(python -c 'import json;print(json.load(open("ingestion/sources.public-snapshot.json"))["count"])')"
+          python ingestion/public_report_guard.py "$RUNNER_TEMP/radar-latest.json" --expected-sources "$count"
       - name: Checkout isolated public-results branch after browsing is complete
         if: github.event_name == 'schedule' || inputs.mode == 'full' || inputs.mode == 'deep'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
