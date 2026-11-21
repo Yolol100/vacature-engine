@@ -40,7 +40,7 @@ The existing SerpApi Free Plan route remains optional, at its separate
    the full current active list against each worker report and **refuses
    stale/mismatched inventories**.
 2. GitHub Actions \`vacature-public-browser-30m.yml\` is scheduled at minutes
-   12 and 42 UTC. These off-peak minutes were changed by an account-owner
+   13 and 43 UTC. These off-peak minutes were changed by an account-owner
    commit to re-register the GitHub cron actor after native scheduled events
    were absent despite successful manual \`workflow_dispatch\` runs. It tries the public HTTPS entrypoint of every registered
    active source, parses role-specific JobPosting/remote links, uses
@@ -112,7 +112,7 @@ GitHub Actions schedules are **best effort**, not a guaranteed timer: GitHub
 can delay/drop events. As of 2026-11-21, no \`schedule\` events were visible
 for this new workflow even though eight manual runs were recorded and the
 workflow was enabled. The user requested a resilient automatic GitHub scan,
-so the cron was re-registered at minutes **12 / 42 UTC**, with only the
+so the cron was re-registered at minutes **13 / 43 UTC**, with only the
 minute-12 run eligible for the existing free SerpApi 4-hour slot.
 
 On an **authorized, logged-in Windows computer** with GitHub CLI already
@@ -120,7 +120,7 @@ authenticated to \`Yolol100\`, optional
 \`automation/windows-fallback/Install-Watchdog.ps1\` installs exactly **one**
 non-elevated Windows user task named
 \`Webactueel Vacature Radar GitHub Fallback\`. It fires every 30 minutes
-starting at the next local **:22 / :52** minute, 10 minutes after the
+starting at the next local **:22 / :52** minute, 9 minutes after the
 native GitHub cron, and reads the last 25 GitHub workflow runs. It skips
 when a recent success or active/queued run exists. Only when absent does it
 dispatch the existing \`mode=full\` public workflow with the **existing
