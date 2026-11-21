@@ -9,8 +9,8 @@ class ChatGPTOnlyWorkflowTests(unittest.TestCase):
         # Keep protected offline tests, safe code sync and the user-authorized
         # public-only 30-minute browser worker separate.
         self.assertEqual(
-            ["ingestion-tests.yml", "vacature-public-browser-30m.yml",
-             "vacature-radar-script-sync.yml"],
+            ["ingestion-tests.yml", "vacature-chat-command.yml",
+             "vacature-public-browser-30m.yml", "vacature-radar-script-sync.yml"],
             sorted(p.name for p in workflows.glob("*.yml")),
         )
         workflow = (workflows / "ingestion-tests.yml").read_text(encoding="utf-8")
@@ -33,6 +33,26 @@ class ChatGPTOnlyWorkflowTests(unittest.TestCase):
         self.assertIn("pull-requests: read", sync)
         self.assertNotIn("runVacatureRadar", sync)
         self.assertNotIn("scripts/one_pass_vacancies.py", sync)
+
+        # User-authorized on-demand command is NOT an additional scheduler or
+        # a separate private verification path. Audit its strict boundaries.
+        command = (workflows / "vacature-chat-command.yml").read_text(encoding="utf-8")
+        self.assertIn("issue_comment:", command)
+        self.assertIn("types: [created]", command)
+        self.assertIn("github.event.issue.number == 355", command)
+        self.assertIn("github.event.comment.user.login == 'Yolol100'", command)
+        self.assertIn("github.event.comment.author_association == 'OWNER'", command)
+        self.assertIn("github.event.comment.body == '/vacature-scan full'", command)
+        self.assertIn("!github.event.issue.pull_request", command)
+        self.assertIn("actions: write", command)
+        self.assertIn("workflow_dispatch", command)
+        self.assertIn("inputs[mode]=full", command)
+        self.assertIn("SKIP_ACTIVE_PUBLIC_SCAN", command)
+        self.assertNotIn("\\nschedule:", command)
+        self.assertNotIn("CandidateEvidence", command)
+        self.assertNotIn("runVacatureRadar", command)
+        self.assertNotIn("submit_application", command)
+        self.assertNotIn("secrets.", command)
 
         public = (workflows / "vacature-public-browser-30m.yml").read_text(encoding="utf-8")
         self.assertIn("14 * * * *", public)
