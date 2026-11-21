@@ -8,6 +8,19 @@ import { spawnSync } from 'node:child_process';
 const workflow = readFileSync(new URL('../../.github/workflows/vacature-radar-script-sync.yml', import.meta.url), 'utf8');
 const regressionWorkflow = readFileSync(new URL('../../.github/workflows/ingestion-tests.yml', import.meta.url), 'utf8');
 
+const publicWorkflow = readFileSync(new URL('../../.github/workflows/vacature-public-browser-30m.yml', import.meta.url), 'utf8');
+
+test('public GitHub worker schedules exact half-hour slots and preserves free API cadence', () => {
+  const scheduled = publicWorkflow.match(/  schedule:\n((?:    - cron: '[^']+'\n)+)/);
+  assert.ok(scheduled, 'Missing native public worker schedule');
+  const slots = [...scheduled[1].matchAll(/cron: '([^']+)'/g)].map(m => m[1]);
+  assert.deepEqual(slots, ['13 * * * *','43 * * * *']);
+  assert.match(publicWorkflow, /RADAR_TRIGGER_CRON: \$\{\{ github\.event\.schedule \}\}/);
+  assert.match(publicWorkflow, /\$RADAR_TRIGGER_CRON" == "13 \* \* \* \*"/);
+  assert.match(publicWorkflow, /if \[\[ "\$GITHUB_EVENT_NAME" == "schedule"/);
+  assert.match(publicWorkflow, /--delegate-fastlane/);
+});
+
 function stepScript(name) {
   const anchor = '      - name: ' + name + '\n';
   const at = workflow.indexOf(anchor);
