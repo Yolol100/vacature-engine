@@ -1557,7 +1557,7 @@ function verifyVacatureRadarOnDemand() {
     var config = radarConfig_(register).config;
     if (String(config.allowed_work_locations || '').trim().toUpperCase() !== 'NL' ||
         String(config.remote_scope || '').trim().toLowerCase() !== 'worldwide' ||
-        String(config.allowed_listing_languages || '').replace(/\\s/g,'').toLowerCase() !== 'nl,en') {
+        String(config.allowed_listing_languages || '').replace(/\s/g,'').toLowerCase() !== 'nl,en') {
       throw new Error('Remote Netherlands or language policy changed; verification disabled');
     }
     if ([VACATURE_RADAR.allowedSchedule,VACATURE_RADAR.legacySchedule,
