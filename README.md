@@ -35,7 +35,7 @@ and `vacancy_candidate_storage_and_dedupe` rules.
    `vacancy_search_mode=exhaustive_all_active_sources` and
    `vacancy_search_stop_when_target_verified=FALSE`, and
    `vacancy_on_demand_search_sequence=register_radar_first_then_exhaustive_all_active_sources_google_browser_always`; attempt every active
-   registered source ID (233 as of 2026-11-21). Record a separate attempt
+   registered source ID (194 active as of 2026-11-22). Record a separate attempt
    and limitation for each. A single HTML reachability check does not
    prove all jobs at that source were inspected.
 3. **Always expand beyond the Register after the active-source pass.** Search current public
@@ -72,7 +72,8 @@ checked by GitHub, not silently delegated. Two company-specific Ashby
 descriptors are currently inactive by the Register source policy.
 The Radar also imports public observations from a separately scheduled
 **GitHub Actions browser worker**.
-This worker records all **233 registered public source IDs** from a
+This worker records all **194 active public source IDs** after retiring 48
+last-scan failures and adding nine HTTP-200-checked relevant sources. It reads a
 sanitized snapshot, renders JavaScript pages in headless Chrome and also
 performs public Google discovery queries. Public observations live on the
 isolated \`radar-public-data\` branch and go to **unverified**
@@ -96,9 +97,9 @@ leads only; blocked employer websites are never bypassed.
 
 Scheduled GitHub scans delegate only the **13 source IDs with an actually
 supported Apps Script adapter**, recorded as `delegated_fastlane` without
-a duplicate GitHub HTTP check. The other **220 source IDs**, including all
+a duplicate GitHub HTTP check. The other **181 source IDs**, including all
 four unsupported `publicfeeds` adapters, receive direct public GitHub attempts.
-Explicit `deep` workflow dispatch attempts all 233 source IDs. A source
+Explicit `deep` workflow dispatch attempts all 194 active source IDs. A source
 reachability result is not a verified vacancy.
 
 The on-demand \`vacature-search\` skill still verifies exact employer
@@ -154,7 +155,7 @@ fallback **fails closed**; it does not send blind retries or bypass access.
   submitted applications or manually assessed candidate evidence.
   Dashboard A59:B63 labels the outcome "op aanvraag".
 - In the existing GitHub Actions workflow vacancy-public-browser-30m.yml,
-  choose **Run workflow -> deep** to attempt all 233 registered public
+  choose **Run workflow -> deep** to attempt all currently active registered public
   source IDs (including delegated ATS/RSS feeds). Its public snapshot is
   imported by the next regular Apps Script run. It does not touch
   private application history and does not independently verify candidates.
