@@ -35,8 +35,8 @@ class ChatGPTOnlyWorkflowTests(unittest.TestCase):
         self.assertNotIn("scripts/one_pass_vacancies.py", sync)
 
         public = (workflows / "vacature-public-browser-30m.yml").read_text(encoding="utf-8")
-        self.assertIn("12 * * * *", public)
-        self.assertIn("42 * * * *", public)
+        self.assertIn("13 * * * *", public)
+        self.assertIn("43 * * * *", public)
         self.assertIn("workflow_dispatch:", public)
         self.assertIn("contents: write", public)
         self.assertIn("persist-credentials: false", public)
