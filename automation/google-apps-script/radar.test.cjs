@@ -1308,6 +1308,7 @@ test('four hard-proof categories remain conservative for all 115 candidates', ()
       'https://job-boards.greenhouse.io/acme/jobs/'+i;
     r[10]=i===10?'geography_restricted_review':
       i===11?'historical_review':i===12?'excluded_unrelated_role':'date_unknown_review';
+    if(i===0) r[13]=new Date(now-3600000).toISOString();
     r[14]=i===0?'AUTO_EVIDENCE_READY_REVIEW':
       i===1?'AUTO_NL_PERMISSION_REVIEW':
       i===13?'Buiten NL':i===14?'Onvoldoende functiematch':'';
@@ -1792,76 +1793,66 @@ test('HTTP redirect refuses different hosts, plain HTTP, same-URL loops and care
 
 test('independent four-gate audit keeps all candidates pending until hard employer evidence',()=>{
   const s=load(),now=Date.parse('2026-11-22T07:00:00.000Z');
-  const official='https://job-boards.greenhouse.io/acme/jobs/123';
-  const active=[
-    {id:'greenhouse',type:'ats',url:'https://job-boards.greenhouse.io/'},
-    {id:'google-jobs',type:'discovery',url:'https://www.google.com/search/'}
-  ];
-  const evidence=[
-    {evidence_id:'cv2026:wp',claim:'WordPress WooCommerce Elementor experience',active:true,confidence:'high'},
-    {evidence_id:'deprecated',claim:'Branding skill only',active:false,confidence:'high'}
-  ];
+  const active=[{id:'greenhouse',type:'ats',url:'https://boards.greenhouse.io/'},
+    {id:'google-jobs',type:'discovery',url:'https://www.google.com/search/'}];
+  const evidence=[{id:'cv2026:wp',claim:'WordPress WooCommerce Elementor experience'}];
   const rows=Array.from({length:115},(_,i)=>{
     const r=new Array(17).fill('');
-    r[0]='candidate-'+i;
-    r[3]=i===114?'retired-source':i===113?'google-jobs':'greenhouse';
+    r[0]='candidate-'+i;r[3]=i===114?'retired-source':i===113?'google-jobs':'greenhouse';
     r[6]=i===112?'Unrelated Sales Engineer':'WordPress Developer';
-    r[7]=i===113?'https://www.jobleads.com/jobs/role':official;
+    r[7]=i===113?'https://www.jobleads.com/jobs/role':
+      'https://job-boards.greenhouse.io/acme/jobs/'+i;
     r[10]=i===1?'historical_review':i===2?'geography_restricted_review':
       i===3?'excluded_listing_page':i===112?'role_scope_unverified_review':'date_unknown_review';
-    if(i===0){
-      r[13]=new Date(now-3600000).toISOString();
+    if(i===0){r[13]=new Date(now-3600000).toISOString();
       r[14]='AUTO_EVIDENCE_READY_REVIEW';
-      r[15]='Automatische voorlopige broncontrole: employer job posting signals';
-    }
+      r[15]='Automatische voorlopige broncontrole: employer job posting signals';}
     return r;
   });
-  const before=JSON.stringify(rows),result=s.radarFourGateRows_(rows,active,evidence,now);
+  const original=JSON.stringify(rows),result=s.radarFourGateRows_(
+    rows,active,evidence,'wordpress_ecosystem,web_design_development',now);
   assert.equal(result.length,115);
-  assert.equal(JSON.stringify(rows),before,'No in-place mutation');
-  assert.ok(result.every(x=>x.length===10));
-  assert.equal(result[0][3],'PAGINA_VOORBEWIJS');
-  assert.equal(result[0][4],'DATEPOSTED_VOORBEWIJS');
-  assert.equal(result[0][5],'REMOTE_NL_VOORBEWIJS');
-  assert.equal(result[0][6],'PROFIELBEWIJS_VOORLOPIG');
-  assert.equal(result[0][7],'ONZEKER','preliminary signals never authorize a shortlist');
-  assert.equal(result[1][7],'NIET_SELECTEREN');
-  assert.equal(result[2][5],'BUITEN_NEDERLAND');
-  assert.equal(result[3][7],'NIET_SELECTEREN');
-  assert.equal(result[112][6],'FUNCTIETAKEN_NIET_PASSEND');
-  assert.equal(result[113][3],'GEEN_OFFICIELE_VACATURELINK');
-  assert.equal(result[114][3],'BRON_NIET_ACTIEF');
-  assert.equal(result[114][7],'NIET_SELECTEREN');
-  assert.ok(result.every(x=>!/(^|_)VERIFIED($|_)/.test(x[7])));
+  assert.equal(JSON.stringify(rows),original,'No in-place mutation');
+  assert.ok(result.every(x=>x.length===12));
+  assert.equal(result[0][4],'OFFICIELE_PAGINA_VOORBEWIJS');
+  assert.equal(result[0][5],'DATEPOSTED_VOORBEWIJS_NIET_ORIGINEEL');
+  assert.equal(result[0][6],'NL_WERKLOCATIE_VOORBEWIJS');
+  assert.equal(result[0][7],'PROFIEL_VOORBEWIJS_TAKEN_NOG_CHECKEN');
+  assert.equal(result[0][8],'TWIJFELGEVAL_NOG_GEEN_VOLLEDIG_BEWIJS');
+  assert.equal(result[1][8],'UITGESLOTEN_OF_HISTORISCH');
+  assert.equal(result[2][6],'NL_GEBLOKKEERD');
+  assert.equal(result[3][8],'UITGESLOTEN_OF_HISTORISCH');
+  assert.equal(result[112][7],'FUNCTIE_NIET_PASSEND');
+  assert.equal(result[113][4],'OFFICIELE_LINK_ONBEWEZEN');
+  assert.equal(result[114][8],'UITGESLOTEN_OF_HISTORISCH');
+  assert.ok(result.every(x=>!/(?:^|_)VERIFIED(?:_|$)/.test(x[8])));
 });
 
 test('stale four-gate page evidence never becomes fresh official date or NL permission',()=>{
-  const s=load(),now=Date.parse('2026-11-22T07:00:00Z');
-  const row=new Array(17).fill('');
+  const s=load(),now=Date.parse('2026-11-22T07:00:00Z'),row=new Array(17).fill('');
   row[0]='test';row[3]='greenhouse';row[6]='WordPress Developer';
   row[7]='https://job-boards.greenhouse.io/acme/jobs/123';
   row[10]='date_unknown_review';
-  row[13]=new Date(now-100*3600000).toISOString();
-  row[14]='AUTO_EVIDENCE_READY_REVIEW';
-  const active=[{id:'greenhouse',type:'ats',url:'https://job-boards.greenhouse.io/'}];
-  const res=s.radarFourGateRows_([row],active,[],now)[0];
-  assert.equal(res[3],'OFFICIELE_HOST_TOEGESTAAN');
-  assert.equal(res[4],'ONBEWEZEN');
-  assert.equal(res[5],'ONBEWEZEN');
-  assert.equal(res[7],'ONZEKER');
+  row[13]=new Date(now-100*3600000).toISOString();row[14]='AUTO_EVIDENCE_READY_REVIEW';
+  const active=[{id:'greenhouse',type:'ats',url:'https://boards.greenhouse.io/'}];
+  const res=s.radarFourGateRows_([row],active,[], 'wordpress_ecosystem',now)[0];
+  assert.equal(res[4],'PAGINA_NOG_CONTROLEREN');
+  assert.equal(res[5],'ORIGINELE_DATUM_ONBEKEND');
+  assert.equal(res[6],'REMOTE_NL_NIET_BEWEZEN');
+  assert.equal(res[8],'TWIJFELGEVAL_NOG_GEEN_VOLLEDIG_BEWIJS');
 });
 
 test('30m cloud run writes the four independent gate audit, without application mutation',()=>{
   const begin=code.indexOf('function runVacatureRadar(event) {');
   const finish=code.indexOf('function verifyVacatureRadarOnDemand()',begin);
   const run=code.slice(begin,finish);
-  assert.match(run,/radarFourGateAudit_\(register,radar,Date\.now\(\)\)/);
-  assert.match(run,/fourGateAudit = \{status:'error_preserved_data'\}/);
+  assert.match(run,/radarFourGateAudit_\(register,radar,config,Date\.now\(\)\)/);
+  assert.match(run,/fourGateAudit\s*=\s*\{status:'error_preserved_data'/);
   assert.ok(run.indexOf('radarFourGateAudit_(')>run.indexOf('radarCandidateAssessment_('));
   const gateStart=code.indexOf('function radarFourGateAudit_(');
   const gate=code.slice(gateStart,code.indexOf('function radarCandidateAssessment_(',gateStart));
-  assert.match(gate,/CandidateEvidence/);
-  assert.match(gate,/Verificatiegates/);
+  assert.match(gate,/radarActiveProfileEvidence_\(register\)/);
+  assert.match(gate,/Vierpuntscontrole/);
   assert.doesNotMatch(gate,/getSheetByName\('Vacatures'\)|MailApp|sendEmail/);
 });
 
@@ -1949,10 +1940,11 @@ test('official vacancy redirect is bounded and stays on identical HTTPS host', (
   assert.equal(result.fetches,2);
   assert.equal(result.finalUrl,target.replace(/\/+$/,''));
   assert.equal(requests.length,2);
+  requests.length=0;
   const denied=s.radarVerificationFetch_(url,1);
   assert.equal(denied.fetches,1);
   assert.equal(denied.status,'AUTO_REDIRECT_REVIEW');
-  assert.equal(requests.length,3);
+  assert.equal(requests.length,1);
 });
 
 test('cross-host redirect and blocked official vacancy cannot silently pass', () => {
