@@ -841,6 +841,20 @@ def run(registry_path: Path, output_path: Path, *, limit: int = 0,
             "elapsed_sec": round(time.monotonic() - start, 2)
         }
     }
+    # Publish a source-error breakdown without hiding upstream HTTP restrictions.
+    error_counts: dict[str, int] = {}
+    for source in report["sources"]:
+        state = source["status"]
+        if state not in ("http_200", "delegated_fastlane", "not_attempted_test_limit"):
+            error_counts[state] = error_counts.get(state, 0) + 1
+    report["summary"]["source_error_counts"] = dict(sorted(error_counts.items()))
+    report["summary"]["source_error_total"] = sum(error_counts.values())
+    # Fail closed BEFORE writing a potentially public artifact.
+    try:
+        from ingestion.public_report_guard import validate_public_report
+    except ModuleNotFoundError:
+        from public_report_guard import validate_public_report
+    validate_public_report(report, expected_sources=len(entries))
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(report, ensure_ascii=False, separators=(",", ":")) + "\n",
                            encoding="utf-8")
