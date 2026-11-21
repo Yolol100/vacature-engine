@@ -1264,9 +1264,9 @@ function radarFourGateRows_(rows, sources, claims, config, at) {
   var registered = {};
   (sources || []).forEach(function (source) { registered[source.id] = source; });
   var cv = (claims || []).join(' ').toLowerCase();
-  var wordpressKnown = /\\b(?:wordpress|woocommerce|elementor|gutenberg|acf)\\b/.test(cv);
-  var frontendKnown = /\\b(?:javascript|html|css|frontend|front.end|web design|responsive)\\b/.test(cv);
-  var designKnown = /\\b(?:ux|ui|design|wireframe|prototype|website)\\b/.test(cv);
+  var wordpressKnown = /\b(?:wordpress|woocommerce|elementor|gutenberg|acf)\b/.test(cv);
+  var frontendKnown = /\b(?:javascript|html|css|frontend|front.end|web design|responsive)\b/.test(cv);
+  var designKnown = /\b(?:ux|ui|design|wireframe|prototype|website)\b/.test(cv);
   return (rows || []).filter(function (row) {return !!row[0];}).map(function (row) {
     var id=String(row[3] || ''), title=String(row[6] || ''),
       status=String(row[10] || ''), signal=String(row[14] || '');
@@ -1293,9 +1293,9 @@ function radarFourGateRows_(rows, sources, claims, config, at) {
     var nl=outOfNl ? 'NL_UITGESLOTEN' :
       page ? 'NL_OP_PAGINA_VOORLOPIG' : 'REMOTE_VANUIT_NL_ONBEWEZEN';
     var relevant=radarRelevant_(title,'',String(config.target_role_families || '').split(','));
-    var matched=(/\\b(?:wordpress|woocommerce|elementor|gutenberg|acf)\\b/i.test(title) && wordpressKnown) ||
-      (/\\b(?:frontend|front.end|web developer|web development|javascript|html|css)\\b/i.test(title) && frontendKnown) ||
-      (/\\b(?:web.?design|website|ux|ui)\\b/i.test(title) && designKnown);
+    var matched=(/\b(?:wordpress|woocommerce|elementor|gutenberg|acf)\b/i.test(title) && wordpressKnown) ||
+      (/\b(?:frontend|front.end|web developer|web development|javascript|html|css)\b/i.test(title) && frontendKnown) ||
+      (/\b(?:web.?design|website|ux|ui)\b/i.test(title) && designKnown);
     var fit=excluded ? 'NIET_PASSENDE_FUNCTIE' :
       relevant && matched && page ? 'WEBTAKEN_EN_CV_VOORBEWIJS' :
       relevant && matched ? 'TITEL_EN_CV_VOORBEWIJS' :
