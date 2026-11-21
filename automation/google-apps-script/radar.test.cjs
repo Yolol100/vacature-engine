@@ -1814,12 +1814,12 @@ test('four-gate readout preserves active evidence and fails closed on empty acti
 
 test('official vacancy redirect is bounded and stays on identical HTTPS host', () => {
   const requests=[],url='https://jobs.wordpress.net/job/wordpress-developer';
-  const target='https://jobs.wordpress.net/job/wordpress-developer/';
+  const target='https://jobs.wordpress.net/job/wordpress-developer-new';
   const s=load({UrlFetchApp:{fetch(x,opts){
     requests.push(x);
     assert.equal(opts.followRedirects,false);
     return requests.length===1?
-      {getResponseCode(){return 301;},getAllHeaders(){return {Location:'/job/wordpress-developer/'};}}:
+      {getResponseCode(){return 301;},getAllHeaders(){return {Location:'/job/wordpress-developer-new'};}}:
       {getResponseCode(){return 200;},getAllHeaders(){return {'Content-Type':'text/html'};},
         getContentText(){return '<html>JobPosting</html>';}};
   }}});
