@@ -1009,28 +1009,56 @@ function radarVerificationEvidence_(row, html, nowMs, config) {
     reason:'Exacte vacaturepagina noemt remote Nederland, relevante taken en recente datePosted; oorspronkelijke datum, openstelling, authenticiteit en kandidaatfit blijven onafhankelijk te bevestigen'};
 }
 
-function radarVerificationFetch_(url) {
-  // HTTPS only, no redirects to unapproved hosts or private endpoints.
-  var response = UrlFetchApp.fetch(url, {
-    muteHttpExceptions:true,followRedirects:false,
-    headers:{Accept:'text/html, application/xhtml+xml'}
-  });
-  var status = response.getResponseCode();
-  if (status !== 200) {
-    return {status:status === 401 || status === 403 || status === 429 || status >= 500 ?
-      'AUTO_SOURCE_BLOCKED_REVIEW' : 'AUTO_HTTP_REVIEW',
-      reason:'Officiele pagina gaf HTTP ' + status + '; niet als gesloten of geverifieerd behandelen'};
+function radarVerificationFetch_(url,maxFetches) {
+  // One tightly bounded same-host HTTPS canonical redirect is acceptable.
+  // NEVER follow cross-host, private, non-HTTPS, looped or listing redirects.
+  var urlNow = radarNormalizeUrl_(String(url || ''));
+  var startHost = radarVerificationHost_(urlNow);
+  var allowed = Math.max(1,Math.min(2,Number(maxFetches || 1)));
+  if (!urlNow || !startHost || radarSharedCareersUrl_(urlNow)) {
+    return {fetches:0,status:'AUTO_INVALID_URL_REVIEW',
+      reason:'Geen exact goedgekeurde HTTPS vacaturelink'};
   }
-  var headers = response.getAllHeaders ? response.getAllHeaders() : {};
-  var mime = String(headers['Content-Type'] || headers['content-type'] || '').toLowerCase();
-  if (mime && !/text\/html|application\/xhtml\+xml/.test(mime)) {
-    return {status:'AUTO_CONTENT_TYPE_REVIEW',reason:'Onverwacht response-type op vacaturepagina'};
+  for (var n=0;n<allowed;n++) {
+    var response = UrlFetchApp.fetch(urlNow, {
+      muteHttpExceptions:true,followRedirects:false,
+      headers:{Accept:'text/html, application/xhtml+xml'}
+    });
+    var status = response.getResponseCode();
+    if ([301,302,307,308].indexOf(status) !== -1) {
+      var heads = response.getAllHeaders ? response.getAllHeaders() : {};
+      var nextRaw = String(heads.Location || heads.location || '').trim();
+      if (/^\/[^\/]/.test(nextRaw)) nextRaw = 'https://' + startHost + nextRaw;
+      var next = radarNormalizeUrl_(nextRaw);
+      if (!next || radarVerificationHost_(next) !== startHost ||
+          radarSharedCareersUrl_(next) || next === urlNow) {
+        return {fetches:n+1,status:'AUTO_REDIRECT_REVIEW',
+          reason:'HTTP-doorverwijzing buiten dezelfde exacte HTTPS vacature of terug naar zichzelf'};
+      }
+      if (n+1 >= allowed) {
+        return {fetches:n+1,status:'AUTO_REDIRECT_REVIEW',
+          reason:'Veilige doorverwijzing herkend maar verzoekbudget is opgebruikt'};
+      }
+      urlNow = next;
+      continue;
+    }
+    if (status !== 200) {
+      return {fetches:n+1,status:status === 401 || status === 403 || status === 429 || status >= 500 ?
+        'AUTO_SOURCE_BLOCKED_REVIEW' : 'AUTO_HTTP_REVIEW',
+        reason:'Officiele pagina gaf HTTP ' + status + '; niet als gesloten of geverifieerd behandelen'};
+    }
+    var headers = response.getAllHeaders ? response.getAllHeaders() : {};
+    var mime = String(headers['Content-Type'] || headers['content-type'] || '').toLowerCase();
+    if (mime && !/text\/html|application\/xhtml\+xml/.test(mime)) {
+      return {fetches:n+1,status:'AUTO_CONTENT_TYPE_REVIEW',reason:'Onverwacht response-type op vacaturepagina'};
+    }
+    var html = response.getContentText();
+    if (html.length > 180000) {
+      return {fetches:n+1,status:'AUTO_PAGE_TOO_LARGE_REVIEW',reason:'HTML groter dan veiligheidsbudget'};
+    }
+    return {html:html,finalUrl:urlNow,fetches:n+1};
   }
-  var html = response.getContentText();
-  if (html.length > 180000) {
-    return {status:'AUTO_PAGE_TOO_LARGE_REVIEW',reason:'HTML groter dan veiligheidsbudget'};
-  }
-  return {html:html};
+  return {fetches:allowed,status:'AUTO_REDIRECT_REVIEW',reason:'Geen definitieve HTTPS vacaturepagina bereikt'};
 }
 
 function radarVerifyExistingCandidates_(register, radar, config, started, props) {
