@@ -1233,6 +1233,107 @@ function radarWriteAuditSnapshot_(radar, name, header, rows) {
   }
 }
 
+/**
+ * Read the only authoritative private candidate profile evidence from the
+ * Register. Never publish these claims/IDs to the GitHub browser worker.
+ * Inactive evidence and unsupported confidence levels are not used.
+ */
+function radarActiveProfileEvidence_(register) {
+  var mapped = radarRecordMap_(radarTab_(register,'CandidateEvidence'));
+  ['evidence_id','claim','confidence','active'].forEach(function (key) {
+    if (mapped.names[key] == null) throw new Error('Profile evidence schema conflict: ' + key);
+  });
+  return mapped.values.filter(function (row) {
+    return String(row[mapped.names.active] || '').toLowerCase() === 'true' &&
+      /^(?:high|medium)$/i.test(String(row[mapped.names.confidence] || '')) &&
+      !!String(row[mapped.names.claim] || '').trim();
+  }).map(function (row) {
+    return {id:String(row[mapped.names.evidence_id] || ''),
+      claim:String(row[mapped.names.claim] || '')};
+  }).filter(function (item) {return !!item.id;});
+}
+
+// Every automatic gate is a *preliminary* evidence signal. None of these
+// statuses authorizes an application, a final verified claim or a new Register
+// vacancy. Empty evidence is UNKNOWN, never proof of an empty job market.
+function radarFourGateRows_(rows,sources,evidence,family,nowMs) {
+  var active={};
+  (sources || []).forEach(function (source) {active[source.id]=source;});
+  var terms=[
+    /wordpress|woocommerce|elementor|gutenberg|\bacf\b|\bphp\b/i,
+    /front[ -]?end|html|css|javascript|react|vue/i,
+    /web design|web designer|website|web develop|\bux\b|\bui\b|figma|accessibility|wcag/i
+  ];
+  return (rows || []).filter(function (row) {return !!row[0];}).map(function (row) {
+    var sid=String(row[3] || ''), status=String(row[10] || ''),
+      human=String(row[14] || ''), url=radarNormalizeUrl_(String(row[7] || '')),
+      title=String(row[6] || ''), src=active[sid];
+    var direct=!!(src && /^(?:ats|employer_direct|job_board)$/.test(src.type) &&
+      radarVerificationAllowed_(url,sid,sources));
+    var official=direct ? 'PAGINA_NOG_CONTROLEREN' : 'OFFICIELE_LINK_ONBEWEZEN';
+    if (/^AUTO_(?:SOURCE_BLOCKED|HTTP|PAGE_TOO_LARGE|REDIRECT)_REVIEW$/.test(human)) {
+      official='PAGINA_NIET_BEWEZEN_OF_GEBLOKKEERD';
+    } else if (direct && human === 'AUTO_EVIDENCE_READY_REVIEW') {
+      official='OFFICIELE_PAGINA_VOORBEWIJS';
+    }
+    var date='ORIGINELE_DATUM_ONBEKEND';
+    if (status === 'historical_review' || human === 'Buiten 7 dagen op bronhint') {
+      date='OUD_OF_HISTORISCH_SIGNAAL';
+    } else if (human === 'AUTO_OLDER_DATE_REVIEW') {
+      date='BUITEN_ZEVEN_DAGEN_OP_PAGINA';
+    } else if (direct && human === 'AUTO_EVIDENCE_READY_REVIEW') {
+      date='DATEPOSTED_VOORBEWIJS_NIET_ORIGINEEL';
+    }
+    var nl='REMOTE_NL_NIET_BEWEZEN';
+    if (status === 'geography_restricted_review' || human === 'Buiten NL') {
+      nl='NL_GEBLOKKEERD';
+    } else if (direct && human === 'AUTO_EVIDENCE_READY_REVIEW') {
+      nl='NL_WERKLOCATIE_VOORBEWIJS';
+    }
+    var profile='FUNCTIE_EISEN_NOG_NIET_BEWEZEN',matched=[];
+    if (/^excluded_/.test(status) || status === 'role_scope_unverified_review' ||
+        status === 'project_lead_review' || human === 'Onvoldoende functiematch' ||
+        human === 'AUTO_DUTIES_REVIEW' || human === 'AUTO_ROLE_CONFLICT_REVIEW') {
+      profile='FUNCTIE_NIET_PASSEND';
+    } else if (src && radarRelevant_(title,'',String(family || '').split(','))) {
+      var bucket=terms.findIndex(function (re) {return re.test(title);});
+      if (bucket !== -1) matched=(evidence || []).filter(function (item) {
+        return terms[bucket].test(String(item.claim || ''));
+      }).map(function (item) {return item.id;}).slice(0,4);
+      if (matched.length) profile='PROFIEL_VOORBEWIJS_TAKEN_NOG_CHECKEN';
+    }
+    var decision=(nl === 'NL_GEBLOKKEERD' || profile === 'FUNCTIE_NIET_PASSEND' ||
+        status === 'closed_official' || status === 'historical_review' ||
+        /^excluded_/.test(status) || !src) ? 'UITGESLOTEN_OF_HISTORISCH' :
+      'TWIJFELGEVAL_NOG_GEEN_VOLLEDIG_BEWIJS';
+    var reason=decision === 'UITGESLOTEN_OF_HISTORISCH' ?
+      'Bestaande harde blokkade/historische melding; geen automatische goedkeuring' :
+      'Vereist onafhankelijke werkgever/ATS, originele datum, NL-toestemming en rolvereisten';
+    return [row[0],sid,title,String(row[7] || ''),
+      official,date,nl,profile,decision,
+      matched.join(', '),reason,new Date(nowMs).toISOString()].map(radarSafeCell_);
+  });
+}
+
+function radarFourGateAudit_(register,radar,config,nowMs) {
+  var candidates=radarRecordMap_(radarTab_(radar,'Bronvondsten'));
+  var sources=radarPublicSources_(register);
+  if (RADAR_LEAD_COLUMNS.some(function (key,i) {return candidates.header[i] !== key;})) {
+    throw new Error('Four-gate audit candidate schema conflict');
+  }
+  var evidence=radarActiveProfileEvidence_(register);
+  if (!evidence.length) throw new Error('No active verified profile evidence');
+  var rows=radarFourGateRows_(candidates.values,sources,evidence,
+    String(config.target_role_families || ''),nowMs);
+  var header=['candidate_key','source_id','title','candidate_url',
+    'official_link_gate','original_date_gate','remote_nl_gate','profile_fit_gate',
+    'decision_not_final','private_evidence_ids','missing_proof','evaluated_utc'];
+  radarWriteAuditSnapshot_(radar,'Vierpuntscontrole',header,rows);
+  var count={};
+  rows.forEach(function (row) {count[row[8]]=(count[row[8]] || 0)+1;});
+  return {status:'provisional_not_approved',checked:rows.length,decisions:count};
+}
+
 function radarCandidateAssessment_(register,radar,nowMs) {
   var mapped = radarRecordMap_(radarTab_(radar,'Bronvondsten'));
   var columns = ['Hercontrole (UTC)','Uitkomst hercontrole',
@@ -1921,6 +2022,14 @@ function runVacatureRadar(event) {
       console.warn('Four-gate audit unavailable; verification policy stays fail-closed: ' +
         String(verificationError && verificationError.message || verificationError).slice(0,120));
       result.fourGateAudit = {status:'error_preserved_data',approved:0};
+    }
+    // Four strict proof categories per candidate, using private active CandidateEvidence.
+    // No final verified promotion, application, or source-registry modification.
+    try { result.fourGateAudit = radarFourGateAudit_(register,radar,config,Date.now()); }
+    catch (gateError) {
+      console.warn('Four-gate audit unavailable; canonical Register unaffected: ' +
+        String(gateError && gateError.message || gateError).slice(0,120));
+      result.fourGateAudit={status:'error_preserved_data'};
     }
     try { result.fastlaneAudit = radarFastlaneAudit_(radar,sourceSpecs,props,Date.now()); }
     catch (auditError) {
