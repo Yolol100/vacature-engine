@@ -1819,6 +1819,41 @@ test('GitHub fallback avoids duplicate runs and dispatches full mode only after 
   assert.equal(calls.length,3);
 });
 
+test('30m cloud fallback accepts next timer tick but refuses old still-running scanner', () => {
+  const s=load(),now=Date.parse('2026-11-22T10:00:00Z'),store=new Map([
+    ['VACATURE_RADAR_GITHUB_FALLBACK_ENABLED','true'],
+    ['VACATURE_RADAR_GITHUB_ACTIONS_TOKEN','synthetic-test-only'],
+    ['VACATURE_RADAR_GITHUB_LAST_DISPATCH_AT',String(now-29*60000)]
+  ]);
+  const props={getProperty(k){return store.get(k)||'';},
+    setProperty(k,v){store.set(k,String(v));}};
+  const requests=[];
+  let status='completed',age=29;
+  s.UrlFetchApp={fetch(url,options){
+    requests.push({url,method:options.method||'get'});
+    if(url.endsWith('/runs?per_page=12')){
+      return {getResponseCode(){return 200;},getContentText(){
+        return JSON.stringify({workflow_runs:[{workflow_id:425926899,
+          head_branch:'main',status,created_at:new Date(now-age*60000).toISOString()}]});
+      }};
+    }
+    return {getResponseCode(){return 204;}};
+  }};
+  assert.equal(s.radarGithubDispatchFallback_(props,now).status,'dispatch_accepted');
+  assert.equal(requests.length,2);
+  assert.equal(requests[1].method,'post');
+  assert.equal(s.radarGithubDispatchFallback_(props,now+10*60000).status,'recent_fallback_dispatch');
+  requests.length=0;
+  store.set('VACATURE_RADAR_GITHUB_LAST_DISPATCH_AT',String(now-95*60000));
+  status='in_progress';age=70;
+  assert.equal(s.radarGithubDispatchFallback_(props,now).status,'recent_github_run');
+  assert.equal(requests.length,1,'live old scan must prevent extra dispatch');
+  status='completed';age=70;
+  requests.length=0;
+  assert.equal(s.radarGithubDispatchFallback_(props,now).status,'dispatch_accepted');
+  assert.equal(requests.length,2);
+});
+
 test('recent public scan and failed GitHub access prevent blind dispatch', () => {
   const now=Date.parse('2026-11-22T10:00:00Z'),settings=new Map([
     ['VACATURE_RADAR_GITHUB_FALLBACK_ENABLED','true'],
