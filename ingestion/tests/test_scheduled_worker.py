@@ -17,6 +17,46 @@ class WorkerTests(unittest.TestCase):
         self.src = {"source_id": "company-test", "source_name": "Test Corp",
                     "source_type": "employer_direct", "base_url": "https://jobs.example.com/careers/"}
 
+    def test_transient_transport_and_502_retry_once_then_recover(self):
+        src = dict(self.src)
+        for initial in ("request_failed", "http_500", "http_502", "http_503"):
+            with self.subTest(initial=initial):
+                role = {"@type":"JobPosting","title":"Remote WordPress Developer",
+                        "url":"https://jobs.example.com/jobs/111",
+                        "jobLocationType":"TELECOMMUTE",
+                        "applicantLocationRequirements":{"name":"Netherlands"},
+                        "datePosted":"2026-11-20",
+                        "description":"Build WordPress websites and WooCommerce"}
+                html = '<script type="application/ld+json">' + json.dumps(role) + '</script>'
+                results = [
+                    (initial, "", src["base_url"]),
+                    ("http_200", html, src["base_url"])
+                ]
+                with patch.object(worker, "fetch_public", side_effect=results) as req:
+                    status, jobs = worker.source_check(src)
+                self.assertEqual(req.call_count, 2)
+                self.assertEqual(req.call_args_list[1].kwargs["timeout"], 6)
+                self.assertEqual(status["status"], "http_200")
+                self.assertEqual(len(jobs), 1)
+                self.assertEqual(jobs[0]["review_status"], "unverified")
+
+    def test_403_404_429_never_retried_and_repeated_failures_stay_failed(self):
+        src = dict(self.src)
+        for denied in ("http_401","http_403","http_404","http_429"):
+            with self.subTest(denied=denied):
+                with patch.object(worker, "fetch_public",
+                                  return_value=(denied, "", src["base_url"])) as fetch:
+                    status, jobs = worker.source_check(src)
+                self.assertEqual(fetch.call_count, 1)
+                self.assertEqual(status["status"], denied)
+                self.assertEqual(jobs, [])
+        with patch.object(worker, "fetch_public",
+                          return_value=("request_failed", "", src["base_url"])) as fetch:
+            status, jobs = worker.source_check(src)
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(status["status"], "request_failed")
+        self.assertEqual(jobs, [])
+
     def test_public_https_only(self):
         self.assertEqual(worker.safe_url("http://example.com/jobs"), "")
         self.assertEqual(worker.safe_url("https://127.0.0.1/admin"), "")
