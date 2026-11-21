@@ -1110,7 +1110,11 @@ function radarVerifyExistingCandidates_(register, radar, config, started, props)
     } else {
       summary.requests++;
       try {
-        var fetch = radarVerificationFetch_(url);
+        var fetch = radarVerificationFetch_(url,
+          VACATURE_RADAR.verifyMaxFetchesPerRun - summary.requests + 1);
+        // Reserve one request before UrlFetchApp; count a second same-host
+        // redirect fetch against the same global four-request safety budget.
+        summary.requests += Math.max(0,Math.min(1,Number(fetch.fetches || 1)-1));
         outcome = fetch.html == null ? fetch : radarVerificationEvidence_(row,fetch.html,nowMs,config);
       } catch (error) {
         outcome = {status:'AUTO_SOURCE_BLOCKED_REVIEW',
