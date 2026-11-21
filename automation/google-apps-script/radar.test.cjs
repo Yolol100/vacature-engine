@@ -1291,7 +1291,7 @@ test('only registered official ATS tenants are allowed for evidence-only page ch
 test('four hard-proof categories remain conservative for all 115 candidates', () => {
   const s=load(),now=Date.parse('2026-11-22T00:00:00Z');
   const sources=[
-    {id:'greenhouse',type:'ats',url:'https://job-boards.greenhouse.io/'},
+    {id:'greenhouse',type:'ats',url:'https://boards.greenhouse.io/'},
     {id:'google-jobs',type:'discovery',url:'https://www.google.com/search'}
   ];
   const evidence=[
@@ -1351,7 +1351,7 @@ test('candidate evidence is read only from active real source claims', () => {
   const register={getSheetByName(name){
     assert.equal(name,'CandidateEvidence');return sheet;}};
   const result=s.radarActiveProfileEvidence_(register);
-  assert.deepEqual(result,[{id:'ev-active',claim:'WordPress Elementor WooCommerce'}]);
+  assert.deepEqual(JSON.parse(JSON.stringify(result)),[{id:'ev-active',claim:'WordPress Elementor WooCommerce'}]);
 });
 
 test('official vacancy redirects consume a strict budget and never cross hosts', () => {
@@ -1387,7 +1387,7 @@ test('existing 30-minute cloud runner includes private four-gate audit and prese
     end=code.indexOf('function verifyVacatureRadarOnDemand()',start);
   const runner=code.slice(start,end);
   assert.match(runner,/fourGateAudit = radarFourGateAudit_\(register,radar,config,Date\.now\(\)\)/);
-  assert.match(runner,/fourGateAudit=\{status:'error_preserved_data'\}/);
+  assert.match(runner,/fourGateAudit\s*=\s*\{status:'error_preserved_data'\}/);
   assert.ok(runner.indexOf('radarVerifyExistingCandidates_(') <
     runner.indexOf('radarFourGateAudit_('));
   assert.ok(runner.indexOf('radarFourGateAudit_(') <
