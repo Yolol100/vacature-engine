@@ -2,7 +2,7 @@
   "schema_version": 1,
   "source": "Vacature Register:Bronnen",
   "snapshotted_at": "2026-11-22",
-  "count": 192,
+  "count": 191,
   "entries": [
     {
       "source_id": "linkedin-jobs",
@@ -513,12 +513,6 @@
       "source_name": "Arbeidsplassen Norway",
       "source_type": "job_board",
       "base_url": "https://arbeidsplassen.nav.no/stillinger"
-    },
-    {
-      "source_id": "finn-job-no",
-      "source_name": "FINN Jobb Norway",
-      "source_type": "job_board",
-      "base_url": "https://www.finn.no/job/"
     },
     {
       "source_id": "alfred-is",

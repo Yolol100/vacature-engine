@@ -33,7 +33,7 @@ The existing SerpApi Free Plan route remains optional, at its separate
 ## Flow
 
 1. \`Vacature Register:Bronnen\` remains authoritative. This repository contains
-   a **public URL-only snapshot** of the 192 active IDs, with no private
+   a **public URL-only snapshot** of the 191 active IDs, with no private
    applications, candidate evidence, emails, or credentials. When the live
    active ID/URL list changes, update this snapshot via an authorized
    register-to-repo sync before declaring coverage complete. Apps Script checks
