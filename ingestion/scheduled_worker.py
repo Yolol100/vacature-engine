@@ -690,8 +690,24 @@ def site_index_fallback(
     missing.sort(key=lambda x:(priority.get(x["source_type"],7),x["source_id"]))
     if not missing:
         return [], []
-    start = (slot * batch_size) % len(missing)
-    selected = (missing[start:]+missing[:start])[:batch_size]
+    # Reserve one of the existing four index slots for a blocked official
+    # employer or ATS portal. Generic boards otherwise dominate rotation
+    # (many Indeed country roots yield only 403 and zero individual jobs).
+    # The remaining slots still rotate through ALL failed sources, so no
+    # source is removed or marked as successful.
+    official = [source for source in missing
+                if source["source_type"] in ("employer_direct", "ats")]
+    if official and len(official) < len(missing) and batch_size >= 2:
+        chosen = official[slot % len(official)]
+        start = (slot * (batch_size - 1)) % len(missing)
+        rotated = missing[start:] + missing[:start]
+        selected = [chosen] + [
+            source for source in rotated
+            if source["source_id"] != chosen["source_id"]
+        ][:batch_size - 1]
+    else:
+        start = (slot * batch_size) % len(missing)
+        selected = (missing[start:] + missing[:start])[:batch_size]
     checks, leads = [], []
     for i,source in enumerate(selected):
         query = _source_site_index_query(source)
