@@ -930,6 +930,26 @@ function radarVerificationAllowed_(url, sourceId, activeSources) {
   var host = radarVerificationHost_(url);
   if (!host || radarSharedCareersUrl_(url)) return false;
   if (/^(?:job-boards\.greenhouse\.io|boards\.greenhouse\.io|jobs\.lever\.co|jobs\.ashbyhq\.com|apply\.workable\.com|careers\.personio\.de|careers\.personio\.com|jobs\.wordpress\.net)$/.test(host)) return true;
+  // Public ATS tenant hosts need BOTH an exact, active Register ATS source
+  // and an approved provider-root mapping. Never trust arbitrary subdomains
+  // or promote an indexed vacancy without original date/NL eligibility.
+  var tenantRoots = {
+    'freshteam-ats':'freshteam.com',
+    'workday':'www.myworkdayjobs.com',
+    'softgarden-ats':'career.softgarden.de',
+    'successfactors-ats':'career2.successfactors.eu'
+  };
+  var root = Object.prototype.hasOwnProperty.call(tenantRoots,String(sourceId)) ?
+    tenantRoots[String(sourceId)] : '';
+  if (root && (activeSources || []).some(function (source) {
+    return source.id === sourceId && source.type === 'ats' &&
+      radarVerificationHost_(source.url) === root;
+  })) {
+    if (sourceId === 'freshteam-ats' && /^[a-z0-9-]+\.freshteam\.com$/.test(host)) return true;
+    if (sourceId === 'workday' && /^(?:[a-z0-9-]+\.)+myworkdayjobs\.com$/.test(host)) return true;
+    if (sourceId === 'softgarden-ats' && /^(?:[a-z0-9-]+\.)+career\.softgarden\.de$/.test(host)) return true;
+    if (sourceId === 'successfactors-ats' && /^career[0-9]+\.successfactors\.eu$/.test(host)) return true;
+  }
   // Employer-owned hosts must match the exact active Register source.
   return (activeSources || []).some(function (source) {
     return source.id === sourceId && source.type === 'employer_direct' &&
