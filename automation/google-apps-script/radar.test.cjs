@@ -1065,3 +1065,113 @@ test('delegated ATS sources are neither failed nor claimed as GitHub-checked', (
   report.sources[0].checked_at=new Date(now).toISOString();
   assert.throws(()=>s.radarWorkerParse_(JSON.stringify(report),active,now),/Delegated source/);
 });
+
+
+test('automated verification permits only exact official HTTPS roles, never aggregators or private URLs', () => {
+  const s=load();
+  const active=[
+    {id:'company-test',type:'employer_direct',url:'https://jobs.example.org/careers'},
+    {id:'google-jobs',type:'discovery',url:'https://www.google.com/search'}
+  ];
+  assert.equal(s.radarVerificationAllowed_('https://job-boards.greenhouse.io/acme/jobs/123','greenhouse',active),true);
+  assert.equal(s.radarVerificationAllowed_('https://jobs.example.org/jobs/123','company-test',active),true);
+  assert.equal(s.radarVerificationAllowed_('https://jobs.example.org/jobs/123','google-jobs',active),false);
+  assert.equal(s.radarVerificationAllowed_('https://jobs.example.org/careers','company-test',active),false);
+  assert.equal(s.radarVerificationAllowed_('https://www.linkedin.com/jobs/view/123','google-jobs',active),false);
+  assert.equal(s.radarVerificationAllowed_('https://127.0.0.1/jobs/123','greenhouse',active),false);
+  assert.equal(s.radarVerificationAllowed_('http://job-boards.greenhouse.io/acme/jobs/123','greenhouse',active),false);
+});
+
+test('automated verification distinguishes strong official evidence from missing original date or NL permission', () => {
+  const s=load(), at=Date.parse('2026-11-21T12:00:00Z');
+  const url='https://job-boards.greenhouse.io/acme/jobs/123';
+  const row=['id','','','greenhouse','123','Acme','WordPress Developer',url,
+    '','Remote - Netherlands','date_unknown_review','ats','','','','',''];
+  const config={max_posting_age_days:'7',target_role_families:'wordpress_ecosystem,web_design_development'};
+  function check(delta={}) {
+    const item={'@context':'https://schema.org','@type':'JobPosting',
+      title:'WordPress Developer',url,datePosted:'2026-11-20T00:00:00Z',
+      jobLocationType:'TELECOMMUTE',applicantLocationRequirements:{name:'Netherlands'},
+      hiringOrganization:{name:'Acme'},description:'Build and maintain WordPress and WooCommerce websites',
+      ...delta};
+    return s.radarVerificationEvidence_(row,
+      '<script type="application/ld+json">'+JSON.stringify(item)+'</script>',at,config);
+  }
+  assert.equal(check().status,'AUTO_EVIDENCE_READY_REVIEW');
+  assert.equal(check({datePosted:''}).status,'AUTO_DATE_UNKNOWN_REVIEW');
+  assert.equal(check({datePosted:'2026-10-01T00:00:00Z'}).status,'AUTO_OLDER_DATE_REVIEW');
+  assert.equal(check({datePosted:'2026-11-28T00:00:00Z'}).status,'AUTO_DATE_CONFLICT_REVIEW');
+  assert.equal(check({applicantLocationRequirements:{name:'Europe'}}).status,'AUTO_NL_PERMISSION_REVIEW');
+  assert.equal(check({title:'Unrelated Backend Engineer'}).status,'AUTO_ROLE_CONFLICT_REVIEW');
+  assert.equal(check({description:'Develop Python billing APIs'}).status,'AUTO_DUTIES_REVIEW');
+  assert.equal(check({url:'https://job-boards.greenhouse.io/acme/jobs/other'}).status,'AUTO_OFFICIAL_PAGE_REVIEW');
+  assert.equal(s.radarVerificationEvidence_(row,'<html>Plain listing only</html>',at,config).status,
+    'AUTO_OFFICIAL_PAGE_REVIEW');
+});
+
+test('rotating automatic review keeps manual N:Q notes and K status, skips aggregators, dedupes recent checks', () => {
+  const headers=[...load().RADAR_LEAD_COLUMNS,
+    'Hercontrole (UTC)','Uitkomst hercontrole','Bewijs en resterende onzekerheid','Gecontroleerde URL'];
+  const url='https://job-boards.greenhouse.io/acme/jobs/123';
+  const html='<script type="application/ld+json">'+JSON.stringify({
+    '@context':'https://schema.org','@type':'JobPosting',title:'WordPress Developer',
+    url,datePosted:new Date(Date.now()-3600000).toISOString(),
+    jobLocationType:'TELECOMMUTE',applicantLocationRequirements:{name:'Netherlands'},
+    hiringOrganization:{name:'Acme'},description:'Build WordPress websites with Elementor'
+  })+'</script>';
+  const rows=[
+    headers,
+    ['m1','','','greenhouse','1','Acme','WordPress Developer',url,
+      '','Remote - Netherlands','date_unknown_review','ats','',
+      '2026-11-21T12:00:00Z','','Handmatige notitie - niet wijzigen',url],
+    ['a1','','','google-jobs','2','Board','Remote WordPress Developer',
+      'https://www.linkedin.com/jobs/view/99','','Remote',
+      'date_unknown_review','discovery','','','','',''],
+    ['o1','','','greenhouse','3','Acme','WordPress Developer',url,
+      '','Remote - Netherlands','date_unknown_review','ats','','','','','']
+  ];
+  const leads=dataSheet('Bronvondsten',rows);
+  const bronnen=dataSheet('Bronnen',[
+    ['source_id','source_name','source_type','base_url','status'],
+    ['greenhouse','Greenhouse','ats','https://boards.greenhouse.io/','active'],
+    ['google-jobs','Google','discovery','https://www.google.com/search','active']]);
+  const register={getSheetByName(name) {assert.equal(name,'Bronnen');return bronnen;}};
+  const radar={getSheetByName(name){assert.equal(name,'Bronvondsten');return leads;}};
+  const requests=[],propsData=new Map();
+  const props={getProperty(k){return propsData.get(k)||null;},setProperty(k,v){propsData.set(k,String(v));}};
+  const s=load({UrlFetchApp:{fetch(target,options) {
+    requests.push({target,options});
+    return {getResponseCode(){return 200;},getContentText(){return html;},
+      getAllHeaders(){return {'Content-Type':'text/html'};}};
+  }}});
+  const cfg={max_posting_age_days:'7',target_role_families:'wordpress_ecosystem'};
+  const first=s.radarVerifyExistingCandidates_(register,radar,cfg,Date.now(),props);
+  assert.equal(first.status,'checked_pending_manual_evidence');
+  assert.equal(first.manualPreserved,1);
+  assert.equal(first.updated,2);
+  assert.equal(first.requests,1);
+  assert.equal(first.evidenceReady,1);
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].target,url);
+  assert.equal(requests[0].options.followRedirects,false);
+  assert.equal(rows[1][15],'Handmatige notitie - niet wijzigen');
+  assert.equal(rows[2][14],'AUTO_AGGREGATOR_OR_LISTING_REVIEW');
+  assert.equal(rows[3][14],'AUTO_EVIDENCE_READY_REVIEW');
+  assert.equal(rows[3][10],'date_unknown_review');
+  const replay=s.radarVerifyExistingCandidates_(register,radar,cfg,Date.now(),props);
+  assert.equal(replay.requests,0);
+  assert.equal(replay.updated,0);
+  assert.equal(requests.length,1);
+});
+
+test('blocked official pages never become closed or verified; no redirect following', () => {
+  const calls=[];
+  const s=load({UrlFetchApp:{fetch(url,options) {
+    calls.push(options);
+    return {getResponseCode(){return 403;},getContentText(){return '';}};
+  }}});
+  const result=s.radarVerificationFetch_('https://job-boards.greenhouse.io/acme/jobs/123');
+  assert.equal(result.status,'AUTO_SOURCE_BLOCKED_REVIEW');
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].followRedirects,false);
+});
