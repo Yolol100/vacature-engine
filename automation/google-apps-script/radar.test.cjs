@@ -719,6 +719,34 @@ function mockRun(schedule, jobOverrides = {}) {
   return {s: load(stub), register, radar, fetches, props, mails};
 }
 
+test('automatic evidence review runs before slow ATS feeds and public import', () => {
+  const m = mockRun('apps_script_30m_safe_feed_and_on_demand_deep');
+  const order = [];
+  m.s.radarVerifyExistingCandidates_ = function () {
+    order.push('verify');
+    return {status:'checked_pending_manual_evidence', considered:1,
+      requests:1, updated:1, evidenceReady:0, blocked:0, manualPreserved:0};
+  };
+  m.s.radarFetchSource_ = function () {
+    order.push('ats');
+    return JSON.stringify({jobs:[]});
+  };
+  m.s.radarWorkerImport_ = function () {
+    order.push('public_import');
+    return {total:1, attempted:1, delegated:0, errors:0, pending:0,
+      candidates:0, added:[],googleStatus:'not_attempted',browserStatus:'not_attempted',
+      generatedAt:'2026-11-21T18:41:05Z'};
+  };
+  const result = m.s.runVacatureRadar();
+  assert.deepEqual(order, ['verify','ats','public_import']);
+  assert.equal(result.verification.updated,1);
+  assert.equal(result.verification.requests,1);
+  assert.equal(result.attemptedSources,1);
+  assert.equal(result.publicSources.pending,0);
+  assert.equal(m.register.Applications.getLastRow(),1);
+  assert.equal(m.mails.length,0);
+});
+
 test('disabled policy makes no public requests, writes or emails', () => {
   const m = mockRun('on_demand_chatgpt_only');
   const result = m.s.runVacatureRadar();
