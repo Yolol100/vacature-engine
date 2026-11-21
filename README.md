@@ -31,14 +31,14 @@ and `vacancy_candidate_storage_and_dedupe` rules.
    exact role URLs, tenant-specific ATS job IDs, and employer + exact title.
    Do not reintroduce previously submitted or rejected roles. Different jobs
    on one generic careers page are distinct.
-2. **If not enough new verified roles are already available**, run the
-   existing explicit on-demand exhaustive search. When live Config selects
+2. **Always run the explicit on-demand exhaustive search after reviewing the Radar**, even when it already contains enough verified roles. The live Config selects
    `vacancy_search_mode=exhaustive_all_active_sources` and
-   `vacancy_search_stop_when_target_verified=FALSE`, attempt every active
+   `vacancy_search_stop_when_target_verified=FALSE`, and
+   `vacancy_on_demand_search_sequence=register_radar_first_then_exhaustive_all_active_sources_google_browser_always`; attempt every active
    registered source ID (233 as of 2026-11-21). Record a separate attempt
    and limitation for each. A single HTML reachability check does not
    prove all jobs at that source were inspected.
-3. **If still short, expand beyond the Register.** Search current public
+3. **Always expand beyond the Register after the active-source pass.** Search current public
    Google results (including targeted ATS X-ray queries) and other permitted
    public employer/ATS/web pages; use a browser when rendering is necessary,
    available and authorized. On-demand native web search does not require a
@@ -62,8 +62,9 @@ and `vacancy_candidate_storage_and_dedupe` rules.
    automatic disqualification. Present only verified opportunities as
    application-ready; preserve the existing Register application history.
 
-The existing **30-minute Apps Script Radar** retains the 27 approved
-ATS/feed specifications (17 unique source IDs), and imports public
+The existing **30-minute Apps Script Radar** retains the 30 approved
+ATS/feed specifications (17 unique source IDs, including five WordPress Jobs
+category RSS feeds), and imports public
 observations from a separately scheduled **GitHub Actions browser worker**.
 This worker records all **233 registered public source IDs** from a
 sanitized snapshot, renders JavaScript pages in headless Chrome and also
