@@ -1109,7 +1109,7 @@ test('only registered official ATS tenants are allowed for evidence-only page ch
     assert.equal(s.radarVerificationAllowed_(url.replace('https://','http://'),
       sourceId,active),false);
     assert.equal(s.radarVerificationAllowed_(
-      url.replace(/\.([a-z]+)\//,'.'$1+'.evil.example/'),sourceId,active),false);
+      url.replace(/^https:\/\/([^/]+)/,'https://$1.evil.example'),sourceId,active),false);
   }
   assert.equal(s.radarVerificationAllowed_(
     'https://jensdev.freshteam.com.evil.example/jobs/123','freshteam-ats',active),false);
