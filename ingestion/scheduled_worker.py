@@ -361,6 +361,11 @@ def source_check(src: dict) -> tuple[dict, list[dict]]:
             },[]
         # A missing official feed is not proof that the public homepage is empty.
     status, html, final_url = fetch_public(src["base_url"])
+    # A single bounded retry may recover an intermittent DNS/transport error
+    # or 5xx. Never retry an access-controlled 401/403/429 or missing 404.
+    # Original source identity and the unverified evidence gate are retained.
+    if status == "request_failed" or re.fullmatch(r"http_5\d\d", status):
+        status, html, final_url = fetch_public(src["base_url"], timeout=6)
     observations = discover(html, src, final_url) if status == "http_200" else []
     return {
         "source_id": src["source_id"], "status": status,
