@@ -165,6 +165,12 @@ class WorkerTests(unittest.TestCase):
             ("Web Developer: WordPress & HubSpot (U.S. Based, Remote Contractor)",
              "https://example.com/jobs/usa"),
             ("Frontend Developer (Remote Friendly)", "https://example.com/jobs/hybrid"),
+            ("Applied AI Developer, APIs and Business Intelligence Part time PaperStreet Web Design · Remote Jul 21",
+             "https://www.getonbrd.com/jobs/programming/applied-ai-developer-apis-and-business-intelligence-paperstreet-web-design-remote"),
+            ("25+ vacatures voor Wordpress Remote en werk: 15 oktober 2026| Indeed",
+             "https://nl.indeed.com/q-wordpress-remote-vacatures.html"),
+            ("Nuevos trabajos de Diseño web wordpress en Madrid - Remote",
+             "https://es.indeed.com/q-diseno-web-wordpress-empleos.html"),
         ]
         for title, url in titles:
             with self.subTest(title=title):
@@ -172,6 +178,8 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(worker.discover(data, self.src, self.src["base_url"]), [])
         ok = '<a href="https://example.com/jobs/123">Remote WordPress Support Specialist</a>'
         self.assertEqual(len(worker.discover(ok, self.src, self.src["base_url"])), 1)
+        ai_qa = '<a href="https://example.com/jobs/124">Remote WordPress Developer - Elementor AI QA</a>'
+        self.assertEqual(len(worker.discover(ai_qa, self.src, self.src["base_url"])), 1)
 
     def test_google_account_only_zero_price_free_plan_passes(self):
         free = {
