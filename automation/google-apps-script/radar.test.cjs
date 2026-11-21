@@ -113,7 +113,7 @@ test('plain careers overview cannot manufacture remote vacancy candidates', () =
   assert.equal(jobs[0].publishedHint,'');
 });
 
-test('all 233 registered sources get a distinct outcome on a mocked fast public sweep', () => {
+test('all 233 synthetic sources get a distinct outcome on a mocked fast public sweep', () => {
   const s=load({UrlFetchApp:{fetchAll(items) {
     return items.map(()=>({getResponseCode(){return 200;},
       getContentText(){return '<html><title>Careers</title><p>No jobs identified</p></html>';}}));
@@ -148,7 +148,7 @@ test('all 233 registered sources get a distinct outcome on a mocked fast public 
   assert.match(log[0].v[0][0],/source_id/);
 });
 
-test('30-minute Apps Script imports external worker without repeating 233 slow network requests', () => {
+test('30-minute Apps Script imports external worker without repeating all source scans as slow network requests', () => {
   const s = load();
   assert.equal(s.VACATURE_RADAR.allowedSchedule,'apps_script_30m_safe_feed_and_on_demand_deep');
   const runSource = code.slice(code.indexOf('function runVacatureRadar(event) {'),
