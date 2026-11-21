@@ -40,6 +40,12 @@ _DEPLOY_ENDPOINTS = {
         "https://jobs.wordpress.net/job_category/development/feed/",
     ("wordpressjobs", "design"):
         "https://jobs.wordpress.net/job_category/design/feed/",
+    ("wordpressjobs", "general"):
+        "https://jobs.wordpress.net/job_category/general/feed/",
+    ("wordpressjobs", "support"):
+        "https://jobs.wordpress.net/job_category/support/feed/",
+    ("wordpressjobs", "plugin-development"):
+        "https://jobs.wordpress.net/job_category/plugin-development/feed/",
     ("weworkremotely", "programming"):
         "https://weworkremotely.com/categories/remote-programming-jobs.rss",
     ("remoteok", "global"): "https://remoteok.com/api",
@@ -107,6 +113,8 @@ def _validate_deploy_spec_contract(specs: object) -> None:
         if type(jobs) is not int or not 1 <= jobs <= 20000:
             raise ValueError("Unbounded or malformed max_jobs")
         expected_endpoint = _DEPLOY_ENDPOINTS.get((adapter, account))
+        if adapter == "wordpressjobs" and expected_endpoint is None:
+            raise ValueError("Unapproved WordPress Jobs category")
         if expected_endpoint is None:
             if "endpoint" in spec:
                 raise ValueError("Unexpected network endpoint")
@@ -189,14 +197,22 @@ class SourceSpecTests(unittest.TestCase):
     def test_official_wordpress_jobs_rss_only_through_register_owned_source(self):
         specs = _load("source-specs.deploy.json")
         feeds = [s for s in specs if s.get("adapter") == "wordpressjobs"]
-        self.assertEqual(len(feeds), 2)
-        self.assertEqual({s["account"] for s in feeds}, {"development", "design"})
+        self.assertEqual(len(feeds), 5)
+        self.assertEqual({s["account"] for s in feeds},
+                         {"development", "design", "general", "support", "plugin-development"})
         self.assertTrue(all(s["source_id"] == "wordpress-jobs" for s in feeds))
         self.assertTrue(all(s["source_type"] == "wordpress_discovery" for s in feeds))
         self.assertTrue(all(s["endpoint"] ==
             "https://jobs.wordpress.net/job_category/" + s["account"] + "/feed/"
             for s in feeds))
         self.assertTrue(all(s["max_response_bytes"] <= 1048576 for s in feeds))
+
+    def test_unknown_wordpress_category_cannot_bypass_pinned_feed_urls(self):
+        spec = dict(_load("source-specs.deploy.json")[0])
+        spec["account"] = "writing"
+        spec.pop("endpoint", None)
+        with self.assertRaisesRegex(ValueError, "Unapproved WordPress Jobs category"):
+            _validate_deploy_spec_contract([spec])
 
     def test_google_requires_explicit_registered_source(self):
         google = _load("source-specs.google-optional.json")
