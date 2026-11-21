@@ -113,6 +113,58 @@ test('plain careers overview cannot manufacture remote vacancy candidates', () =
   assert.equal(jobs[0].publishedHint,'');
 });
 
+test('source health snapshot removes retired/stale rows after source-count shrink', () => {
+  const s=load();
+  const header=['source_id','source_type','source_url','attempted_utc',
+    'http_result','remote_candidate_links','coverage_note'];
+  const events=[];
+  const sourceCount=192;
+  const oldLastRow=243; // previously 242 registered sources plus header
+  const tab={
+    getLastRow(){return oldLastRow;},
+    getMaxRows(){return oldLastRow;},
+    getRange(row,column,rows=1,columns=1) {
+      return {
+        getValue(){assert.equal(row,1);return header[column-1];},
+        setValues(values){events.push({op:'write',row,column,rows,columns,length:values.length});},
+        clearContent(){events.push({op:'clear',row,column,rows,columns});}
+      };
+    }
+  };
+  const radar={getSheetByName(name){assert.equal(name,'Broncontrole 30m');return tab;}};
+  const data=Array.from({length:sourceCount},(_,i)=>[
+    'source-'+i,'employer_direct','https://example.test/jobs/'+i,
+    '2026-11-22T00:00:00Z','http_200',0,'Last run'
+  ]);
+  s.radarPublicHealthSheet_(radar,data);
+  assert.deepEqual(events,[
+    {op:'write',row:2,column:1,rows:192,columns:7,length:192},
+    {op:'clear',row:194,column:1,rows:50,columns:7}
+  ]);
+  // No deletions, no header edits and no touching other columns or Register.
+});
+
+test('source health snapshot retains unchanged rows and rejects header drift', () => {
+  const s=load();
+  const header=['source_id','source_type','source_url','attempted_utc',
+    'http_result','remote_candidate_links','coverage_note'];
+  let changed=0;
+  const data=[['source-1','ats','https://example.test/jobs/',
+    '2026-11-22T00:00:00Z','delegated_fastlane',0,'Delegated']];
+  const make=(wrong)=>({
+    getLastRow(){return 2;},getMaxRows(){return 2;},
+    getRange(row,column){
+      return {getValue(){return wrong && column===1 ? 'unexpected' : header[column-1];},
+        setValues(){changed++;},clearContent(){throw Error('No stale rows to clear');}};
+    }
+  });
+  s.radarPublicHealthSheet_({getSheetByName(){return make(false);}},data);
+  assert.equal(changed,1);
+  assert.throws(()=>s.radarPublicHealthSheet_(
+    {getSheetByName(){return make(true);}},data),/header conflict/);
+  assert.equal(changed,1,'Header mismatch cannot overwrite a previous report');
+});
+
 test('all 233 synthetic sources get a distinct outcome on a mocked fast public sweep', () => {
   const s=load({UrlFetchApp:{fetchAll(items) {
     return items.map(()=>({getResponseCode(){return 200;},
