@@ -1,6 +1,7 @@
 """No-network regression tests for the scheduled public-only worker."""
 import importlib.util
 import json
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -158,6 +159,54 @@ class WorkerTests(unittest.TestCase):
                                   google=False)
             self.assertEqual(deep["summary"]["attempted"], 2)
             self.assertEqual(deep["summary"]["delegated_fastlane"], 0)
+
+    def test_supported_delegation_adapters_match_actual_apps_script_switch(self):
+        code = (Path(__file__).resolve().parents[2] /
+                "automation/google-apps-script/Code.gs").read_text(encoding="utf8")
+        self.assertIn("function radarSpecUrl_(spec) {",code)
+        function = code.split("function radarSpecUrl_(spec) {",1)[1].split(
+            "function radarXmlChildText_",1)[0]
+        literal_cases = set(re.findall(r"case '([^']+)':",function))
+        self.assertEqual(worker.APPS_SCRIPT_SUPPORTED_ADAPTERS,literal_cases)
+        self.assertNotIn("publicfeeds",literal_cases)
+
+    def test_four_unsupported_publicfeeds_are_checked_not_delegated(self):
+        root = Path(__file__).resolve().parents[1]
+        registry = root / "sources.public-snapshot.json"
+        specs = root / "source-specs.deploy.json"
+        entries = json.loads(registry.read_text(encoding="utf8"))["entries"]
+        self.assertEqual(len(entries),233)
+        raw_specs = json.loads(specs.read_text(encoding="utf8"))
+        self.assertEqual(len(raw_specs),30)
+        unsupported = {"remote-landers-api","remotejobs-org",
+                       "arbeitnow-api","working-nomads"}
+        self.assertEqual({spec["source_id"] for spec in raw_specs
+                         if spec.get("adapter") == "publicfeeds"},unsupported)
+        queried = []
+        def direct(source):
+            queried.append(source["source_id"])
+            return ({"source_id":source["source_id"],"status":"http_200",
+                     "checked_at":worker.utc_now(),"browser":"not_attempted",
+                     "candidate_count":0,"coverage":"public_response_only",
+                     "url":source["base_url"]},[])
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(worker,"source_check",side_effect=direct):
+                report = worker.run(registry,Path(tmp)/"latest.json",
+                                    max_render=0,google=False,
+                                    delegate_fastlane=True,specs_path=specs)
+        self.assertEqual(report["source_count"],233)
+        self.assertEqual(report["summary"]["registered"],233)
+        self.assertEqual(report["summary"]["delegated_fastlane"],13)
+        self.assertEqual(report["summary"]["attempted"],220)
+        self.assertEqual(set(queried).__len__(),220)
+        status = {row["source_id"]:row for row in report["sources"]}
+        for sid in unsupported:
+            self.assertIn(sid,queried)
+            self.assertEqual(status[sid]["status"],"http_200")
+            self.assertTrue(status[sid]["checked_at"])
+        for sid in (set(status)-set(queried)):
+            self.assertEqual(status[sid]["status"],"delegated_fastlane")
+            self.assertEqual(status[sid]["checked_at"],"")
 
     def test_delegation_fails_closed_when_specs_are_missing(self):
         with tempfile.TemporaryDirectory() as tmp:

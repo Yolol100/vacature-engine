@@ -40,6 +40,16 @@ OFFICIAL_REMOTE_RSS = {
     "remote-ok": "https://remoteok.com/api?tag=dev",
 }
 
+# Keep this set in lockstep with the literal adapter cases in the bound
+# Apps Script Code.gs radarSpecUrl_ function. Only an actually supported
+# fast-lane adapter may be delegated; approved publicfeeds descriptors are
+# not evidence that Apps Script fetches those four registered sources.
+APPS_SCRIPT_SUPPORTED_ADAPTERS = frozenset({
+    "greenhouse", "ashby", "lever", "workable", "personio", "teamtailor",
+    "wordpressjobs", "weworkremotely", "remoteok", "himalayas", "jobicy",
+    "remotive", "smartrecruiters",
+})
+
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -764,6 +774,10 @@ def run(registry_path: Path, output_path: Path, *, limit: int = 0,
             spec["source_id"] for spec in specs
             if isinstance(spec, dict) and isinstance(spec.get("source_id"), str)
             and spec["source_id"] in active_ids
+            and spec.get("adapter") in APPS_SCRIPT_SUPPORTED_ADAPTERS
+            and (not (spec.get("options") or {}).get("registry_source_id") or
+                 (spec.get("options") or {}).get("registry_source_id") in active_ids)
+            and str(spec.get("listing_language") or "").lower() in ("", "nl", "en")
         }
         if not delegated:
             raise ValueError("No authorized fast-lane IDs match active source snapshot")

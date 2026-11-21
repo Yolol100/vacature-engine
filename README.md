@@ -62,10 +62,16 @@ and `vacancy_candidate_storage_and_dedupe` rules.
    automatic disqualification. Present only verified opportunities as
    application-ready; preserve the existing Register application history.
 
-The existing **30-minute Apps Script Radar** retains the 30 approved
-ATS/feed specifications (17 unique source IDs, including five WordPress Jobs
-category RSS feeds), and imports public
-observations from a separately scheduled **GitHub Actions browser worker**.
+The existing **30-minute Apps Script Radar** reads 30 technical ATS/feed
+descriptors, but only **24 live supported feed configurations** across
+**13 unique source IDs** (including five WordPress Jobs category RSS feeds)
+qualify for direct Apps Script requests. Four `publicfeeds` adapters
+(`remote-landers-api`, `remotejobs-org`, `arbeitnow-api`,
+`working-nomads`) are **not implemented in Apps Script** and must be
+checked by GitHub, not silently delegated. Two company-specific Ashby
+descriptors are currently inactive by the Register source policy.
+The Radar also imports public observations from a separately scheduled
+**GitHub Actions browser worker**.
 This worker records all **233 registered public source IDs** from a
 sanitized snapshot, renders JavaScript pages in headless Chrome and also
 performs public Google discovery queries. Public observations live on the
@@ -88,8 +94,10 @@ DuckDuckGo/Bing/Brave/Google search fallback, started after checkout with
 inherited engine defaults and JSON output. Search snippets remain pending
 leads only; blocked employer websites are never bypassed.
 
-Scheduled GitHub scans delegate approved direct ATS/RSS sources to Apps Script,
-recorded as `delegated_fastlane` without a duplicate GitHub HTTP check.
+Scheduled GitHub scans delegate only the **13 source IDs with an actually
+supported Apps Script adapter**, recorded as `delegated_fastlane` without
+a duplicate GitHub HTTP check. The other **220 source IDs**, including all
+four unsupported `publicfeeds` adapters, receive direct public GitHub attempts.
 Explicit `deep` workflow dispatch attempts all 233 source IDs. A source
 reachability result is not a verified vacancy.
 
