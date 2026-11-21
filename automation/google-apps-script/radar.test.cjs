@@ -1285,6 +1285,112 @@ test('only registered official ATS tenants are allowed for evidence-only page ch
     'https://127.0.0.1/jobs/123','freshteam-ats',active),false);
 });
 
+test('four hard-proof categories remain conservative for all 115 candidates', () => {
+  const s=load(),now=Date.parse('2026-11-22T00:00:00Z');
+  const sources=[
+    {id:'greenhouse',type:'ats',url:'https://job-boards.greenhouse.io/'},
+    {id:'google-jobs',type:'discovery',url:'https://www.google.com/search'}
+  ];
+  const evidence=[
+    {id:'ev-wp',claim:'Build WordPress and WooCommerce websites'},
+    {id:'ev-front',claim:'Front-end HTML CSS JavaScript development'},
+    {id:'ev-marketing',claim:'Marketing experience'}
+  ];
+  const rows=Array.from({length:115},(_,i)=>{
+    const r=Array(17).fill('');
+    r[0]='candidate-'+i;
+    r[3]=i===114?'retired-source':i===113?'google-jobs':'greenhouse';
+    r[6]='WordPress Developer';
+    r[7]=i===113?'https://www.jobleads.com/remote/wordpress-developer':
+      'https://job-boards.greenhouse.io/acme/jobs/'+i;
+    r[10]=i===10?'geography_restricted_review':
+      i===11?'historical_review':i===12?'excluded_unrelated_role':'date_unknown_review';
+    r[14]=i===0?'AUTO_EVIDENCE_READY_REVIEW':
+      i===1?'AUTO_NL_PERMISSION_REVIEW':
+      i===13?'Buiten NL':i===14?'Onvoldoende functiematch':'';
+    return r;
+  });
+  const old=JSON.stringify(rows),out=s.radarFourGateRows_(
+    rows,sources,evidence,'wordpress_ecosystem,web_design_development',now);
+  assert.equal(out.length,115);
+  assert.equal(JSON.stringify(rows),old,'read-only triage may not touch original rows');
+  assert.ok(out.every(r=>r.length===12));
+  assert.ok(out.every(r=>!/VERIFIED|GOEDGEKEURD/i.test(r[8])));
+  assert.deepEqual(out[0].slice(4,9),[
+    'OFFICIELE_PAGINA_VOORBEWIJS',
+    'DATEPOSTED_VOORBEWIJS_NIET_ORIGINEEL',
+    'NL_WERKLOCATIE_VOORBEWIJS',
+    'PROFIEL_VOORBEWIJS_TAKEN_NOG_CHECKEN',
+    'TWIJFELGEVAL_NOG_GEEN_VOLLEDIG_BEWIJS']);
+  assert.equal(out[0][9],'ev-wp');
+  assert.equal(out[1][6],'REMOTE_NL_NIET_BEWEZEN');
+  assert.equal(out[10][6],'NL_GEBLOKKEERD');
+  assert.equal(out[11][5],'OUD_OF_HISTORISCH_SIGNAAL');
+  assert.equal(out[12][7],'FUNCTIE_NIET_PASSEND');
+  assert.equal(out[13][6],'NL_GEBLOKKEERD');
+  assert.equal(out[14][7],'FUNCTIE_NIET_PASSEND');
+  assert.equal(out[113][4],'OFFICIELE_LINK_ONBEWEZEN');
+  assert.equal(out[114][8],'UITGESLOTEN_OF_HISTORISCH');
+  assert.ok(out.every(r=>/^(?:TWIJFELGEVAL_|UITGESLOTEN_)/.test(r[8])));
+});
+
+test('candidate evidence is read only from active real source claims', () => {
+  const s=load();
+  const header=['evidence_id','category','claim','source_type','source_ref',
+    'source_locator','language','confidence','verified_at','active','notes'];
+  const rows=[
+    ['ev-active','','WordPress Elementor WooCommerce','','','','','high','','TRUE'],
+    ['ev-old','','Unproven React experience','','','','','high','','FALSE'],
+    ['ev-low','','Unknown Vue experience','','','','','low','','TRUE']
+  ];
+  const sheet={getName(){return 'CandidateEvidence';},
+    getDataRange(){return {getValues(){return [header,...rows];}}}};
+  const register={getSheetByName(name){
+    assert.equal(name,'CandidateEvidence');return sheet;}};
+  const result=s.radarActiveProfileEvidence_(register);
+  assert.deepEqual(result,[{id:'ev-active',claim:'WordPress Elementor WooCommerce'}]);
+});
+
+test('official vacancy redirects consume a strict budget and never cross hosts', () => {
+  const calls=[],url='https://jobs.wordpress.net/job/wp-developer';
+  const s=load({UrlFetchApp:{fetch(target,opts){
+    calls.push({target,opts});
+    if(target===url) return {getResponseCode(){return 301;},
+      getAllHeaders(){return {Location:'/job/wp-developer-new'};}};
+    return {getResponseCode(){return 200;},getAllHeaders(){
+      return {'Content-Type':'text/html'};},getContentText(){
+      return '<html>verified response body, not verified job</html>';}};
+  }}});
+  const result=s.radarVerificationFetch_(url,2);
+  assert.equal(result.fetches,2);
+  assert.equal(result.finalUrl,'https://jobs.wordpress.net/job/wp-developer-new');
+  assert.equal(calls.length,2);
+  assert.ok(calls.every(c=>c.opts.followRedirects===false));
+  const notEnough=s.radarVerificationFetch_(url,1);
+  assert.equal(notEnough.status,'AUTO_REDIRECT_REVIEW');
+  assert.equal(notEnough.fetches,1);
+  const cross=[],bad=load({UrlFetchApp:{fetch(target,opts){
+    cross.push(target);return {getResponseCode(){return 302;},
+      getAllHeaders(){return {Location:'https://evil.example/jobs/123'};}};
+  }}});
+  const rejected=bad.radarVerificationFetch_(url,2);
+  assert.equal(rejected.status,'AUTO_REDIRECT_REVIEW');
+  assert.deepEqual(cross,[url]);
+  assert.equal(bad.radarVerificationFetch_('http://jobs.wordpress.net/job/abc',2).fetches,0);
+});
+
+test('existing 30-minute cloud runner includes private four-gate audit and preserves errors', () => {
+  const start=code.indexOf('function runVacatureRadar(event) {'),
+    end=code.indexOf('function verifyVacatureRadarOnDemand()',start);
+  const runner=code.slice(start,end);
+  assert.match(runner,/fourGateAudit = radarFourGateAudit_\(register,radar,config,Date\.now\(\)\)/);
+  assert.match(runner,/fourGateAudit=\{status:'error_preserved_data'\}/);
+  assert.ok(runner.indexOf('radarVerifyExistingCandidates_(') <
+    runner.indexOf('radarFourGateAudit_('));
+  assert.ok(runner.indexOf('radarFourGateAudit_(') <
+    runner.indexOf('radarUpdateDashboard_('));
+});
+
 test('automated verification distinguishes strong official evidence from missing original date or NL permission', () => {
   const s=load(), at=Date.parse('2026-11-21T12:00:00Z');
   const url='https://job-boards.greenhouse.io/acme/jobs/123';
