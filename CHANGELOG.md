@@ -2,6 +2,9 @@
 
 ## Unreleased — verified ranking and bounded source expansion
 
+- Label public GitHub run modes so smoke/Google account-only checks cannot be mistaken for full source publications.
+- Keep privacy validation mandatory for real snapshots while allowing zero-scan Google account checks to finish without a nonexistent JSON file.
+- Make the Windows fallback depend on the actual fresh public JSON, with guarded task-preserving upgrades and a rollback copy; do not modify native cron or applicant data.
 - Connect explicit, source-checked specialist assessments to the existing
   deterministic final ranker; retain unknown requirements separately.
 - Cover mandatory/optional skills, scoped experience years, language levels,

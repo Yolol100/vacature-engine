@@ -43,30 +43,49 @@ try {
     $now = [DateTimeOffset]::UtcNow
     $pending = @($history.workflow_runs | Where-Object {
         if ($_.status -notin @('queued','waiting','pending','in_progress','requested')) { return $false }
+        # A smoke or free-account check cannot satisfy a full public sweep.
+        $isSweep = ($_.event -eq 'schedule' -or
+            ($_.event -eq 'workflow_dispatch' -and
+             $_.display_title -in @('Public radar: full','Public radar: deep')))
+        if (-not $isSweep) { return $false }
         try {
             ($now - [DateTimeOffset]::Parse($_.created_at)).TotalMinutes -le 40
         } catch { $false }
     })
     if ($pending.Count -gt 0) {
-        Write-WatchdogStatus ('SKIP_ACTIVE: GitHub scan queued/running #' + $pending[0].id)
+        Write-WatchdogStatus ('SKIP_ACTIVE_FULL_SCAN: GitHub run #' + $pending[0].id)
         exit 0
     }
 
-    $recent = @($history.workflow_runs | Where-Object {
-        if ($_.conclusion -ne 'success') { return $false }
-        try {
-            # Never use the GitHub workflow's creation time as scan evidence.
-            # Only an actual successful run updated in the last 26 minutes.
-            ($now - [DateTimeOffset]::Parse($_.updated_at)).TotalMinutes -le 26
-        } catch { $false }
-    })
-    if ($recent.Count -gt 0) {
-        Write-WatchdogStatus ('SKIP_RECENT_SUCCESS: GitHub run #' + $recent[0].id)
+    # GitHub "success" includes smoke and account-only checks. For freshness,
+    # require the actually PUBLISHED public JSON, not an unrelated run's end time.
+    # This also handles older full runs before the run-name change.
+    $publicResponse = & $gh api "repos/$repo/contents/latest.json?ref=radar-public-data"
+    if ($LASTEXITCODE -ne 0) { throw 'GitHub public snapshot could not be read' }
+    $publicFile = ConvertFrom-Json -InputObject ($publicResponse -join [Environment]::NewLine)
+    if ($publicFile.encoding -ne 'base64' -or -not $publicFile.content) {
+        throw 'Missing canonical published JSON'
+    }
+    $publicText = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(
+        ($publicFile.content -replace '\s', '')))
+    $snapshot = ConvertFrom-Json -InputObject $publicText
+    if ($snapshot.schema_version -ne 1 -or
+        $snapshot.source_count -lt 1 -or
+        $snapshot.summary.registered -ne $snapshot.source_count -or
+        $snapshot.summary.attempted -lt 1 -or
+        $snapshot.sources.Count -ne $snapshot.source_count) {
+        throw 'Published snapshot schema or coverage is invalid'
+    }
+    $publishedAt = [DateTimeOffset]::Parse($snapshot.generated_at)
+    $ageMinutes = ($now - $publishedAt).TotalMinutes
+    if ($ageMinutes -ge -2 -and $ageMinutes -le 26) {
+        Write-WatchdogStatus ('SKIP_RECENT_PUBLICATION: public JSON is fresh (' +
+            [Math]::Floor([Math]::Max(0, $ageMinutes)) + 'm)')
         exit 0
     }
 
     if ($VerifyOnly) {
-        Write-WatchdogStatus 'DRYRUN_WOULD_DISPATCH: no recent successful or active GitHub run'
+        Write-WatchdogStatus 'DRYRUN_WOULD_DISPATCH: public snapshot is stale and no full scan is active'
         exit 0
     }
 

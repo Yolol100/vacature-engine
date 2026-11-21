@@ -121,17 +121,24 @@ authenticated to \`Yolol100\`, optional
 non-elevated Windows user task named
 \`Webactueel Vacature Radar GitHub Fallback\`. It fires every 30 minutes
 starting at the next local **:22 / :52** minute, 9 minutes after the
-native GitHub cron, and reads the last 25 GitHub workflow runs. It skips
-when a recent success or active/queued run exists. Only when absent does it
-dispatch the existing \`mode=full\` public workflow with the **existing
-local gh CLI credential**; no new API tokens or cloud services are stored.
+native GitHub cron. It skips when a full/deep/scheduled sweep is active, or when
+the actual published \`radar-public-data/latest.json\` is at most 26 minutes old.
+A successful smoke or free-account check **never** proves a new snapshot.
+If publication is stale and no full sweep is active, the watchdog dispatches
+the existing \`mode=full\` public workflow using the **existing local gh CLI
+credential**; no new API tokens or cloud services are stored.
 The GitHub concurrency group serializes simultaneous dispatches.
 
 The local task never reads private candidate data, does not automatically
 apply, does not remove GitHub's native cron, and never treats a dispatch
 request as proof of a successful scan. Logs live under
 \`%LOCALAPPDATA%/Webactueel/VacatureRadar/watchdog.log\` with no secrets.
-Rollback: \`Unregister-ScheduledTask -TaskName
+For a controlled script upgrade, use \`Install-Watchdog.ps1 -Upgrade\` from a
+reviewed checkout. The task owner, 30-minute trigger and non-elevated action
+are checked before updating; the prior script is retained as
+\`%LOCALAPPDATA%/Webactueel/VacatureRadar/Watchdog.ps1.previous\` for rollback.
+The upgrade performs a read-only \`-VerifyOnly\` check (never dispatches).
+Rollback of the entire task: \`Unregister-ScheduledTask -TaskName
 'Webactueel Vacature Radar GitHub Fallback' -Confirm:$false\` on the same PC.
 
 **Important:** Windows Task Scheduler with interactive user credentials

@@ -2,7 +2,7 @@
 # every hour (30 minutes) and dispatches ONLY when no recent scan ran.
 # Reversal: Unregister-ScheduledTask -TaskName 'Webactueel Vacature Radar GitHub Fallback' -Confirm:$false
 [CmdletBinding()]
-param()
+param([switch]$Upgrade)
 $ErrorActionPreference = 'Stop'
 $taskName = 'Webactueel Vacature Radar GitHub Fallback'
 $targetDir = Join-Path $env:LOCALAPPDATA 'Webactueel\VacatureRadar'
@@ -28,7 +28,53 @@ if ($existing) {
         Write-Output 'NO_CHANGE: user-scoped GitHub fallback already installed'
         return
     }
-    throw 'Existing authorized task has different code; use controlled upgrade'
+    if (-not $Upgrade) {
+        throw 'Existing authorized task has different code; specify -Upgrade after review'
+    }
+    if ($existing.State -ne 'Ready' -or @($existing.Triggers).Count -ne 1 -or
+        $existing.Triggers[0].Repetition.Interval -ne 'PT30M' -or
+        $existing.Principal.LogonType -ne 'Interactive' -or
+        $existing.Principal.UserId -notin @(
+            $env:USERNAME, ($env:USERDOMAIN + '\' + $env:USERNAME))) {
+        throw 'Unexpected task state, trigger or owner: no upgrade performed'
+    }
+    if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
+        throw 'Installed watchdog missing: no upgrade performed'
+    }
+    $backup = Join-Path $targetDir 'Watchdog.ps1.previous'
+    $pending = Join-Path $targetDir 'Watchdog.ps1.pending'
+    if ((Test-Path -LiteralPath $backup) -or (Test-Path -LiteralPath $pending)) {
+        throw 'Existing rollback or pending file: inspect before upgrading'
+    }
+    $oldHash = (Get-FileHash $target -Algorithm SHA256).Hash
+    $newHash = (Get-FileHash $source -Algorithm SHA256).Hash
+    Copy-Item -LiteralPath $target -Destination $backup -ErrorAction Stop
+    try {
+        Copy-Item -LiteralPath $source -Destination $pending -ErrorAction Stop
+        if ((Get-FileHash $pending -Algorithm SHA256).Hash -ne $newHash) {
+            throw 'Staged watchdog SHA256 mismatch'
+        }
+        Move-Item -LiteralPath $pending -Destination $target -Force -ErrorAction Stop
+        if ((Get-FileHash $target -Algorithm SHA256).Hash -ne $newHash) {
+            throw 'Installed watchdog SHA256 mismatch'
+        }
+        $exe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        & $exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $target -VerifyOnly
+        if ($LASTEXITCODE -ne 0) { throw 'Read-only watchdog verification failed' }
+        Write-Output ('UPGRADED: user task preserved, old SHA256=' + $oldHash)
+        Write-Output ('NEW_SHA256=' + $newHash)
+        Write-Output ('ROLLBACK_BACKUP=' + $backup)
+        return
+    } catch {
+        if (Test-Path -LiteralPath $backup) {
+            Copy-Item -LiteralPath $backup -Destination $target -Force
+        }
+        throw 'Upgrade failed; prior watchdog restored'
+    } finally {
+        if (Test-Path -LiteralPath $pending) {
+            Remove-Item -LiteralPath $pending -Force
+        }
+    }
 }
 
 New-Item -ItemType Directory -Force -Path $targetDir | Out-Null
