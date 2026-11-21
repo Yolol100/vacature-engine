@@ -509,6 +509,38 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(sum(s["status"]=="http_403" for s in statuses.values()),53)
         self.assertTrue(all("site_index=" in s["coverage"] for s in statuses.values()))
 
+    def test_restricted_ats_get_one_index_slot_without_starving_other_sources(self):
+        ats = [{"source_id":f"ats-{i}", "source_type":"ats",
+                "base_url":f"https://ats{i}.example.com/jobs"} for i in range(5)]
+        boards = [{"source_id":f"board-{i:02d}", "source_type":"job_board",
+                   "base_url":f"https://board{i}.example.org/jobs"} for i in range(37)]
+        sources = ats + boards
+        statuses = {src["source_id"]:{"status":"http_403",
+                    "coverage":"blocked_or_failed"} for src in sources}
+        all_ids, all_ats, all_boards = set(), set(), set()
+        with patch.object(worker, "discover_searxng",
+                          return_value=({"status":"searxng_results",
+                                         "engines_used":["bing"]}, [])) as index:
+            for slot in range(24):
+                index.reset_mock()
+                checks, jobs = worker.site_index_fallback(
+                    sources, statuses, slot, batch_size=4)
+                self.assertEqual(jobs, [])
+                self.assertEqual(index.call_count, 4)
+                self.assertEqual(len(checks), 4)
+                ids = [x["source_id"] for x in checks]
+                self.assertEqual(len(ids), len(set(ids)))
+                self.assertTrue(any(i.startswith("ats-") for i in ids))
+                all_ids.update(ids)
+                all_ats.update(i for i in ids if i.startswith("ats-"))
+                all_boards.update(i for i in ids if i.startswith("board-"))
+        self.assertEqual(len(all_ats), 5)
+        self.assertEqual(len(all_boards), 37)
+        self.assertEqual(len(all_ids), len(sources))
+        self.assertTrue(all(s["status"] == "http_403" for s in statuses.values()))
+        self.assertTrue(all("site_index=" in s["coverage"]
+                            for s in statuses.values()))
+
     def test_no_direct_bypass_for_inaccessible_urls_when_index_unavailable(self):
         source={"source_id":"company","source_type":"employer_direct",
                 "base_url":"https://company.example.com/careers"}
