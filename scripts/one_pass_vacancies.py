@@ -778,6 +778,14 @@ def screen_review_candidates(observations: list[dict[str, Any]],
             counted["possible_prior_match"] += 1
             # A different URL may be the user's previously applied role.
             continue
+        # Search-result landing URLs (such as an Indeed q-...-jobs page)
+        # are not exact vacancy details. They cannot be ATS/apply candidates.
+        page_host = (urlsplit(url).hostname or "").casefold()
+        page_path = urlsplit(url).path.casefold()
+        if ((page_host == "indeed.com" or page_host.endswith(".indeed.com"))
+                and re.fullmatch(r"/q-[^/]+-jobs\.html", page_path)):
+            counted["non_job_page"] += 1
+            continue
         # Google can return topical articles that mention WordPress and jobs.
         # A clearly editorial top/best/list article is not a role, even when
         # keywords match. Preserve actual careers/job detail URLs.
@@ -1115,11 +1123,25 @@ def evaluate_observations(observations: list[dict[str, Any]],
         item["score_breakdown"]["recency"] = item["score"] - sum(item["score_breakdown"].values())
     return {
         "raw_observations": len(observations), "review_count": len(pending),
+        # A board-only GET is useful discovery evidence, not an official
+        # ATS page read. Count the two separately. The shared budget caps
+        # distinct reviewed candidates, each with at most one board and one
+        # official ATS detail page (plus a same-role apply route).
         "official_pages_checked": len(page_cache) + sum(
-            bool(probe.get("attempted")) for probe in probe_cache.values()
+            probe.get("job_http_status") is not None
+            for probe in probe_cache.values()
         ),
         "discovery_ats_probes": sum(
-            bool(probe.get("attempted")) for probe in probe_cache.values()
+            probe.get("job_http_status") is not None
+            for probe in probe_cache.values()
+        ),
+        "board_pages_checked": sum(
+            probe.get("board_page_checked") is True
+            for probe in probe_cache.values()
+        ),
+        "board_api_checks": sum(
+            probe.get("board_api_checked") is True
+            for probe in probe_cache.values()
         ),
         "official_page_budget": page_budget,
         "review_candidate_budget": review_budget,

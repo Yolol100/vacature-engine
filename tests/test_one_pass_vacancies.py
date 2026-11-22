@@ -667,6 +667,19 @@ class OnePassTests(unittest.TestCase):
         self.assertIn("independent_employer_identity_and_specialist_assessment",
                       candidate["still_to_verify"])
 
+    def test_google_indeed_search_page_is_not_an_exact_job(self):
+        row = observation(
+            "https://www.indeed.com/q-wordpress-specialist-l-remote-jobs.html",
+            title="Wordpress specialist jobs in Remote",
+            employer=None, source_type="discovery", source_id="google-jobs",
+        )
+        reviews, counts = screen_review_candidates(
+            [row], tables(), policy_from_config(CONFIG),
+            today=date(2026, 11, 23),
+        )
+        self.assertEqual(reviews, [])
+        self.assertEqual(counts["non_job_page"], 1)
+
     def test_editorial_wordpress_article_cannot_enter_vacancy_review(self):
         findings = [
             observation(
@@ -702,7 +715,8 @@ class OnePassTests(unittest.TestCase):
         ]
         with patch("scripts.one_pass_vacancies.probe_discovery_official_ats_link",
                    return_value={"status": "first_party_page_probed_unverified_identity",
-                                 "attempted": True, "first_party_role_match": False}) as probe:
+                                 "attempted": True, "job_http_status": 200,
+                                 "first_party_role_match": False}) as probe:
             result = evaluate_observations(
                 observations, t, dict(CONFIG), policy_from_config(CONFIG),
                 today=date(2026, 10, 19), assessments={}, page_cache={},
@@ -716,6 +730,37 @@ class OnePassTests(unittest.TestCase):
             for item in result["review_candidates"]
         ), 2)
         self.assertEqual(result["final_recommendations"], [])
+
+    def test_board_only_probes_do_not_count_as_official_ats_verification(self):
+        t = tables()
+        records = [
+            observation(
+                "https://himalayas.app/companies/acme/jobs/wordpress-designer-" + str(i),
+                title="WordPress Designer " + str(i),
+                employer="Acme", source_type="discovery_api",
+                source_id="himalayas",
+            )
+            for i in range(12)
+        ]
+        with patch("scripts.one_pass_vacancies.probe_discovery_official_ats_link",
+                   return_value={"status": "board_only_unverified",
+                                 "attempted": True, "board_page_checked": True,
+                                 "board_http_status": 200,
+                                 "job_http_status": None}) as probe:
+            result = evaluate_observations(
+                records, t, dict(CONFIG), policy_from_config(CONFIG),
+                today=date(2026, 10, 19), assessments={}, page_cache={},
+            )
+        self.assertEqual(probe.call_count, 10)
+        self.assertEqual(result["board_pages_checked"], 10)
+        self.assertEqual(result["official_pages_checked"], 0)
+        self.assertEqual(result["discovery_ats_probes"], 0)
+        self.assertEqual(result["review_count"], 12)
+        self.assertEqual(result["final_recommendations"], [])
+        self.assertEqual(sum(
+            c["automatic_official_probe"].get("status") == "official_page_budget_reached"
+            for c in result["review_candidates"]
+        ), 2)
 
     def test_unrelated_discovery_pages_remain_unverified_without_ats_requests(self):
         t = tables()

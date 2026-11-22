@@ -19,6 +19,8 @@ from typing import Any
 from vacature_engine.observations import is_role_specific_vacancy_url
 from vacature_engine.structured import jobposting_signals
 from .ats_resolver import resolve_ats_url
+from .board_ats_discovery import resolve_board_role_link
+from .himalayas_job_check import check_himalayas_job_api
 
 _STATIC_ATS_HOSTS = {
     "ashby": {"jobs.ashbyhq.com"},
@@ -242,7 +244,7 @@ def verified_source_account(row: dict[str, Any], *, active_ids: set[str]) -> tup
 
 
 def _fetch_html(url: str) -> tuple[int, str | None]:
-    """No redirect following, no cookies or secrets; HTTPS trusted tenant only."""
+    """No redirects/cookies/secrets; only call after ATS or board host gating."""
     opener = build_opener(_NoRedirect())
     request = Request(url, headers={
         "User-Agent": "Webactueel-Vacature-Verification/0.1",
@@ -356,6 +358,14 @@ def probe_discovery_official_ats_link(row: dict[str, Any], *,
         "remote_from_first_party": None,
         "applicant_locations": None,
         "employer_verified": False,
+        "board_page_checked": False,
+        "board_http_status": None,
+        "board_resolution_status": "not_an_approved_board_role",
+        "board_api_checked": False,
+        "board_api_http_status": None,
+        "board_api_status": "not_himalayas",
+        "provider_location_hint": None,
+        "provider_application_url": None,
     }
     for field in ("canonical_url", "url", "apply_url"):
         link = row.get(field)
@@ -424,4 +434,66 @@ def probe_discovery_official_ats_link(row: dict[str, Any], *,
             "applicant_locations": info.get("applicant_locations"),
         })
         return report
-    return report
+    # Himalayas explicitly documents a public per-job API and protects its
+    # HTML vacancy pages from automated requests. Do not request those pages.
+    # The API can verify a provider listing, not independent employer authority.
+    himalayas = check_himalayas_job_api(row, active_ids=active_ids)
+    if himalayas["board_api_checked"]:
+        report.update({
+            "status": "board_api_only_unverified",
+            "attempted": True,
+            "board_api_checked": True,
+            "board_api_http_status": himalayas["board_api_http_status"],
+            "board_api_status": himalayas["board_api_status"],
+            "provider_location_hint": himalayas["provider_location_hint"],
+            "provider_application_url": himalayas["provider_application_url"],
+        })
+        ats_hint = himalayas["provider_ats_link_hint"]
+        if ats_hint is None:
+            return report
+        official = probe_discovery_official_ats_link({
+            **row, "canonical_url": ats_hint, "url": ats_hint,
+            "apply_url": None,
+        }, active_ids=active_ids, today=today)
+        official.update({
+            "attempted": True,
+            "board_api_checked": True,
+            "board_api_http_status": himalayas["board_api_http_status"],
+            "board_api_status": himalayas["board_api_status"],
+            "provider_location_hint": himalayas["provider_location_hint"],
+            "provider_application_url": himalayas["provider_application_url"],
+        })
+        return official
+    # For other supported boards, only read an exact, active job detail page
+    # and accept a single direct ATS job link as a verification hint.
+    board = resolve_board_role_link(
+        row, active_ids=active_ids, fetch_html=_fetch_html,
+    )
+    if not board["board_page_checked"]:
+        return report
+    report.update({
+        "board_page_checked": True,
+        "board_http_status": board["board_http_status"],
+        "board_resolution_status": board["board_resolution_status"],
+        "attempted": True,
+    })
+    official_link = board["official_role_url"]
+    if official_link is None:
+        report["status"] = "board_only_unverified"
+        return report
+    # This recursion is one hop at most: the new canonical URL is now an ATS
+    # URL, no longer a board-host role URL. It cannot initiate another board GET.
+    ats_row = {
+        **row, "canonical_url": official_link,
+        "url": official_link, "apply_url": None,
+    }
+    official = probe_discovery_official_ats_link(
+        ats_row, active_ids=active_ids, today=today,
+    )
+    official.update({
+        "board_page_checked": True,
+        "board_http_status": board["board_http_status"],
+        "board_resolution_status": board["board_resolution_status"],
+        "attempted": True,
+    })
+    return official

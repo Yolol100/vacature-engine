@@ -65,3 +65,4 @@ No credentials or private evidence may be committed or published.
 
 
 See [FREE-GOOGLE-DISCOVERY.md](docs/FREE-GOOGLE-DISCOVERY.md).
+See [BOARD-TO-ATS-VERIFICATION.md](docs/BOARD-TO-ATS-VERIFICATION.md) for bounded board-to-first-party checks and Himalayas API rules.
