@@ -1115,11 +1115,21 @@ def evaluate_observations(observations: list[dict[str, Any]],
         item["score_breakdown"]["recency"] = item["score"] - sum(item["score_breakdown"].values())
     return {
         "raw_observations": len(observations), "review_count": len(pending),
+        # A board-only GET is useful discovery evidence, not an official
+        # ATS page read. Count the two separately. The shared budget caps
+        # distinct reviewed candidates, each with at most one board and one
+        # official ATS detail page (plus a same-role apply route).
         "official_pages_checked": len(page_cache) + sum(
-            bool(probe.get("attempted")) for probe in probe_cache.values()
+            probe.get("job_http_status") is not None
+            for probe in probe_cache.values()
         ),
         "discovery_ats_probes": sum(
-            bool(probe.get("attempted")) for probe in probe_cache.values()
+            probe.get("job_http_status") is not None
+            for probe in probe_cache.values()
+        ),
+        "board_pages_checked": sum(
+            probe.get("board_page_checked") is True
+            for probe in probe_cache.values()
         ),
         "official_page_budget": page_budget,
         "review_candidate_budget": review_budget,
