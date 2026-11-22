@@ -149,6 +149,35 @@ class NewATSProbeTests(unittest.TestCase):
         fetch.assert_called_once_with(RECRUITEE)
 
     @patch("vacature_ingestion.official_page._fetch_html")
+    def test_recruitee_documented_exact_role_candidate_form_path(self, fetch):
+        apply = RECRUITEE + "/c/new"
+        self.assertTrue(_trusted_tenant_url(
+            apply, provider="recruitee", account="acme",
+        ))
+        self.assertTrue(_same_exact_role_application(
+            RECRUITEE, apply, provider="recruitee", account="acme",
+        ))
+        fetch.side_effect = [(200, ROLE_HTML), (200, FORM)]
+        result = fetch_official_page_evidence(
+            candidate("recruitee", "recruitee:acme", RECRUITEE, apply),
+            active_ids={"recruitee"}, today=TODAY,
+        )
+        self.assertTrue(result["application_form_detected"])
+        self.assertEqual(result["apply_http_status"], 200)
+        self.assertEqual([x.args[0] for x in fetch.call_args_list], [RECRUITEE, apply])
+
+        wrong = "https://acme.recruitee.com/o/unrelated-role/c/new"
+        fetch.reset_mock()
+        fetch.return_value = (200, ROLE_HTML)
+        rejected = fetch_official_page_evidence(
+            candidate("recruitee", "recruitee:acme", RECRUITEE, wrong),
+            active_ids={"recruitee"}, today=TODAY,
+        )
+        self.assertEqual(rejected["status"], "application_route_unverified")
+        self.assertFalse(rejected["application_form_detected"])
+        fetch.assert_called_once_with(RECRUITEE)
+
+    @patch("vacature_ingestion.official_page._fetch_html")
     def test_jobylon_official_role_and_exact_cross_path_form(self, fetch):
         fetch.side_effect = [(200, ROLE_HTML), (200, FORM)]
         result = fetch_official_page_evidence(
