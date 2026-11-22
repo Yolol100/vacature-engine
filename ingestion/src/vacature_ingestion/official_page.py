@@ -223,6 +223,18 @@ def _trusted_tenant_url(url: Any, *, provider: str, account: str) -> bool:
         host = (parsed.hostname or "").casefold()
         parts = [unquote(p).casefold() for p in parsed.path.split("/") if p]
         tenant = account.casefold()
+        if provider == "talentlyft-ats":
+            # Official TalentLyft public tenant page; not its private REST
+            # API. Exact '/jobs/<role>' or '<brand>/jobs/<role>' only.
+            # Some employers host a branded subsection below their tenant.
+            # The public form is typically embedded on the exact role page.
+            return (
+                host == tenant + ".talentlyft.com"
+                and not parsed.query and not parsed.fragment
+                and len(parts) in {2, 3} and parts[-2] == "jobs"
+                and all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,160}", part)
+                        for part in parts)
+            )
         if provider == "recruitee":
             # No generic tenant/listing pages and no cross-tenant application.
             # Recruitee's Careers Site API introduces mandatory token auth
