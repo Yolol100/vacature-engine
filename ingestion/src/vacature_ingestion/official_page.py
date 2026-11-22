@@ -343,6 +343,7 @@ def probe_discovery_official_ats_link(row: dict[str, Any], *,
     report: dict[str, Any] = {
         "status": "no_approved_exact_ats_role_link",
         "official_role_url": None,
+        "official_apply_url": None,
         "checked_on": today.isoformat(),
         "attempted": False,
         "job_http_status": None,
@@ -406,6 +407,10 @@ def probe_discovery_official_ats_link(row: dict[str, Any], *,
         report.update({
             "status": "first_party_page_probed_unverified_identity",
             "official_role_url": role_url,
+            "official_apply_url": (
+                apply_url if page.get("apply_http_status") == 200
+                and page.get("application_form_detected") is True else None
+            ),
             "attempted": page.get("job_http_status") is not None,
             "job_http_status": page.get("job_http_status"),
             "apply_http_status": page.get("apply_http_status"),
