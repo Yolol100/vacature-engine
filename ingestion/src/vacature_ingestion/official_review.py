@@ -70,6 +70,48 @@ def geography_signal(value: Any) -> str:
     return "unknown"
 
 
+
+_EUROPE_REGION = re.compile(
+    r"\\b(?:europe|european union|eu|e\\.u\\.|eea|european economic area)\\b", re.I,
+)
+_EUROPE_COUNTRY = re.compile(
+    r"\\b(?:netherlands|nederland|germany|duitsland|france|frankrijk|"
+    r"spain|spanje|italy|italie|poland|polen|portugal|belgium|belgie|"
+    r"austria|sweden|denmark|norway|finland|ireland|united kingdom|uk|"
+    r"switzerland|czechia|romania|hungary|greece)\\b", re.I,
+)
+_EXCLUDED_EUROPE = re.compile(
+    r"\\b(?:excluding|except|not hiring (?:in|from)|no applicants from|"
+    r"cannot work from|not available in)\\s+(?:the\\s+)?"
+    r"(?:europe|european union|eu|e\\.u\\.|eea)\\b", re.I,
+)
+
+
+def europe_work_scope(value: Any) -> str:
+    """Regional reach hint, not proof of fully remote work or employment rights.
+
+    A European-country-only listing is not Europe-wide, and an EU-wide role
+    with an explicit Netherlands exclusion still fails the independent NL gate.
+    Use employer page evidence before claiming an eligible application.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return "unknown"
+    location = value.strip()
+    if _EXCLUDED_EUROPE.search(location):
+        return "europe_excluded"
+    if _EUROPE_REGION.search(location) or re.search(
+        r"\\b(?:worldwide|globally|anywhere)\\b", location, re.I
+    ):
+        if _EXCLUDED_NL.search(location):
+            return "europe_with_nl_exclusion"
+        return "europe_wide_claim"
+    if _EUROPE_COUNTRY.search(location):
+        return "specific_european_country"
+    if _BLOCKED_REGIONS.search(location):
+        return "outside_europe_only_or_restricted"
+    return "unknown"
+
+
 def discovery_region_conflict(row: dict[str, Any], *, include_ats: bool = False) -> str | None:
     """Negative discovery evidence only; never a verified geographic pass.
 
