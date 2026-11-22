@@ -84,6 +84,57 @@ class NewATSProbeTests(unittest.TestCase):
             provider="jobylon-ats", account="8471",
         ))
 
+    def test_talentlyft_specific_tenant_and_exact_role_path(self):
+        role = "https://addiko-ag.talentlyft.com/jobs/wordpress-developer-7b"
+        self.assertEqual(resolve_ats_url(role)["provider"], "talentlyft-ats")
+        self.assertEqual(resolve_ats_url(role)["account"], "addiko-ag")
+        self.assertTrue(_trusted_tenant_url(
+            role, provider="talentlyft-ats", account="addiko-ag",
+        ))
+        self.assertTrue(_trusted_tenant_url(
+            "https://bornfight.talentlyft.com/swen/jobs/swen-open-application-eea",
+            provider="talentlyft-ats", account="bornfight",
+        ))
+        for url in (
+            "https://addiko-ag.talentlyft.com/",
+            "https://addiko-ag.talentlyft.com/jobs",
+            "https://addiko-ag.talentlyft.com/our-team",
+            "https://addiko-ag.talentlyft.com/jobs/wordpress-developer-7b/apply",
+            "https://addiko-ag.talentlyft.com/jobs/wordpress-developer-7b?job=other",
+            "https://addiko-ag.talentlyft.com/jobs/wordpress-developer-7b%2fapply",
+            "https://addiko-ag.talentlyft.com@evil.test/jobs/wordpress-developer-7b",
+            "http://addiko-ag.talentlyft.com/jobs/wordpress-developer-7b",
+            "https://other.talentlyft.com/jobs/wordpress-developer-7b",
+            "https://addiko-ag.talentlyft.com/jobs/../jobs/wordpress-developer-7b",
+        ):
+            with self.subTest(url=url):
+                self.assertFalse(_trusted_tenant_url(
+                    url, provider="talentlyft-ats", account="addiko-ag",
+                ))
+
+    @patch("vacature_ingestion.official_page._fetch_html")
+    def test_talentlyft_job_requires_embedded_candidate_form(self, fetch):
+        role = "https://addiko-ag.talentlyft.com/jobs/wordpress-developer-7b"
+        html = ROLE_HTML.replace("</body>", FORM.replace(
+            "<html lang='en'>", "").replace("</html>", "") + "</body>")
+        fetch.return_value = (200, html)
+        row = candidate("talentlyft-ats", "talentlyft-ats:addiko-ag", role, role)
+        verified = fetch_official_page_evidence(row, active_ids={"talentlyft-ats"}, today=TODAY)
+        self.assertTrue(verified["application_form_detected"])
+        self.assertEqual(verified["apply_http_status"], 200)
+        self.assertEqual(verified["status"], "matching_first_party_jobposting")
+        fetch.assert_called_once_with(role)
+        missing = fetch_official_page_evidence(
+            {**row, "canonical_url": role, "apply_url": role},
+            active_ids={"talentlyft-ats"}, today=TODAY,
+        )
+        self.assertTrue(missing["application_form_detected"])
+        # A schema-only page without a visible role never verifies employer.
+        fetch.return_value = (200, ROLE_HTML.replace(
+            "<h1>WordPress Developer</h1>", "<h1>Different Job</h1>"))
+        mismatch = fetch_official_page_evidence(row, active_ids={"talentlyft-ats"}, today=TODAY)
+        self.assertNotEqual(mismatch["status"], "matching_first_party_jobposting")
+
     @patch("vacature_ingestion.official_page._fetch_html")
     def test_recruitee_embedded_role_form_requires_candidate_fields(self, fetch):
         form = FORM.replace("<html lang='en'>", "").replace("</html>", "")
