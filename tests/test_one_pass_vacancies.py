@@ -268,6 +268,30 @@ class OnePassTests(unittest.TestCase):
         self.assertEqual(len(rows), 0)
         self.assertEqual(c["possible_prior_match"], 1)
 
+    def test_google_navigation_urls_never_reach_review_or_specialist_queue(self):
+        from scripts.specialist_handoff import public_specialist_handoff
+
+        # Regression for the three generic Google links from a real live run.
+        redirect_urls = (
+            "https://www.google.com/goto",
+            "https://www.google.com/url?url=https://jobs.lever.co/example/42",
+            "https://www.google.com/aclk?adurl=https://jobs.lever.co/example/42",
+        )
+        discovery = [observation(url, source_type="discovery",
+                                 source_id="google-jobs", employer=None)
+                     for url in redirect_urls]
+        real_role = observation("https://jobs.lever.co/new-team/new-web-role",
+                                title="Web Developer", source_id="lever",
+                                employer="New Team")
+        review, counts = screen_review_candidates(
+            discovery + [real_role], tables(), policy_from_config(CONFIG),
+            today=date(2026, 11, 23), limit=5)
+        expected = ["https://jobs.lever.co/new-team/new-web-role"]
+        self.assertEqual(counts["unsafe_link"], 3)
+        self.assertEqual([row["official_role_candidate_url"] for row in review], expected)
+        self.assertEqual([row["official_role_candidate_url"] for row in
+                          public_specialist_handoff(review)["queue"]], expected)
+
     def test_hard_mismatches_and_google_unknowns(self):
         items = [
             observation("https://jobs.ashbyhq.com/acme/closed", remote=False),
