@@ -108,7 +108,8 @@ class RecruiteeAdapter(Adapter):
     complete_snapshot = False
 
     def fetch(self, client: Any, spec: SourceSpec) -> list[dict[str, Any]]:
-        if (spec.source_id != "recruitee" or not _TENANT.fullmatch(spec.account)
+        if (spec.source_id != "recruitee" or spec.source_type != "ats"
+                or not _TENANT.fullmatch(spec.account)
                 or spec.endpoint is not None or not isinstance(spec.options, dict)
                 or set(spec.options) - {"authorized_careers_host", "registry_source_id"}):
             raise ValueError("Recruitee needs approved tenant slug, no endpoint override")
