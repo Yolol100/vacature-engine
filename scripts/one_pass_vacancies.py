@@ -783,7 +783,7 @@ def screen_review_candidates(observations: list[dict[str, Any]],
         # keywords match. Preserve actual careers/job detail URLs.
         article_path = urlsplit(url).path.casefold()
         if (row.get("source_type") in {"discovery", "search"}
-                and re.match(r"^(?:top|best|de beste|beste)\\b", title.casefold())
+                and re.match(r"^(?:top|best|de beste|beste)\b", title.casefold())
                 and re.search(r"/(?:blog|articles|guides|resources|e-commerce)/", article_path)
                 and not re.search(r"/(?:jobs?|careers?|vacatur(?:e|es))/", article_path)):
             counted["non_job_page"] += 1
