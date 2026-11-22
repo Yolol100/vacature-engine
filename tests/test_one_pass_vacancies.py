@@ -17,7 +17,8 @@ from scripts.one_pass_vacancies import (
     _official_page_exclusion, _missing_ranking_evidence,
     _previous_index, _history_url_keys,
     RegisterPreflightError, google_free_gate, live_policy, load_register, parse_table,
-    plan_free_source_batches, run_once, screen_review_candidates, select_free_specs,
+    evaluate_observations, plan_free_source_batches, run_once, screen_review_candidates,
+    select_free_specs,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -625,6 +626,115 @@ class OnePassTests(unittest.TestCase):
         self.assertIn("employer_authorized_application_language", missing)
         self.assertIn("verified_core_duties_and_score_anchors", missing)
         self.assertIn("employer_required_work_languages", missing)
+
+    def test_discovery_ats_page_probe_is_bounded_cached_and_not_ranked(self):
+        t = tables()
+        row = observation(
+            "https://jobs.ashbyhq.com/acme/new-role",
+            title="WordPress Designer", source_type="discovery",
+            source_id="google-jobs", apply_url="https://jobs.ashbyhq.com/acme/new-role/apply",
+        )
+        policy = policy_from_config(CONFIG)
+        config = dict(CONFIG)
+        probes = {}
+        page_cache = {}
+        attempted = {
+            "status": "first_party_page_probed_unverified_identity",
+            "attempted": True, "official_role_url": row["canonical_url"],
+            "first_party_role_match": True, "applicant_locations": ["European Union"],
+            "employer_verified": False, "job_http_status": 200,
+            "apply_http_status": 200, "application_form_detected": True,
+        }
+        with patch("scripts.one_pass_vacancies.probe_discovery_official_ats_link",
+                   return_value=attempted) as probe:
+            first = evaluate_observations(
+                [row], t, config, policy, today=date(2026, 10, 19),
+                assessments={}, page_cache=page_cache, probe_cache=probes,
+            )
+            second = evaluate_observations(
+                [row], t, config, policy, today=date(2026, 10, 19),
+                assessments={}, page_cache=page_cache, probe_cache=probes,
+            )
+        probe.assert_called_once()
+        self.assertEqual(first["official_pages_checked"], 1)
+        self.assertEqual(second["discovery_ats_probes"], 1)
+        self.assertEqual(first["final_recommendations"], [])
+        self.assertEqual(first["review_count"], 1)
+        candidate = first["review_candidates"][0]
+        self.assertEqual(candidate["europe_official_scope"], "europe_wide_claim")
+        self.assertEqual(candidate["netherlands_official_scope"], "allowed")
+        self.assertFalse(candidate["automatic_official_probe"]["employer_verified"])
+        self.assertIn("independent_employer_identity_and_specialist_assessment",
+                      candidate["still_to_verify"])
+
+    def test_editorial_wordpress_article_cannot_enter_vacancy_review(self):
+        findings = [
+            observation(
+                "https://seahawkmedia.com/nl/e-commerce/e-commerce-websites-aangedreven-door-wordpress-woocommerce",
+                title="Top e-commerce websites aangedreven door WordPress & WooCommerce",
+                source_type="discovery", source_id="google-jobs", employer=None,
+            ),
+            observation(
+                "https://example.org/careers/jobs/top-wordpress-developer",
+                title="Top WordPress Developer", source_type="discovery",
+                source_id="google-jobs", employer=None,
+            ),
+        ]
+        rows, counts = screen_review_candidates(
+            findings, tables(), policy_from_config(CONFIG),
+            today=date(2026, 11, 22),
+        )
+        self.assertEqual(counts["non_job_page"], 1)
+        self.assertEqual(len(rows), 1)
+        self.assertIn("top-wordpress-developer",
+                      rows[0]["official_role_candidate_url"])
+
+    def test_discovery_official_probes_hard_stop_at_page_budget(self):
+        t = tables()
+        observations = [
+            observation(
+                "https://jobs.lever.co/new-team/job-" + str(i),
+                title="WordPress Designer " + str(i),
+                source_type="discovery", source_id="google-jobs",
+                employer="New Team",
+            )
+            for i in range(12)
+        ]
+        with patch("scripts.one_pass_vacancies.probe_discovery_official_ats_link",
+                   return_value={"status": "first_party_page_probed_unverified_identity",
+                                 "attempted": True, "first_party_role_match": False}) as probe:
+            result = evaluate_observations(
+                observations, t, dict(CONFIG), policy_from_config(CONFIG),
+                today=date(2026, 10, 19), assessments={}, page_cache={},
+            )
+        self.assertEqual(probe.call_count, 10)
+        self.assertEqual(result["discovery_ats_probes"], 10)
+        self.assertEqual(result["official_pages_checked"], 10)
+        self.assertEqual(result["review_count"], 12)
+        self.assertEqual(sum(
+            item["automatic_official_probe"].get("status") == "official_page_budget_reached"
+            for item in result["review_candidates"]
+        ), 2)
+        self.assertEqual(result["final_recommendations"], [])
+
+    def test_unrelated_discovery_pages_remain_unverified_without_ats_requests(self):
+        t = tables()
+        row = observation(
+            "https://himalayas.app/companies/acme/jobs/wordpress-developer",
+            title="WordPress Designer", source_type="discovery_api",
+            source_id="himalayas", apply_url=None, location="Remote",
+        )
+        with patch("scripts.one_pass_vacancies.probe_discovery_official_ats_link",
+                   return_value={"status": "no_approved_exact_ats_role_link",
+                                 "attempted": False}) as probe:
+            result = evaluate_observations(
+                [row], t, dict(CONFIG), policy_from_config(CONFIG),
+                today=date(2026, 10, 19), assessments={}, page_cache={},
+            )
+        probe.assert_called_once()
+        self.assertEqual(result["official_pages_checked"], 0)
+        self.assertFalse(result["final_recommendations"])
+        self.assertEqual(result["review_candidates"][0]["europe_official_scope"], "unknown")
 
     def test_missing_key_and_quota_fallback(self):
         s = SourceSpec("google-jobs", "discovery", "serpapi_google", "worldwide",

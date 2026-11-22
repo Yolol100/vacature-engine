@@ -18,6 +18,7 @@ from typing import Any
 
 from vacature_engine.observations import is_role_specific_vacancy_url
 from vacature_engine.structured import jobposting_signals
+from .ats_resolver import resolve_ats_url
 
 _STATIC_ATS_HOSTS = {
     "ashby": {"jobs.ashbyhq.com"},
@@ -26,7 +27,9 @@ _STATIC_ATS_HOSTS = {
     "lever": {"jobs.lever.co", "jobs.eu.lever.co"},
     "workable": {"apply.workable.com"},
 }
-_LIMIT = 256 * 1024
+# Modern first-party ATS pages can exceed 512 KiB (Lever observed 730,110 bytes).
+# Keep a strict 1 MiB response cap; no redirects or arbitrary hosts allowed.
+_LIMIT = 1024 * 1024
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -326,4 +329,99 @@ def fetch_official_page_evidence(row: dict[str, Any], *,
         report["application_form_detected"] = parser.application_form_with_candidate_fields
         report["application_visible_text"] = " ".join(" ".join(parser._visible).split())
         report["application_html_sha256"] = hashlib.sha256(apply_body.encode("utf-8")).hexdigest()
+    return report
+
+
+def probe_discovery_official_ats_link(row: dict[str, Any], *,
+                                      active_ids: set[str], today: date) -> dict[str, Any]:
+    """Bounded first-party read for an ATS link found via Google or a board.
+
+    Discovery remains discovery: even a successful first-party HTTP/JSON-LD
+    probe DOES NOT grant official employer ownership or candidate-fit status.
+    Never fetch arbitrary board URLs, accept ATS tenant roots or follow redirects.
+    Only an already-active provider and a role-specific allowlisted ATS host
+    may be queried. No candidate data is transmitted.
+    """
+    report: dict[str, Any] = {
+        "status": "no_approved_exact_ats_role_link",
+        "official_role_url": None,
+        "official_apply_url": None,
+        "checked_on": today.isoformat(),
+        "attempted": False,
+        "job_http_status": None,
+        "apply_http_status": None,
+        "application_form_detected": False,
+        "first_party_role_match": False,
+        "original_publication_date": None,
+        "remote_from_first_party": None,
+        "applicant_locations": None,
+        "employer_verified": False,
+    }
+    for field in ("canonical_url", "url", "apply_url"):
+        link = row.get(field)
+        resolved = resolve_ats_url(link) if isinstance(link, str) else None
+        if not resolved or resolved["provider"] not in active_ids:
+            continue
+        provider, account = resolved["provider"], resolved["account"]
+        if not _trusted_tenant_url(link, provider=provider, account=account):
+            continue
+        # Only a same-role ATS application suffix may be stripped. The
+        # official role page is not inferred from a generic careers root.
+        split = urlsplit(link)
+        role_url = link
+        if split.path.rstrip("/").casefold().endswith(("/apply", "/application")):
+            suffix = split.path.rstrip("/").rsplit("/", 1)[-1]
+            role_url = link[:-(len(suffix) + 1)]
+        if not _trusted_tenant_url(role_url, provider=provider, account=account):
+            continue
+        # A synthetic, allowlisted read context is NOT a trusted source
+        # observation. The returned probe is kept distinct from ranking.
+        # An explicit apply link is usable only for this exact role.
+        apply_url = row.get("apply_url")
+        if not (_trusted_tenant_url(apply_url, provider=provider, account=account)
+                and urlsplit(apply_url).path.rstrip("/") in {
+                    urlsplit(role_url).path.rstrip("/"),
+                    urlsplit(role_url).path.rstrip("/") + "/apply",
+                    urlsplit(role_url).path.rstrip("/") + "/application",
+                }):
+            apply_url = role_url
+            # Lever has a known, exact per-vacancy /apply endpoint; probe it
+            # independently even when the discovered link omits apply_url.
+            if provider == "lever":
+                parts = urlsplit(role_url)
+                apply_url = parts._replace(
+                    path=parts.path.rstrip("/") + "/apply",
+                    query="", fragment="",
+                ).geturl()
+        probe_row = {
+            "source_type": "ats", "source_id": provider,
+            "source_instance": provider + ":" + account,
+            "source_metadata": {"provider": provider},
+            "canonical_url": role_url, "apply_url": apply_url,
+            "title": row.get("title"),
+            "employer": row.get("employer"),
+        }
+        page = fetch_official_page_evidence(
+            probe_row, active_ids=active_ids, today=today,
+        )
+        structured = page.get("structured")
+        info = structured if isinstance(structured, dict) else {}
+        report.update({
+            "status": "first_party_page_probed_unverified_identity",
+            "official_role_url": role_url,
+            "official_apply_url": (
+                apply_url if page.get("apply_http_status") == 200
+                and page.get("application_form_detected") is True else None
+            ),
+            "attempted": page.get("job_http_status") is not None,
+            "job_http_status": page.get("job_http_status"),
+            "apply_http_status": page.get("apply_http_status"),
+            "application_form_detected": page.get("application_form_detected") is True,
+            "first_party_role_match": page.get("status") == "matching_first_party_jobposting",
+            "original_publication_date": info.get("date_posted") if
+                info.get("date_posted_valid") is True else None,
+            "remote_from_first_party": info.get("remote_signal"),
+            "applicant_locations": info.get("applicant_locations"),
+        })
+        return report
     return report

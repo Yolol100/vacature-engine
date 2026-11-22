@@ -32,9 +32,13 @@ from vacature_ingestion.registry_filter import (
 )
 from vacature_ingestion.runner import IngestionRunner, SourceRunResult
 from vacature_ingestion.official_review import (
-    assess_official_observation, discovery_region_conflict, geography_signal, rank_fully_verified,
+    assess_official_observation, discovery_region_conflict, europe_work_scope,
+    geography_signal, rank_fully_verified,
 )
-from vacature_ingestion.official_page import fetch_official_page_evidence, verified_source_account
+from vacature_ingestion.official_page import (
+    fetch_official_page_evidence, probe_discovery_official_ats_link,
+    verified_source_account,
+)
 from vacature_ingestion.requirement_match import compare_requirements, compare_requirement_dimensions
 from vacature_ingestion.final_review import (
     assessment_context, automated_ranking_blockers, validate_assessment,
@@ -774,6 +778,16 @@ def screen_review_candidates(observations: list[dict[str, Any]],
             counted["possible_prior_match"] += 1
             # A different URL may be the user's previously applied role.
             continue
+        # Google can return topical articles that mention WordPress and jobs.
+        # A clearly editorial top/best/list article is not a role, even when
+        # keywords match. Preserve actual careers/job detail URLs.
+        article_path = urlsplit(url).path.casefold()
+        if (row.get("source_type") in {"discovery", "search"}
+                and re.match(r"^(?:top|best|de beste|beste)\b", title.casefold())
+                and re.search(r"/(?:blog|articles|guides|resources|e-commerce)/", article_path)
+                and not re.search(r"/(?:jobs?|careers?|vacatur(?:e|es))/", article_path)):
+            counted["non_job_page"] += 1
+            continue
         hints = _role_hints(row, policy)
         if not hints:
             counted["off_target"] += 1
@@ -838,6 +852,7 @@ def screen_review_candidates(observations: list[dict[str, Any]],
             "official_role_candidate_url": url,
             "source_types": row.get("source_types") or [row.get("source_type")],
             "role_family_hints": hints,
+            "europe_discovery_scope": europe_work_scope(row.get("location")),
             "official_checks": verified_signals,
             "technical_requirement_review": requirement_review,
             "requirement_dimensions": requirement_dimensions,
@@ -909,8 +924,11 @@ def evaluate_observations(observations: list[dict[str, Any]],
                           tables: dict[str, list[dict[str, str]]],
                           config: dict[str, str], policy: VacancyPolicy, *, today: date,
                           assessments: dict[str, dict[str, Any]],
-                          page_cache: dict[str, dict[str, Any]]) -> dict[str, Any]:
+                          page_cache: dict[str, dict[str, Any]],
+                          probe_cache: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
     """Verify every eligible candidate up to live bounded on-demand budgets."""
+    if probe_cache is None:
+        probe_cache = {}
     exhaustive = config.get("vacancy_search_mode") == "exhaustive_all_active_sources"
     default_review = max(20, min(100, policy.max_output_roles * 12))
     review_budget = (_bounded_exhaustive_config(
@@ -936,6 +954,22 @@ def evaluate_observations(observations: list[dict[str, Any]],
         and not _is_nonproduction(row, prefixes)
         and verified_source_account(row, active_ids=active_ids) is not None
     ]
+    # Only active, nonproduction observations may supply an ATS URL to the
+    # independent discovery probe. Never give third-party rows ATS authority.
+    discovery_originals: dict[str, dict[str, Any]] = {}
+    for row in observations:
+        if (not isinstance(row, dict)
+                or row.get("source_id") not in active_ids
+                or _is_nonproduction(row, prefixes)):
+            continue
+        candidate_url = _safe_candidate_url(row.get("canonical_url") or row.get("url"))
+        if candidate_url and (
+            candidate_url not in discovery_originals
+            or (resolve_ats_url(row.get("apply_url")) is not None
+                and resolve_ats_url(discovery_originals[candidate_url].get("apply_url")) is None)
+        ):
+            discovery_originals[candidate_url] = row
+
     originals: dict[str, dict[str, Any]] = {}
     for original in canonicalize_observations(scoped_originals):
         # Scope IDs for clustering, then retain the selected source's actual
@@ -979,6 +1013,38 @@ def evaluate_observations(observations: list[dict[str, Any]],
         original = originals.get(url)
         if (original is None or candidate["official_checks"]["official_role"]
                 != "confirmed_current_public_ats"):
+            # A Google/board hit is NOT official evidence. Nevertheless, if it
+            # provides an exact approved ATS role/apply link, check that link
+            # automatically with bounded first-party GET requests. Report
+            # evidence separately; only verified source observations enter
+            # the guarded ranking/assessment pipeline.
+            if url not in probe_cache:
+                if len(page_cache) + sum(
+                    bool(probe.get("attempted")) for probe in probe_cache.values()
+                ) >= page_budget:
+                    probe_cache[url] = {
+                        "status": "official_page_budget_reached",
+                        "attempted": False, "official_role_url": None,
+                    }
+                else:
+                    probe_cache[url] = probe_discovery_official_ats_link(
+                        discovery_originals.get(url, {}),
+                        active_ids=active_ids, today=today,
+                    )
+            probe = probe_cache[url]
+            candidate["automatic_official_probe"] = probe
+            locations = probe.get("applicant_locations")
+            first_party_location = (
+                ", ".join(locations) if probe.get("first_party_role_match")
+                and isinstance(locations, list)
+                and all(isinstance(x, str) for x in locations) else ""
+            )
+            candidate["europe_official_scope"] = europe_work_scope(first_party_location)
+            candidate["netherlands_official_scope"] = geography_signal(first_party_location)
+            if probe.get("first_party_role_match"):
+                candidate["still_to_verify"].append(
+                    "independent_employer_identity_and_specialist_assessment"
+                )
             pending.append(candidate)
             continue
         if url not in page_cache:
@@ -991,6 +1057,21 @@ def evaluate_observations(observations: list[dict[str, Any]],
             )
         page = page_cache[url]
         candidate["official_page_status"] = page["status"]
+        candidate["official_job_http_status"] = page.get("job_http_status")
+        candidate["official_apply_http_status"] = page.get("apply_http_status")
+        candidate["official_role_url"] = url
+        candidate["official_apply_url"] = (
+            (original.get("apply_url") or url)
+            if page.get("apply_http_status") == 200
+            and page.get("application_form_detected") is True else None
+        )
+        locations = (page.get("structured") or {}).get("applicant_locations")
+        first_party_location = (
+            ", ".join(locations) if isinstance(locations, list)
+            and all(isinstance(x, str) for x in locations) else ""
+        )
+        candidate["europe_official_scope"] = europe_work_scope(first_party_location)
+        candidate["netherlands_official_scope"] = geography_signal(first_party_location)
         candidate["official_page_language"] = page["page_language"]
         candidate["application_language"] = page["application_language"]
         candidate["application_page_language"] = page.get("application_page_language")
@@ -1034,7 +1115,12 @@ def evaluate_observations(observations: list[dict[str, Any]],
         item["score_breakdown"]["recency"] = item["score"] - sum(item["score_breakdown"].values())
     return {
         "raw_observations": len(observations), "review_count": len(pending),
-        "official_pages_checked": len(page_cache),
+        "official_pages_checked": len(page_cache) + sum(
+            bool(probe.get("attempted")) for probe in probe_cache.values()
+        ),
+        "discovery_ats_probes": sum(
+            bool(probe.get("attempted")) for probe in probe_cache.values()
+        ),
         "official_page_budget": page_budget,
         "review_candidate_budget": review_budget,
         "review_candidates_over_budget": counts["review_limit_exceeded"],
@@ -1149,12 +1235,14 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
             ),
         }
     page_cache: dict[str, dict[str, Any]] = {}
+    probe_cache: dict[str, dict[str, Any]] = {}
     landing_attempts: list[dict[str, Any]] = []
     landing_observations: list[dict[str, Any]] = []
     def evaluate(items):
         return evaluate_observations(
             items, tables, config, policy, today=today,
             assessments=assessments, page_cache=page_cache,
+            probe_cache=probe_cache,
         )
     with tempfile.TemporaryDirectory() as temp:
         runner = IngestionRunner(Path(temp) / "observations.sqlite3")
