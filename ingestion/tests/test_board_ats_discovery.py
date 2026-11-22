@@ -13,7 +13,7 @@ from vacature_ingestion.official_page import probe_discovery_official_ats_link
 
 TODAY = date(2026, 11, 23)
 ATS = "https://jobs.lever.co/acme/role-123"
-BOARD = "https://himalayas.app/companies/acme/jobs/wordpress-developer"
+BOARD = "https://remotejobs.org/remote-jobs/wordpress-developer"
 HTML = (
     '<html lang="en"><script type="application/ld+json">'
     '{"@type":"JobPosting","title":"WordPress Developer",'
@@ -29,7 +29,7 @@ FORM = (
 )
 
 
-def discovery(url: str = BOARD, sid: str = "himalayas") -> dict:
+def discovery(url: str = BOARD, sid: str = "remotejobs-org") -> dict:
     return {
         "canonical_url": url, "source_id": sid, "source_type": "discovery_api",
         "title": "WordPress Developer", "employer": "Acme", "apply_url": url,
@@ -40,7 +40,7 @@ class BoardATSDiscoveryTests(unittest.TestCase):
     def test_unique_known_ats_link_from_exact_board_role(self):
         fetched = Mock(return_value=(200, '<a href="' + ATS + '">Apply</a>'))
         result = resolve_board_role_link(
-            discovery(), active_ids={"himalayas", "lever"}, fetch_html=fetched,
+            discovery(), active_ids={"remotejobs-org", "lever"}, fetch_html=fetched,
         )
         self.assertEqual(result["official_role_url"], ATS)
         self.assertEqual(result["board_resolution_status"], "single_exact_ats_link_unverified")
@@ -51,7 +51,7 @@ class BoardATSDiscoveryTests(unittest.TestCase):
         google_row = discovery(BOARD, "google-jobs")
         fetch = Mock(return_value=(200, '<a href="' + ATS + '">Apply</a>'))
         enabled = resolve_board_role_link(
-            google_row, active_ids={"google-jobs", "himalayas", "lever"},
+            google_row, active_ids={"google-jobs", "remotejobs-org", "lever"},
             fetch_html=fetch,
         )
         self.assertEqual(enabled["official_role_url"], ATS)
@@ -72,7 +72,7 @@ class BoardATSDiscoveryTests(unittest.TestCase):
             (200, FORM),
         ]
         result = probe_discovery_official_ats_link(
-            discovery(), active_ids={"himalayas", "lever"}, today=TODAY,
+            discovery(), active_ids={"remotejobs-org", "lever"}, today=TODAY,
         )
         self.assertEqual(fetch.call_count, 3)
         self.assertEqual([item.args[0] for item in fetch.call_args_list],
@@ -98,7 +98,7 @@ class BoardATSDiscoveryTests(unittest.TestCase):
             (200, FORM),
         ]
         result = probe_discovery_official_ats_link(
-            discovery(), active_ids={"himalayas", "lever"}, today=TODAY,
+            discovery(), active_ids={"remotejobs-org", "lever"}, today=TODAY,
         )
         self.assertFalse(result["first_party_role_match"])
         self.assertFalse(result["employer_verified"])
@@ -110,7 +110,7 @@ class BoardATSDiscoveryTests(unittest.TestCase):
                  '<a href="https://jobs.lever.co/acme/another-role">Other</a>',
         )
         result = probe_discovery_official_ats_link(
-            discovery(), active_ids={"himalayas", "lever"}, today=TODAY,
+            discovery(), active_ids={"remotejobs-org", "lever"}, today=TODAY,
         )
         self.assertTrue(result["board_page_checked"])
         self.assertEqual(result["board_resolution_status"], "ambiguous_official_role_links")
@@ -127,7 +127,7 @@ class BoardATSDiscoveryTests(unittest.TestCase):
                  '<a href="' + ATS + '">Official</a>',
         )
         result = probe_discovery_official_ats_link(
-            discovery(), active_ids={"himalayas"}, today=TODAY,
+            discovery(), active_ids={"remotejobs-org"}, today=TODAY,
         )
         self.assertEqual(result["board_resolution_status"], "no_exact_approved_ats_link")
         self.assertFalse(result["first_party_role_match"])
@@ -136,17 +136,17 @@ class BoardATSDiscoveryTests(unittest.TestCase):
     @patch("vacature_ingestion.official_page._fetch_html")
     def test_only_exact_approved_board_source_can_be_opened(self, fetch):
         cases = [
-            discovery("https://himalayas.app/companies/acme", "himalayas"),
+            discovery("https://himalayas.app/companies/acme", "remotejobs-org"),
             discovery("https://evil.example/companies/acme/jobs/wordpress-developer"),
             discovery("http://himalayas.app/companies/acme/jobs/wordpress-developer"),
             discovery("https://himalayas.app.evil.example/companies/acme/jobs/test"),
             discovery(BOARD, "retired-source"),
-            discovery("https://remotejobs.org/remote-jobs/acme-wordpress", "himalayas"),
+            discovery("https://himalayas.app/companies/acme/jobs/wordpress-developer", "remotejobs-org"),
         ]
         for row in cases:
             with self.subTest(row=row):
                 result = probe_discovery_official_ats_link(
-                    row, active_ids={"himalayas", "lever"}, today=TODAY,
+                    row, active_ids={"remotejobs-org", "lever"}, today=TODAY,
                 )
                 self.assertFalse(result["board_page_checked"])
         result = probe_discovery_official_ats_link(
@@ -158,7 +158,7 @@ class BoardATSDiscoveryTests(unittest.TestCase):
     @patch("vacature_ingestion.official_page._fetch_html", return_value=(403, None))
     def test_board_unavailable_is_unknown_not_closed(self, fetch):
         result = probe_discovery_official_ats_link(
-            discovery(), active_ids={"himalayas", "lever"}, today=TODAY,
+            discovery(), active_ids={"remotejobs-org", "lever"}, today=TODAY,
         )
         self.assertTrue(result["attempted"])
         self.assertEqual(result["board_http_status"], 403)
@@ -182,7 +182,7 @@ class BoardATSDiscoveryTests(unittest.TestCase):
     def test_application_suffix_and_detail_url_are_one_identity(self):
         html = '<a href="' + ATS + '">Role</a><a href="' + ATS + '/apply">Apply</a>'
         result = resolve_board_role_link(
-            discovery(), active_ids={"himalayas", "lever"},
+            discovery(), active_ids={"remotejobs-org", "lever"},
             fetch_html=Mock(return_value=(200, html)),
         )
         self.assertEqual(result["official_role_url"], ATS)
