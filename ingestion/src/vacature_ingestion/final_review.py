@@ -146,7 +146,12 @@ def _has_substantial_required_travel(page: dict[str, Any]) -> bool:
 # clients, benefits and audience mentions are NOT residence requirements.
 _FOREIGN_RESIDENCY_REGION = (
     r"(?:north\s+america|united\s+states|u\.s\.a?\.?|usa|canada|"
-    r"australia|india|brazil|mexico|philippines|south\s+africa)"
+    r"australia|india|brazil|mexico|philippines|south\s+africa|"
+    r"germany|deutschland|france|frankrijk|spain|spanje|italy|italia|"
+    r"poland|polen|portugal|austria|belgium|belgie|sweden|denmark|"
+    r"norway|finland|ireland|united\s+kingdom|uk|switzerland|"
+    r"czechia|croatia|hungary|romania|greece|bulgaria|slovakia|"
+    r"slovenia|estonia|latvia|lithuania|luxembourg|malta|iceland)"
 )
 _EXCLUSIVE_FOREIGN_RESIDENCY = re.compile(
     r"\b(?:only|exclusively)\s+"
@@ -169,13 +174,47 @@ _REQUIRED_FOREIGN_RESIDENCY = re.compile(
 )
 
 
+# A broad EU/Europe location tag is not proof of NL hiring if the *visible,
+# exact official role* explicitly requires living in one foreign country.
+# A workplace/office or customer mention is not a residency requirement.
+_ONLY_FOREIGN_RESIDENCY = re.compile(
+    r"\b(?:only|exclusively)\s+(?:candidates?|applicants?|employees?|people)\s+"
+    r"(?:based|located|residing|living)\s+(?:in\s+)?(?:the\s+)?"
+    + _FOREIGN_RESIDENCY_REGION + r"\b",
+    re.IGNORECASE,
+)
+_MUST_RESIDE_FOREIGN = re.compile(
+    r"\b(?:candidates?|applicants?|employees?)\s+must\s+"
+    r"(?:currently\s+)?reside\s+in\s+(?:the\s+)?"
+    + _FOREIGN_RESIDENCY_REGION + r"\b",
+    re.IGNORECASE,
+)
+_OFFICIAL_NL_APPLICANT_EXCLUSION = re.compile(
+    r"\b(?:no\s+(?:applicants?|candidates?|applications?)\s+(?:from|in)|"
+    r"(?:we\s+)?(?:do\s+not|don't)\s+(?:accept|hire)\s+"
+    r"(?:applicants?|candidates?|applications?)\s+(?:from|in)|"
+    r"not\s+(?:hiring|accepting)\s+(?:(?:applicants?|candidates?)\s+)?(?:from|in)|"
+    r"not\s+available\s+to\s+(?:candidates?|applicants?)\s+in|"
+    r"except|excluding)\s+(?:the\s+)?(?:netherlands|nederland|nl)\b",
+    re.IGNORECASE,
+)
+
+
 def _has_exclusive_non_nl_residency(page: dict[str, Any]) -> bool:
     visible = page.get("visible_text")
     return isinstance(visible, str) and any(
         pattern.search(visible[:25_000]) is not None
         for pattern in (_EXCLUSIVE_FOREIGN_RESIDENCY,
-                        _REQUIRED_FOREIGN_RESIDENCY)
+                        _REQUIRED_FOREIGN_RESIDENCY,
+                        _ONLY_FOREIGN_RESIDENCY,
+                        _MUST_RESIDE_FOREIGN)
     )
+
+
+def _has_explicit_nl_applicant_exclusion(page: dict[str, Any]) -> bool:
+    visible = page.get("visible_text")
+    return (isinstance(visible, str) and
+            _OFFICIAL_NL_APPLICANT_EXCLUSION.search(visible[:25_000]) is not None)
 
 
 def automated_ranking_blockers(candidate: dict[str, Any], page: dict[str, Any],
@@ -210,6 +249,9 @@ def automated_ranking_blockers(candidate: dict[str, Any], page: dict[str, Any],
     if (page.get("status") == "matching_first_party_jobposting"
             and _has_exclusive_non_nl_residency(page)):
         missing.append("exclusive_non_nl_residence_on_official_page")
+    if (page.get("status") == "matching_first_party_jobposting"
+            and _has_explicit_nl_applicant_exclusion(page)):
+        missing.append("explicit_nl_applicant_exclusion_on_official_page")
     locations = info.get("applicant_locations")
     if (checks.get("netherlands") != "allowed" or not isinstance(locations, list)
             or not all(isinstance(x, str) for x in locations)

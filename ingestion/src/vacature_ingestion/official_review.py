@@ -22,11 +22,11 @@ _CORE_TERMS: dict[str, tuple[str, ...]] = {
     "ai_workflow_automation": ("workflow automation", "ai automation", "automation engineer",
                                "ai agents", "ai agent", "n8n", "orchestration"),
 }
-_NL_RE = re.compile(r"\b(?:netherlands|nederland|european union|europe|e\.u\.|eu|worldwide|globally|anywhere)\b", re.I)
+_NL_RE = re.compile(r"\b(?:netherlands|nederland|nl|european union|european economic area|eea|europe|e\.u\.|eu|worldwide|globally|anywhere)\b", re.I)
 _EXCLUDED_NL = re.compile(
     r"\b(?:excluding|excluded|except|not available in|not hiring (?:in|from)|"
     r"no applicants from|cannot work from|outside)\s+(?:the\s+)?"
-    r"(?:netherlands|nederland|european union|europe|e\.u\.|eu)\b",
+    r"(?:netherlands|nederland|nl|european union|european economic area|eea|europe|e\.u\.|eu)\b",
     re.I,
 )
 _BLOCKED_REGIONS = re.compile(
