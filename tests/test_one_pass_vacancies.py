@@ -667,6 +667,19 @@ class OnePassTests(unittest.TestCase):
         self.assertIn("independent_employer_identity_and_specialist_assessment",
                       candidate["still_to_verify"])
 
+    def test_google_indeed_search_page_is_not_an_exact_job(self):
+        row = observation(
+            "https://www.indeed.com/q-wordpress-specialist-l-remote-jobs.html",
+            title="Wordpress specialist jobs in Remote",
+            employer=None, source_type="discovery", source_id="google-jobs",
+        )
+        reviews, counts = screen_review_candidates(
+            [row], tables(), policy_from_config(CONFIG),
+            today=date(2026, 11, 23),
+        )
+        self.assertEqual(reviews, [])
+        self.assertEqual(counts["non_job_page"], 1)
+
     def test_editorial_wordpress_article_cannot_enter_vacancy_review(self):
         findings = [
             observation(
