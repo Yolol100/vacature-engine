@@ -1131,6 +1131,10 @@ def evaluate_observations(observations: list[dict[str, Any]],
             probe.get("board_page_checked") is True
             for probe in probe_cache.values()
         ),
+        "board_api_checks": sum(
+            probe.get("board_api_checked") is True
+            for probe in probe_cache.values()
+        ),
         "official_page_budget": page_budget,
         "review_candidate_budget": review_budget,
         "review_candidates_over_budget": counts["review_limit_exceeded"],
