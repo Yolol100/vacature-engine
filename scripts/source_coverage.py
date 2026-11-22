@@ -194,10 +194,32 @@ def build_source_coverage(
     # Use the free budget for Register-driven X-ray discovery rather than
     # repeatedly running all four older static seeds. Default budget 8:
     # 3 registered public sources, 4 rotating X-ray pairs, 1 legacy seed.
+    # Both live role families need discovery in each bounded manual run.
+    # Earlier WordPress-first terms otherwise crowd out independent website
+    # design/frontend jobs until a later rotated round. Reuse only terms and
+    # domains authorized by the live Register; this is not a suitability gate.
+    active_families = set(_csv(config.get("target_role_families", "")))
+    independent_web_terms = [
+        term for term in terms
+        if "wordpress" not in term.casefold()
+        and term.casefold().startswith((
+            "web ", "website ", "webdesign", "frontend web",
+            "front-end website", "webflow ", "framer ", "shopify storefront",
+            "responsive website", "ui/ux website", "ux/ui website",
+        ))
+    ]
+    reserve_web_query = (
+        {"wordpress_ecosystem", "web_design_development"}.issubset(active_families)
+        and bool(independent_web_terms) and bool(xray_domains) and budget >= 3
+    )
     source_slots = min(len(public), max(1, budget * 3 // 8)) if public and terms else 0
     legacy_slots = min(1, budget - source_slots) if seeds else 0
-    xray_slots = (budget - source_slots - legacy_slots
+    xray_slots = (budget - source_slots - legacy_slots - int(reserve_web_query)
                   if xray_domains and terms else 0)
+    if reserve_web_query:
+        web_term = independent_web_terms[round_index % len(independent_web_terms)]
+        web_host = xray_domains[(round_index // len(independent_web_terms)) % len(xray_domains)]
+        add(f'site:{web_host} "{web_term}" remote', "configured_xray_domain")
     source_pairs = len(public) * len(terms)
     if source_pairs:
         stride = _coprime_step(len(public), source_pairs)
