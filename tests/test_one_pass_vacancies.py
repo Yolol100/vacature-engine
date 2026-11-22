@@ -15,6 +15,7 @@ from vacature_ingestion.models import SourceSpec
 from vacature_ingestion.runner import SourceRunResult
 from scripts.one_pass_vacancies import (
     _official_page_exclusion, _missing_ranking_evidence,
+    _previous_index, _history_url_keys,
     RegisterPreflightError, google_free_gate, live_policy, load_register, parse_table,
     plan_free_source_batches, run_once, screen_review_candidates, select_free_specs,
 )
@@ -164,6 +165,67 @@ class OnePassTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["status"], "unverified_review_only")
         self.assertNotIn("application_status", rows[0])
+
+    def test_five_explicit_skip_feedback_urls_remain_suppressed_without_vacature_rows(self):
+        t = tables()
+        for row in t["Config"]:
+            if row["key"] == "dedupe_previous_statuses":
+                row["value"] += ",not_interested"
+                break
+        rejected = [
+            ("virtual-colleague-woocommerce-web-developer-20261113-user-skip",
+             "WooCommerce Web Developer",
+             "https://dailyremote.com/remote-job/woo-commerce-web-developer-with-graphic-design-skills-5906035",
+             "feedback_text", "Source"),
+            ("builder-studios-webflow-developer-20261119-user-skip",
+             "Webflow Developer",
+             "https://www.thebuilderstudios.com/job-openings/webflow-developer",
+             "notes", "Official URL"),
+            ("kosli-frontend-developer-20261119-user-skip",
+             "Frontend Developer",
+             "https://www.kosli.com/careers/frontend-developer/",
+             "notes", "Official URL"),
+            ("elevenlabs-website-growth-engineer-20261119-user-skip",
+             "Website Growth Engineer",
+             "https://jobs.ashbyhq.com/elevenlabs/71992118-5b37-4a4a-a862-99e82e02916f",
+             "notes", "Official URL"),
+            ("almaviva-uiux-designer-20261119-user-skip",
+             "UI/UX Designer",
+             "https://almavivadebelgique.be/o/uiux-designer-remote-from-eu-deadline-231126",
+             "notes", "Official URL"),
+        ]
+        for vacancy_id, _, url, column, label in rejected:
+            t["Feedback"].append({"vacancy_id": vacancy_id, "state": "not_interested",
+                                  column: f"Explicit user skip. {label}: {url}. Do not show again."})
+        # Different discovery source and a different candidate ID must not
+        # bypass the user's recorded rejection.
+        findings = [observation(url, title=title) for _, title, url, _, _ in rejected]
+        rows, counts = screen_review_candidates(
+            findings, t, policy_from_config(CONFIG), today=date(2026, 11, 22))
+        self.assertEqual(rows, [])
+        self.assertEqual(counts["previously_registered"], 5)
+        historic, _ = _previous_index(t)
+        self.assertNotIn("url:https://jobs.ashbyhq.com/elevenlabs/unrelated-role", historic)
+
+    def test_skip_notes_cannot_block_careers_root_or_unlabeled_link(self):
+        t = tables()
+        for row in t["Config"]:
+            if row["key"] == "dedupe_previous_statuses":
+                row["value"] += ",not_interested"
+        t["Feedback"].extend([
+            {"vacancy_id": "skip-landing", "state": "not_interested",
+             "notes": "Official URL: https://www.thebuilderstudios.com/job-openings/"},
+            {"vacancy_id": "skip-unlabeled", "state": "not_interested",
+             "notes": "https://jobs.ashbyhq.com/elevenlabs/unlabeled-role"},
+            {"vacancy_id": "skip-not-rejected", "state": "seen",
+             "notes": "Official URL: https://jobs.ashbyhq.com/elevenlabs/seen-role"},
+        ])
+        keys, _ = _previous_index(t)
+        for url in ("https://www.thebuilderstudios.com/job-openings/",
+                    "https://jobs.ashbyhq.com/elevenlabs/unlabeled-role",
+                    "https://jobs.ashbyhq.com/elevenlabs/seen-role"):
+            self.assertFalse(_history_url_keys(url) & keys)
+
 
     def test_only_configured_history_statuses_are_blocking(self):
         t = tables()
