@@ -182,6 +182,21 @@ def extract_ats_page_signals(html: str, *, title: str, employer: str, today: dat
             "status": "matching_first_party_jobposting"}
 
 
+def _same_exact_role_application(role_url: str, application_url: str, *,
+                                 provider: str, account: str) -> bool:
+    """Reject a form belonging to a different ATS job, including shared hosts."""
+    job_path = urlsplit(role_url).path.rstrip("/")
+    apply_path = urlsplit(application_url).path.rstrip("/")
+    if apply_path in {job_path, job_path + "/apply", job_path + "/application"}:
+        return True
+    # Jobylon's documented public feed connects these two exact job-ID paths.
+    return (
+        provider == "jobylon-ats"
+        and re.fullmatch(r"/jobs/" + re.escape(account) + r"-[a-z0-9-]+", job_path) is not None
+        and apply_path == "/applications/jobs/" + account + "/create"
+    )
+
+
 def _trusted_tenant_url(url: Any, *, provider: str, account: str) -> bool:
     """An arbitrary Google/board URL cannot become official by hostname alone."""
     if not isinstance(url, str):
@@ -208,6 +223,25 @@ def _trusted_tenant_url(url: Any, *, provider: str, account: str) -> bool:
         host = (parsed.hostname or "").casefold()
         parts = [unquote(p).casefold() for p in parsed.path.split("/") if p]
         tenant = account.casefold()
+        if provider == "recruitee":
+            # No generic tenant/listing pages and no cross-tenant application.
+            # Recruitee's Careers Site API introduces mandatory token auth
+            # in 2027; these are exact public career ROLE pages, not the API.
+            return (host == tenant + ".recruitee.com"
+                    and not parsed.query and not parsed.fragment
+                    and len(parts) in {2, 3}
+                    and parts[0] == "o"
+                    and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,160}", parts[1]) is not None
+                    and (len(parts) == 2 or parts[2] in {"apply", "application"}))
+        if provider == "jobylon-ats":
+            # A numeric job ID is not an employer identity. The employer and
+            # role must still match an exact first-party visible JobPosting.
+            if host != "emp.jobylon.com" or parsed.query or parsed.fragment:
+                return False
+            detail = (len(parts) == 2 and parts[0] == "jobs"
+                      and re.fullmatch(re.escape(tenant) + r"-[a-z0-9][a-z0-9-]{0,160}", parts[1]) is not None)
+            apply = parts == ["applications", "jobs", tenant, "create"]
+            return detail or apply
         if provider == "personio":
             return host in {tenant + ".jobs.personio.com", tenant + ".jobs.personio.de"} and len(parts) >= 2
         if provider == "teamtailor":
@@ -239,6 +273,8 @@ def verified_source_account(row: dict[str, Any], *, active_ids: set[str]) -> tup
             or "company-servebolt" not in active_ids):
         return None
     if not _trusted_tenant_url(row.get("canonical_url"), provider=provider, account=account):
+        return None
+    if provider == "jobylon-ats" and not urlsplit(row["canonical_url"]).path.startswith("/jobs/"):
         return None
     return provider, account
 
@@ -303,9 +339,7 @@ def fetch_official_page_evidence(row: dict[str, Any], *,
         report["status"] = "application_route_unverified"
         return report
     # Same tenant is insufficient: the form must belong to this exact job.
-    job_path = urlsplit(url).path.rstrip("/")
-    apply_path = urlsplit(apply).path.rstrip("/")
-    if apply_path not in {job_path, job_path + "/apply", job_path + "/application"}:
+    if not _same_exact_role_application(url, apply, provider=provider, account=account):
         report["status"] = "application_route_unverified"
         return report
     if apply == url:
@@ -389,11 +423,9 @@ def probe_discovery_official_ats_link(row: dict[str, Any], *,
         # An explicit apply link is usable only for this exact role.
         apply_url = row.get("apply_url")
         if not (_trusted_tenant_url(apply_url, provider=provider, account=account)
-                and urlsplit(apply_url).path.rstrip("/") in {
-                    urlsplit(role_url).path.rstrip("/"),
-                    urlsplit(role_url).path.rstrip("/") + "/apply",
-                    urlsplit(role_url).path.rstrip("/") + "/application",
-                }):
+                and _same_exact_role_application(
+                    role_url, apply_url, provider=provider, account=account
+                )):
             apply_url = role_url
             # Lever has a known, exact per-vacancy /apply endpoint; probe it
             # independently even when the discovered link omits apply_url.
