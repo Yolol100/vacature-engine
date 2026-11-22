@@ -189,17 +189,6 @@
     }
   },
   {
-    "source_id": "ashby",
-    "source_type": "ats",
-    "adapter": "ashby",
-    "account": "zapier",
-    "employer": "Zapier",
-    "max_jobs": 20000,
-    "options": {
-      "registry_source_id": "company-zapier"
-    }
-  },
-  {
     "source_id": "personio",
     "source_type": "ats",
     "adapter": "personio",
@@ -234,18 +223,6 @@
     "max_jobs": 20000,
     "options": {
       "registry_source_id": "company-human-made"
-    }
-  },
-  {
-    "source_id": "ashby",
-    "source_type": "ats",
-    "adapter": "ashby",
-    "account": "n8n",
-    "employer": "n8n",
-    "listing_language": "en",
-    "max_jobs": 20000,
-    "options": {
-      "registry_source_id": "company-n8n"
     }
   },
   {
