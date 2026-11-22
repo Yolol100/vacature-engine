@@ -17,7 +17,8 @@ from scripts.one_pass_vacancies import (
     _official_page_exclusion, _missing_ranking_evidence,
     _previous_index, _history_url_keys,
     RegisterPreflightError, google_free_gate, live_policy, load_register, parse_table,
-    plan_free_source_batches, run_once, screen_review_candidates, select_free_specs,
+    evaluate_observations, plan_free_source_batches, run_once, screen_review_candidates,
+    select_free_specs,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -625,6 +626,65 @@ class OnePassTests(unittest.TestCase):
         self.assertIn("employer_authorized_application_language", missing)
         self.assertIn("verified_core_duties_and_score_anchors", missing)
         self.assertIn("employer_required_work_languages", missing)
+
+    def test_discovery_ats_page_probe_is_bounded_cached_and_not_ranked(self):
+        t = tables()
+        row = observation(
+            "https://jobs.ashbyhq.com/acme/new-role",
+            title="WordPress Developer", source_type="discovery",
+            source_id="google-jobs", apply_url="https://jobs.ashbyhq.com/acme/new-role/apply",
+        )
+        policy = policy_from_config(CONFIG)
+        config = dict(CONFIG)
+        probes = {}
+        page_cache = {}
+        attempted = {
+            "status": "first_party_page_probed_unverified_identity",
+            "attempted": True, "official_role_url": row["canonical_url"],
+            "first_party_role_match": True, "applicant_locations": ["European Union"],
+            "employer_verified": False, "job_http_status": 200,
+            "apply_http_status": 200, "application_form_detected": True,
+        }
+        with patch("scripts.one_pass_vacancies.probe_discovery_official_ats_link",
+                   return_value=attempted) as probe:
+            first = evaluate_observations(
+                [row], t, config, policy, today=date(2026, 10, 19),
+                assessments={}, page_cache=page_cache, probe_cache=probes,
+            )
+            second = evaluate_observations(
+                [row], t, config, policy, today=date(2026, 10, 19),
+                assessments={}, page_cache=page_cache, probe_cache=probes,
+            )
+        probe.assert_called_once()
+        self.assertEqual(first["official_pages_checked"], 1)
+        self.assertEqual(second["discovery_ats_probes"], 1)
+        self.assertEqual(first["final_recommendations"], [])
+        self.assertEqual(first["review_count"], 1)
+        candidate = first["review_candidates"][0]
+        self.assertEqual(candidate["europe_official_scope"], "europe_wide_claim")
+        self.assertEqual(candidate["netherlands_official_scope"], "allowed")
+        self.assertFalse(candidate["automatic_official_probe"]["employer_verified"])
+        self.assertIn("independent_employer_identity_and_specialist_assessment",
+                      candidate["still_to_verify"])
+
+    def test_unrelated_discovery_pages_remain_unverified_without_ats_requests(self):
+        t = tables()
+        row = observation(
+            "https://himalayas.app/companies/acme/jobs/wordpress-developer",
+            title="WordPress Developer", source_type="discovery_api",
+            source_id="himalayas", apply_url=None, location="Remote",
+        )
+        with patch("scripts.one_pass_vacancies.probe_discovery_official_ats_link",
+                   return_value={"status": "no_approved_exact_ats_role_link",
+                                 "attempted": False}) as probe:
+            result = evaluate_observations(
+                [row], t, dict(CONFIG), policy_from_config(CONFIG),
+                today=date(2026, 10, 19), assessments={}, page_cache={},
+            )
+        probe.assert_called_once()
+        self.assertEqual(result["official_pages_checked"], 0)
+        self.assertFalse(result["final_recommendations"])
+        self.assertEqual(result["review_candidates"][0]["europe_official_scope"], "unknown")
 
     def test_missing_key_and_quota_fallback(self):
         s = SourceSpec("google-jobs", "discovery", "serpapi_google", "worldwide",
