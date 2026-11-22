@@ -354,7 +354,7 @@ def probe_discovery_official_ats_link(row: dict[str, Any], *,
         "applicant_locations": None,
         "employer_verified": False,
     }
-    for field in ("apply_url", "canonical_url", "url"):
+    for field in ("canonical_url", "url", "apply_url"):
         link = row.get(field)
         resolved = resolve_ats_url(link) if isinstance(link, str) else None
         if not resolved or resolved["provider"] not in active_ids:
@@ -373,12 +373,28 @@ def probe_discovery_official_ats_link(row: dict[str, Any], *,
             continue
         # A synthetic, allowlisted read context is NOT a trusted source
         # observation. The returned probe is kept distinct from ranking.
+        # An explicit apply link is usable only for this exact role.
+        apply_url = row.get("apply_url")
+        if not (_trusted_tenant_url(apply_url, provider=provider, account=account)
+                and urlsplit(apply_url).path.rstrip("/") in {
+                    urlsplit(role_url).path.rstrip("/"),
+                    urlsplit(role_url).path.rstrip("/") + "/apply",
+                    urlsplit(role_url).path.rstrip("/") + "/application",
+                }):
+            apply_url = role_url
+            # Lever has a known, exact per-vacancy /apply endpoint; probe it
+            # independently even when the discovered link omits apply_url.
+            if provider == "lever":
+                parts = urlsplit(role_url)
+                apply_url = parts._replace(
+                    path=parts.path.rstrip("/") + "/apply",
+                    query="", fragment="",
+                ).geturl()
         probe_row = {
             "source_type": "ats", "source_id": provider,
             "source_instance": provider + ":" + account,
             "source_metadata": {"provider": provider},
-            "canonical_url": role_url,
-            "apply_url": link if field == "apply_url" else role_url,
+            "canonical_url": role_url, "apply_url": apply_url,
             "title": row.get("title"),
             "employer": row.get("employer"),
         }
