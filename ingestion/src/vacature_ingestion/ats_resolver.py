@@ -19,6 +19,7 @@ _PATH_HOSTS = {
 }
 _SUBDOMAIN_HOSTS = {
     ".recruitee.com": "recruitee",
+    ".talentlyft.com": "talentlyft-ats",
     ".breezy.hr": "breezy",
     ".jobs.personio.com": "personio",
     ".jobs.personio.de": "personio",
@@ -41,6 +42,8 @@ def resolve_ats_url(url: str) -> dict[str, str] | None:
         # tenant. Match only the exact documented public job-detail shape.
         # Jobylon may redirect to an employer site: never follow that redirect.
         if host == "emp.jobylon.com":
+            if parsed.query or parsed.fragment:
+                return None
             parts = [unquote(part).lower() for part in parsed.path.split("/") if part]
             if (len(parts) != 2 or parts[0] != "jobs"
                     or re.fullmatch(r"[1-9][0-9]{0,11}-[a-z0-9][a-z0-9-]{0,160}", parts[1]) is None):
