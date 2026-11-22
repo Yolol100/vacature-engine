@@ -1,9 +1,9 @@
 import unittest
 from datetime import date
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from vacature_ingestion.official_page import (
     _trusted_tenant_url, verified_source_account, extract_ats_page_signals,
-    fetch_official_page_evidence, probe_discovery_official_ats_link,
+    _LIMIT, _fetch_html, fetch_official_page_evidence, probe_discovery_official_ats_link,
 )
 TODAY=date(2026,10,19)
 def row():
@@ -12,6 +12,24 @@ def row():
       "apply_url":"https://jobs.ashbyhq.com/acme/job-123/apply","title":"WordPress Developer","employer":"Acme"}
 HTML='''<html lang="en"><script type="application/ld+json">{"@type":"JobPosting","title":"WordPress Developer","hiringOrganization":{"name":"Acme"},"datePosted":"2026-10-18","jobLocationType":"TELECOMMUTE","applicantLocationRequirements":{"name":"Netherlands"}}</script><body><h1>WordPress Developer</h1><p>Apply for our open engineering role.</p></body></html>'''
 class OfficialPageTests(unittest.TestCase):
+    @patch("vacature_ingestion.official_page.build_opener")
+    def test_html_cap_handles_realistic_730kb_ats_without_unbounded_reads(self, build):
+        response = MagicMock()
+        response.status = 200
+        response.headers.get.return_value = "text/html; charset=utf-8"
+        build.return_value.open.return_value.__enter__.return_value = response
+        self.assertGreaterEqual(_LIMIT, 730110)
+        response.read.return_value = b"<html>" + b"x" * (730110 - 13) + b"</html>"
+        status, body = _fetch_html("https://jobs.lever.co/acme/job-123")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(body), 730110)
+        response.read.assert_called_with(_LIMIT + 1)
+
+        response.read.return_value = b"x" * (_LIMIT + 1)
+        status, body = _fetch_html("https://jobs.lever.co/acme/job-123")
+        self.assertEqual(status, 200)
+        self.assertIsNone(body)
+
     def test_account_bound_and_invalid_domain_rejected(self):
         self.assertEqual(verified_source_account(row(),active_ids={"ashby"}),("ashby","acme"))
         for url in ("https://evil.example/acme/job-123","https://jobs.ashbyhq.com/other/job-123",
