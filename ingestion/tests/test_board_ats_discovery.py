@@ -47,6 +47,23 @@ class BoardATSDiscoveryTests(unittest.TestCase):
         self.assertTrue(result["board_page_checked"])
         fetched.assert_called_once_with(BOARD)
 
+    def test_google_discovered_board_requires_both_sources_active(self):
+        google_row = discovery(BOARD, "google-jobs")
+        fetch = Mock(return_value=(200, '<a href="' + ATS + '">Apply</a>'))
+        enabled = resolve_board_role_link(
+            google_row, active_ids={"google-jobs", "himalayas", "lever"},
+            fetch_html=fetch,
+        )
+        self.assertEqual(enabled["official_role_url"], ATS)
+        fetch.assert_called_once_with(BOARD)
+        fetch.reset_mock()
+        disabled = resolve_board_role_link(
+            google_row, active_ids={"google-jobs", "lever"},
+            fetch_html=fetch,
+        )
+        self.assertFalse(disabled["board_page_checked"])
+        fetch.assert_not_called()
+
     @patch("vacature_ingestion.official_page._fetch_html")
     def test_full_board_to_exact_ats_and_application_route(self, fetch):
         fetch.side_effect = [
