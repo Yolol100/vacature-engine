@@ -783,7 +783,7 @@ def screen_review_candidates(observations: list[dict[str, Any]],
         page_host = (urlsplit(url).hostname or "").casefold()
         page_path = urlsplit(url).path.casefold()
         if ((page_host == "indeed.com" or page_host.endswith(".indeed.com"))
-                and re.fullmatch(r"/q-[^/]+-jobs\\.html", page_path)):
+                and re.fullmatch(r"/q-[^/]+-jobs\.html", page_path)):
             counted["non_job_page"] += 1
             continue
         # Google can return topical articles that mention WordPress and jobs.
