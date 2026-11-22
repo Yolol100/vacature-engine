@@ -176,12 +176,18 @@ class SourceSpecTests(unittest.TestCase):
         ids = {str(spec.get("source_id")) for spec in specs}
         self.assertTrue({"we-work-remotely", "remote-ok", "himalayas", "jobicy-api", "remotive"}.issubset(ids))
 
-    def test_wordpress_and_automation_employer_adapters_remain(self):
+    def test_wordpress_employer_adapters_remain_without_automation_only_sources(self):
         specs = _load("source-specs.deploy.json")
-        n8n = [spec for spec in specs if spec.get("source_id") == "ashby" and spec.get("account") == "n8n"]
+        inactive_bindings = {"company-zapier", "company-n8n"}
+        self.assertFalse(any(
+            spec.get("options", {}).get("registry_source_id") in inactive_bindings
+            for spec in specs
+        ))
+        self.assertFalse(any(
+            spec.get("adapter") == "ashby" and spec.get("account") in {"zapier", "n8n"}
+            for spec in specs
+        ))
         human_made = [spec for spec in specs if spec.get("employer") == "Human Made"]
-        self.assertEqual(1, len(n8n))
-        self.assertEqual("company-n8n", n8n[0].get("options", {}).get("registry_source_id"))
         self.assertEqual(1, len(human_made))
         self.assertEqual("workable", human_made[0].get("adapter"))
 
