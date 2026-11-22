@@ -27,7 +27,9 @@ _STATIC_ATS_HOSTS = {
     "lever": {"jobs.lever.co", "jobs.eu.lever.co"},
     "workable": {"apply.workable.com"},
 }
-_LIMIT = 256 * 1024
+# Modern first-party ATS pages can exceed 512 KiB (Lever observed 730,110 bytes).
+# Keep a strict 1 MiB response cap; no redirects or arbitrary hosts allowed.
+_LIMIT = 1024 * 1024
 
 
 class _NoRedirect(HTTPRedirectHandler):
