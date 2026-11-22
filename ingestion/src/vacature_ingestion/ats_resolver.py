@@ -37,6 +37,19 @@ def resolve_ats_url(url: str) -> dict[str, str] | None:
         host = (parsed.hostname or "").lower()
         if parsed.scheme != "https" or not host or parsed.username or parsed.password or parsed.port not in (None, 443):
             return None
+        # Public Jobylon ads have a durable numeric job ID, not an employer
+        # tenant. Match only the exact documented public job-detail shape.
+        # Jobylon may redirect to an employer site: never follow that redirect.
+        if host == "emp.jobylon.com":
+            parts = [unquote(part).lower() for part in parsed.path.split("/") if part]
+            if (len(parts) != 2 or parts[0] != "jobs"
+                    or re.fullmatch(r"[1-9][0-9]{0,11}-[a-z0-9][a-z0-9-]{0,160}", parts[1]) is None):
+                return None
+            job_id = parts[1].split("-", 1)[0]
+            return {
+                "provider": "jobylon-ats", "account": job_id,
+                "careers_url": f"https://emp.jobylon.com/jobs/{parts[1]}",
+            }
         if host in _PATH_HOSTS:
             parts = [unquote(part) for part in parsed.path.split("/") if part]
             if host == "apply.workable.com" and len(parts) >= 2 and parts[0] == "j":
