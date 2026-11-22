@@ -667,6 +667,34 @@ class OnePassTests(unittest.TestCase):
         self.assertIn("independent_employer_identity_and_specialist_assessment",
                       candidate["still_to_verify"])
 
+    def test_discovery_official_probes_hard_stop_at_page_budget(self):
+        t = tables()
+        observations = [
+            observation(
+                "https://jobs.lever.co/new-team/job-" + str(i),
+                title="WordPress Designer " + str(i),
+                source_type="discovery", source_id="google-jobs",
+                employer="New Team",
+            )
+            for i in range(12)
+        ]
+        with patch("scripts.one_pass_vacancies.probe_discovery_official_ats_link",
+                   return_value={"status": "first_party_page_probed_unverified_identity",
+                                 "attempted": True, "first_party_role_match": False}) as probe:
+            result = evaluate_observations(
+                observations, t, dict(CONFIG), policy_from_config(CONFIG),
+                today=date(2026, 10, 19), assessments={}, page_cache={},
+            )
+        self.assertEqual(probe.call_count, 10)
+        self.assertEqual(result["discovery_ats_probes"], 10)
+        self.assertEqual(result["official_pages_checked"], 10)
+        self.assertEqual(result["review_count"], 12)
+        self.assertEqual(sum(
+            item["automatic_official_probe"].get("status") == "official_page_budget_reached"
+            for item in result["review_candidates"]
+        ), 2)
+        self.assertEqual(result["final_recommendations"], [])
+
     def test_unrelated_discovery_pages_remain_unverified_without_ats_requests(self):
         t = tables()
         row = observation(
