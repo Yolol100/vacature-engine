@@ -631,7 +631,7 @@ class OnePassTests(unittest.TestCase):
         t = tables()
         row = observation(
             "https://jobs.ashbyhq.com/acme/new-role",
-            title="WordPress Developer", source_type="discovery",
+            title="WordPress Designer", source_type="discovery",
             source_id="google-jobs", apply_url="https://jobs.ashbyhq.com/acme/new-role/apply",
         )
         policy = policy_from_config(CONFIG)
@@ -671,7 +671,7 @@ class OnePassTests(unittest.TestCase):
         t = tables()
         row = observation(
             "https://himalayas.app/companies/acme/jobs/wordpress-developer",
-            title="WordPress Developer", source_type="discovery_api",
+            title="WordPress Designer", source_type="discovery_api",
             source_id="himalayas", apply_url=None, location="Remote",
         )
         with patch("scripts.one_pass_vacancies.probe_discovery_official_ats_link",
