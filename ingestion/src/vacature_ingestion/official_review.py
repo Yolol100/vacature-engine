@@ -30,8 +30,8 @@ _EXCLUDED_NL = re.compile(
     re.I,
 )
 _BLOCKED_REGIONS = re.compile(
-    r"\b(?:united states|usa|u\.s\.a\.|us only|canada|india|costa rica|latam|latin america|"
-    r"brazil|mexico|colombia|argentina|chile|peru|philippines|"
+    r"\b(?:united states|usa|u\.s\.a\.|us|canada|india|costa rica|latam|latin america|"
+    r"brazil|mexico|colombia|argentina|chile|peru|philippines|morocco|pakistan|"
     r"south africa|australia|uk only|united kingdom)\b", re.I
 )
 # Narrow negative signals only: board/aggregator copy is never proof that
@@ -78,7 +78,9 @@ _EUROPE_COUNTRY = re.compile(
     r"\b(?:netherlands|nederland|germany|duitsland|france|frankrijk|"
     r"spain|spanje|italy|italie|poland|polen|portugal|belgium|belgie|"
     r"austria|sweden|denmark|norway|finland|ireland|united kingdom|uk|"
-    r"switzerland|czechia|romania|hungary|greece)\b", re.I,
+    r"switzerland|czechia|czech republic|romania|hungary|greece|croatia|"
+    r"slovakia|slovenia|estonia|latvia|lithuania|luxembourg|malta|"
+    r"cyprus|bulgaria|iceland|liechtenstein)\b", re.I,
 )
 _EXCLUDED_EUROPE = re.compile(
     r"\b(?:excluding|except|not hiring (?:in|from)|no applicants from|"
