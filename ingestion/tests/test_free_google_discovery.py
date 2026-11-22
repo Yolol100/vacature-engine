@@ -87,6 +87,7 @@ class FreeDiscoveryTests(unittest.TestCase):
             "https://m.google.com/goto?url=https://jobs.lever.co/acme/42",
             "https://www.google.com./goto?job=wordpress",
             "https://www.google.nl/%75rl?url=https://jobs.lever.co/acme/42",
+            "https://www.google.com/%2575rl?url=https://jobs.lever.co/acme/42",
             "https://docs.google.com/aclk?adurl=https://jobs.lever.co/acme/42",
         ):
             with self.subTest(link=link):
