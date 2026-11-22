@@ -15,6 +15,7 @@ from vacature_ingestion.models import SourceSpec
 from vacature_ingestion.runner import SourceRunResult
 from scripts.one_pass_vacancies import (
     _official_page_exclusion, _missing_ranking_evidence,
+    _previous_index, _history_url_keys,
     RegisterPreflightError, google_free_gate, live_policy, load_register, parse_table,
     plan_free_source_batches, run_once, screen_review_candidates, select_free_specs,
 )
