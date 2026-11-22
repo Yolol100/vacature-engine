@@ -3,7 +3,7 @@ from datetime import date
 from unittest.mock import patch
 from vacature_ingestion.official_page import (
     _trusted_tenant_url, verified_source_account, extract_ats_page_signals,
-    fetch_official_page_evidence,
+    fetch_official_page_evidence, probe_discovery_official_ats_link,
 )
 TODAY=date(2026,10,19)
 def row():
@@ -242,4 +242,78 @@ class OfficialPageTests(unittest.TestCase):
                     fetch.side_effect=[(200,HTML),(200,"<html lang='en'>"+form+"</html>")]
                 result=fetch_official_page_evidence(item,active_ids={"ashby"},today=TODAY)
                 self.assertTrue(result["application_form_detected"])
+    @patch("vacature_ingestion.official_page._fetch_html")
+    def test_discovered_ats_exact_job_and_apply_route_are_probed_without_promotion(self, fetch):
+        form = ("<html lang='en'><form><input type='email' name='email'>"
+                "<input type='file' name='resume'><button type='submit'>Apply</button>"
+                "</form></html>")
+        fetch.side_effect = [(200, HTML), (200, form)]
+        discovered = {
+            **row(), "source_type": "discovery", "source_id": "google-jobs",
+            "source_instance": "google-jobs:worldwide",
+            "source_metadata": {"provider": "serpapi_google"},
+        }
+        report = probe_discovery_official_ats_link(
+            discovered, active_ids={"ashby", "google-jobs"}, today=TODAY,
+        )
+        self.assertEqual(fetch.call_count, 2)
+        self.assertTrue(report["attempted"])
+        self.assertTrue(report["first_party_role_match"])
+        self.assertTrue(report["application_form_detected"])
+        self.assertEqual(report["job_http_status"], 200)
+        self.assertEqual(report["apply_http_status"], 200)
+        self.assertEqual(report["applicant_locations"], ["Netherlands"])
+        self.assertFalse(report["employer_verified"])
+        self.assertEqual(report["status"], "first_party_page_probed_unverified_identity")
+
+    @patch("vacature_ingestion.official_page._fetch_html")
+    def test_board_url_without_exact_approved_ats_link_is_not_fetched(self, fetch):
+        discovered = {
+            "canonical_url": "https://himalayas.app/companies/acme/jobs/wordpress-developer",
+            "apply_url": "https://himalayas.app/jobs/apply",
+            "title": "WordPress Developer", "employer": "Acme",
+        }
+        report = probe_discovery_official_ats_link(
+            discovered, active_ids={"ashby", "himalayas"}, today=TODAY,
+        )
+        self.assertFalse(report["attempted"])
+        self.assertEqual(report["status"], "no_approved_exact_ats_role_link")
+        fetch.assert_not_called()
+
+    @patch("vacature_ingestion.official_page._fetch_html")
+    def test_unapproved_or_unsafe_ats_discovery_links_are_not_fetched(self, fetch):
+        for link in (
+            "https://jobs.ashbyhq.com/acme",
+            "https://evil.test/acme/job-123",
+            "https://jobs.ashbyhq.com.evil.com/acme/job-123",
+            "https://jobs.ashbyhq.com@evil.com/acme/job-123",
+            "http://jobs.ashbyhq.com/acme/job-123",
+            "https://jobs.ashbyhq.com:8443/acme/job-123",
+        ):
+            with self.subTest(link=link):
+                report = probe_discovery_official_ats_link({
+                    "canonical_url": link, "title": "WordPress Developer",
+                    "employer": "Acme",
+                }, active_ids={"ashby"}, today=TODAY)
+                self.assertFalse(report["attempted"])
+        report = probe_discovery_official_ats_link(
+            row(), active_ids={"google-jobs"}, today=TODAY,
+        )
+        self.assertFalse(report["attempted"])
+        fetch.assert_not_called()
+
+    @patch("vacature_ingestion.official_page._fetch_html", return_value=(200, HTML))
+    def test_missing_employer_on_search_hit_does_not_establish_identity(self, fetch):
+        discovered = {
+            "canonical_url": "https://jobs.ashbyhq.com/acme/job-123",
+            "title": "WordPress Developer", "employer": None,
+        }
+        report = probe_discovery_official_ats_link(
+            discovered, active_ids={"ashby"}, today=TODAY,
+        )
+        self.assertTrue(report["attempted"])
+        self.assertFalse(report["first_party_role_match"])
+        self.assertFalse(report["employer_verified"])
+        self.assertIsNone(report["original_publication_date"])
+
 if __name__=="__main__": unittest.main()
