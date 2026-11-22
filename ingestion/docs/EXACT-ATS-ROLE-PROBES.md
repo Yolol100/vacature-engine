@@ -9,7 +9,7 @@ periodic searches, or changes to source/application history.
 
 | Active Register ID | Exact public job detail | Role-bound application | All-jobs feed |
 |---|---|---|---|
-| `recruitee` | `https://{tenant}.recruitee.com/o/{role-slug}` | exact `/o/{same-role-slug}/c/new` when publicly accessible, or an embedded candidate form | **NOT IMPLEMENTED**; do not assume API token/tenant. Public Careers Site API authentication conditions may change. |
+| `recruitee` | `https://{tenant}.recruitee.com/o/{role-slug}` | exact `/o/{same-role-slug}/c/new` when publicly accessible, or an embedded candidate form | **IMPLEMENTED, OPT-IN ONLY**: one pinned public tenant via the dedicated `recruitee` adapter; no configured deployment instance or tenant in `source-specs.deploy.json`. Public API authentication conditions may change. |
 | `talentlyft-ats` | `https://{tenant}.talentlyft.com/jobs/{role-slug}` or `/{brand}/jobs/{role-slug}` | embedded first-party form on the same exact role URL | **NOT IMPLEMENTED**; the advertised API does not authorize arbitrary tenant-scanning. |
 | `jobylon-ats` | `https://emp.jobylon.com/jobs/{numeric-id}-{role-slug}` | exact `/applications/jobs/{same-numeric-id}/create` or embedded form | **NOT IMPLEMENTED**; the Jobylon Feed API is customer-specific. |
 
@@ -17,8 +17,10 @@ periodic searches, or changes to source/application history.
 employer-branded `careers_url` hostname (observed from the Channable
 public offers feed). This release deliberately refuses such a hostname
 until an independent, pinned tenant-to-host ownership binding exists.
-A working public offers API is not that binding and this release does
-not implement an all-jobs Recruitee adapter. Do not silently promote it.
+A working public offers API is not that binding. A dedicated bounded
+public-feed reader now exists but is NOT configured to run in production;
+it filters unpinned custom domains without inventing role IDs and never
+turns an API response into verified Netherlands employer eligibility.
 
 Only HTTPS exact hostname+tenant+role-path pairs are accepted. The live Register
 must independently mark the provider active, including when Google supplied
