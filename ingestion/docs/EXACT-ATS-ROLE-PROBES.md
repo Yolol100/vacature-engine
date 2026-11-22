@@ -13,6 +13,13 @@ periodic searches, or changes to source/application history.
 | `talentlyft-ats` | `https://{tenant}.talentlyft.com/jobs/{role-slug}` or `/{brand}/jobs/{role-slug}` | embedded first-party form on the same exact role URL | **NOT IMPLEMENTED**; the advertised API does not authorize arbitrary tenant-scanning. |
 | `jobylon-ats` | `https://emp.jobylon.com/jobs/{numeric-id}-{role-slug}` | exact `/applications/jobs/{same-numeric-id}/create` or embedded form | **NOT IMPLEMENTED**; the Jobylon Feed API is customer-specific. |
 
+**Custom-domain caveat:** a public Recruitee tenant feed can return a different
+employer-branded `careers_url` hostname (observed from the Channable
+public offers feed). This release deliberately refuses such a hostname
+until an independent, pinned tenant-to-host ownership binding exists.
+A working public offers API is not that binding and this release does
+not implement an all-jobs Recruitee adapter. Do not silently promote it.
+
 Only HTTPS exact hostname+tenant+role-path pairs are accepted. The live Register
 must independently mark the provider active, including when Google supplied
 the result. Reject generic home pages, `/jobs` lists, role-ID mismatches,
