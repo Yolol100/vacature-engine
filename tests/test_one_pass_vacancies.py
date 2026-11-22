@@ -667,6 +667,28 @@ class OnePassTests(unittest.TestCase):
         self.assertIn("independent_employer_identity_and_specialist_assessment",
                       candidate["still_to_verify"])
 
+    def test_editorial_wordpress_article_cannot_enter_vacancy_review(self):
+        findings = [
+            observation(
+                "https://seahawkmedia.com/nl/e-commerce/e-commerce-websites-aangedreven-door-wordpress-woocommerce",
+                title="Top e-commerce websites aangedreven door WordPress & WooCommerce",
+                source_type="discovery", source_id="google-jobs", employer=None,
+            ),
+            observation(
+                "https://example.org/careers/jobs/top-wordpress-developer",
+                title="Top WordPress Developer", source_type="discovery",
+                source_id="google-jobs", employer=None,
+            ),
+        ]
+        rows, counts = screen_review_candidates(
+            findings, tables(), policy_from_config(CONFIG),
+            today=date(2026, 11, 22),
+        )
+        self.assertEqual(counts["non_job_page"], 1)
+        self.assertEqual(len(rows), 1)
+        self.assertIn("top-wordpress-developer",
+                      rows[0]["official_role_candidate_url"])
+
     def test_discovery_official_probes_hard_stop_at_page_budget(self):
         t = tables()
         observations = [
