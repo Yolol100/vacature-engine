@@ -1050,6 +1050,11 @@ def evaluate_observations(observations: list[dict[str, Any]],
         candidate["official_job_http_status"] = page.get("job_http_status")
         candidate["official_apply_http_status"] = page.get("apply_http_status")
         candidate["official_role_url"] = url
+        candidate["official_apply_url"] = (
+            (original.get("apply_url") or url)
+            if page.get("apply_http_status") == 200
+            and page.get("application_form_detected") is True else None
+        )
         locations = (page.get("structured") or {}).get("applicant_locations")
         first_party_location = (
             ", ".join(locations) if isinstance(locations, list)
