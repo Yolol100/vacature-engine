@@ -778,6 +778,16 @@ def screen_review_candidates(observations: list[dict[str, Any]],
             counted["possible_prior_match"] += 1
             # A different URL may be the user's previously applied role.
             continue
+        # Google can return topical articles that mention WordPress and jobs.
+        # A clearly editorial top/best/list article is not a role, even when
+        # keywords match. Preserve actual careers/job detail URLs.
+        article_path = urlsplit(url).path.casefold()
+        if (row.get("source_type") in {"discovery", "search"}
+                and re.match(r"^(?:top|best|de beste|beste)\\b", title.casefold())
+                and re.search(r"/(?:blog|articles|guides|resources|e-commerce)/", article_path)
+                and not re.search(r"/(?:jobs?|careers?|vacatur(?:e|es))/", article_path)):
+            counted["non_job_page"] += 1
+            continue
         hints = _role_hints(row, policy)
         if not hints:
             counted["off_target"] += 1
