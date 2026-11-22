@@ -168,6 +168,7 @@ class NewATSProbeTests(unittest.TestCase):
 
         wrong = "https://acme.recruitee.com/o/unrelated-role/c/new"
         fetch.reset_mock()
+        fetch.side_effect = None
         fetch.return_value = (200, ROLE_HTML)
         rejected = fetch_official_page_evidence(
             candidate("recruitee", "recruitee:acme", RECRUITEE, wrong),
