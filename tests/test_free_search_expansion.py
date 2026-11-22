@@ -97,6 +97,55 @@ class FreeSearchExpansionTests(unittest.TestCase):
         self.assertEqual(result["fallback_batches_completed"], 1)
         self.assertEqual(result["fallback_stop_reason"], "verified_target_reached")
 
+
+    def test_real_verified_ranking_fixture_triggers_stop_after_first_batch(self):
+        """Synthetic offline official-page/CandidateEvidence verification feeds early-stop."""
+        from test_verified_ranking_flow import TODAY, URL, fixture
+        from vacature_engine.simple import policy_from_config
+        from scripts.one_pass_vacancies import evaluate_observations
+
+        tables, verified_row, official_page, assessment = fixture()
+        config = {entry["key"]: entry["value"] for entry in tables["Config"]}
+        specs_with_verified_first = [
+            {"source_id": "ashby", "source_type": "ats", "adapter": "ashby",
+             "account": "fixtureco"},
+            *specs(12),
+        ]
+        batches = plan_free_source_batches(
+            specs_with_verified_first, registry(), CONFIG, max_sources=13,
+        )
+
+        class VerifiedFixtureRunner(FakeRunner):
+            def run_source(self, source):
+                self.calls.append(source.instance_id)
+                observations = [verified_row] if source.account == "fixtureco" else []
+                return SourceRunResult(
+                    source_instance=source.instance_id, success=True,
+                    fetched=len(observations), normalized=len(observations),
+                    observations=observations,
+                )
+
+        runner = VerifiedFixtureRunner()
+        def real_verified_evaluation(observations):
+            return evaluate_observations(
+                observations, tables, config, policy_from_config(config),
+                today=TODAY, assessments={URL: assessment},
+                page_cache={URL: official_page},
+            )
+
+        report = run_free_discovery_batches(
+            runner, batches, initial_observations=[],
+            evaluate=real_verified_evaluation, target_verified=1,
+        )
+        recommendations = report["evaluation"]["final_recommendations"]
+        self.assertEqual(len(recommendations), 1)
+        self.assertEqual(recommendations[0]["canonical_url"], URL)
+        self.assertGreaterEqual(recommendations[0]["score"], 75)
+        self.assertEqual(report["fallback_stop_reason"], "verified_target_reached")
+        self.assertEqual(report["fallback_batches_completed"], 1)
+        self.assertEqual(report["fallback_sources_attempted"], 8)
+        self.assertEqual(len(runner.calls), 8)
+
     def test_total_budget_covers_multiple_batches_without_repeating_sources(self):
         batches = plan_free_source_batches(specs(30), registry(), CONFIG,
                                            max_sources=20)
