@@ -263,6 +263,7 @@ class OfficialPageTests(unittest.TestCase):
         self.assertEqual(report["job_http_status"], 200)
         self.assertEqual(report["apply_http_status"], 200)
         self.assertEqual(report["applicant_locations"], ["Netherlands"])
+        self.assertEqual(report["official_apply_url"], "https://jobs.ashbyhq.com/acme/job-123/apply")
         self.assertFalse(report["employer_verified"])
         self.assertEqual(report["status"], "first_party_page_probed_unverified_identity")
 
@@ -278,6 +279,7 @@ class OfficialPageTests(unittest.TestCase):
         )
         self.assertFalse(report["attempted"])
         self.assertEqual(report["status"], "no_approved_exact_ats_role_link")
+        self.assertIsNone(report["official_apply_url"])
         fetch.assert_not_called()
 
     @patch("vacature_ingestion.official_page._fetch_html")
@@ -324,6 +326,7 @@ class OfficialPageTests(unittest.TestCase):
                          "https://jobs.lever.co/acme/job-123/apply")
         self.assertTrue(report["application_form_detected"])
         self.assertEqual(report["apply_http_status"], 200)
+        self.assertEqual(report["official_apply_url"], "https://jobs.lever.co/acme/job-123/apply")
         self.assertFalse(report["employer_verified"])
 
     @patch("vacature_ingestion.official_page._fetch_html", return_value=(200, HTML))
