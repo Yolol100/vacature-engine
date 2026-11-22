@@ -5,6 +5,7 @@ from .jobicy import JobicyAdapter
 from .jsonld import JsonLdAdapter
 from .lever import LeverAdapter
 from .personio import PersonioAdapter
+from .recruitee import RecruiteeAdapter
 from .publicfeeds import PublicFeedsAdapter
 from .remoteok import RemoteOkAdapter
 from .serpapi_google import SerpApiGoogleAdapter
@@ -23,6 +24,7 @@ ADAPTERS = {
     "jsonld": JsonLdAdapter(),
     "lever": LeverAdapter(),
     "personio": PersonioAdapter(),
+    "recruitee": RecruiteeAdapter(),
     "publicfeeds": PublicFeedsAdapter(),
     "remoteok": RemoteOkAdapter(),
     "serpapi_google": SerpApiGoogleAdapter(),
