@@ -73,6 +73,51 @@ class FreeDiscoveryTests(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertIsNone(_safe_candidate_url(url))
 
+    def test_google_navigation_links_cannot_masquerade_as_job_urls(self):
+        # Three live google.com/goto hits reached the specialist queue before
+        # this regression guard. Redirect wrappers have no role identity.
+        for link in (
+            "https://www.google.com/goto",
+            "https://www.google.com/goto/",
+            "https://WWW.GOOGLE.COM/GOTO?job=wordpress",
+            "https://google.com/goto/redirect?url=https://jobs.lever.co/acme/42",
+            "https://www.google.com/url?q=https%3A%2F%2Fjobs.lever.co%2Facme%2F42",
+            "https://www.google.nl/url?url=https://jobs.lever.co/acme/42",
+            "https://www.google.co.uk/aclk?adurl=https://jobs.lever.co/acme/42",
+        ):
+            with self.subTest(link=link):
+                self.assertIsNone(_safe_candidate_url(link))
+        for link in (
+            "https://jobs.lever.co/acme/42",
+            "https://www.google.com/about/careers/applications/jobs/results/12345",
+            "https://careers.google.com/jobs/results/12345",
+            "https://example.org/goto/job/42",
+            "https://google.com/gotoaway/wordpress-role",
+        ):
+            with self.subTest(valid=link):
+                self.assertIsNotNone(_safe_candidate_url(link))
+
+    @patch("vacature_ingestion.adapters.serpapi_google._get_json")
+    def test_google_redirects_filtered_before_discovery_normalization(self, get):
+        get.side_effect = [free_account(), {"organic_results": [
+            {"title": "WordPress Developer", "link": "https://www.google.com/goto"},
+            {"title": "WordPress Developer",
+             "link": "https://www.google.com/url?q=https://jobs.lever.co/acme/42"},
+            {"title": "WordPress Developer", "link": "https://google.co.uk/aclk"},
+            {"title": "WordPress Developer", "link": "https://jobs.lever.co/acme/42"},
+        ]}]
+        adapter = SerpApiGoogleAdapter()
+        with patch.dict(os.environ, {"SERPAPI_API_KEY": "test"}):
+            raw = adapter.fetch(None, spec(max_pages=1, max_requests_per_run=1))
+        self.assertEqual(get.call_count, 2)
+        self.assertEqual([row["url"] for row in raw], ["https://jobs.lever.co/acme/42"])
+        self.assertIsNone(adapter.normalize_record(
+            {"title": "WordPress Developer", "url": "https://www.google.com/goto"},
+            spec(), "2026-11-23T00:00:00Z"))
+        normalized = adapter.normalize_records(raw, spec(), now="2026-11-23T00:00:00Z")
+        self.assertEqual(len(normalized), 1)
+        self.assertEqual(normalized[0]["canonical_url"], "https://jobs.lever.co/acme/42")
+
     def test_no_api_key_is_safe_failure(self):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(FetchError) as error:

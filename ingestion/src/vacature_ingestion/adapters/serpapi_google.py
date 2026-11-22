@@ -98,7 +98,7 @@ def _confirmed_empty_google_result(payload: dict) -> bool:
 
 
 def _safe_candidate_url(value: object) -> str | None:
-    """Reject credentials, local hosts and malformed URL ports before normalization."""
+    """Reject unsafe URLs and Google navigation links before normalization."""
     if not isinstance(value, str):
         return None
     try:
@@ -106,6 +106,13 @@ def _safe_candidate_url(value: object) -> str | None:
         host = (parts.hostname or "").casefold()
         if parts.scheme != "https" or not host or parts.username or parts.password:
             return None
+        # SerpApi can return Google navigation/redirect endpoints as organic
+        # links. They are not employer job URLs, even with a convincing title
+        # or a job URL embedded in their query string. Do not follow redirects.
+        if re.fullmatch(r"(?:www\.)?google\.[a-z]{2,3}(?:\.[a-z]{2,3})?", host):
+            first_path_part = parts.path.strip("/").split("/", 1)[0].casefold()
+            if first_path_part in {"goto", "url", "aclk"}:
+                return None
         if host == "localhost" or host.endswith((".localhost", ".local", ".test")):
             return None
         # DNS names must end in an alphabetic/public TLD. This also rejects
