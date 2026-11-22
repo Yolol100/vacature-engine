@@ -189,6 +189,10 @@ def _same_exact_role_application(role_url: str, application_url: str, *,
     apply_path = urlsplit(application_url).path.rstrip("/")
     if apply_path in {job_path, job_path + "/apply", job_path + "/application"}:
         return True
+    # Recruitee links to a candidate form via '/o/<role>/c/new'.
+    if (provider == "recruitee" and job_path.startswith("/o/")
+            and apply_path == job_path + "/c/new"):
+        return True
     # Jobylon's documented public feed connects these two exact job-ID paths.
     return (
         provider == "jobylon-ats"
@@ -241,10 +245,12 @@ def _trusted_tenant_url(url: Any, *, provider: str, account: str) -> bool:
             # in 2027; these are exact public career ROLE pages, not the API.
             return (host == tenant + ".recruitee.com"
                     and not parsed.query and not parsed.fragment
-                    and len(parts) in {2, 3}
+                    and len(parts) in {2, 3, 4}
                     and parts[0] == "o"
                     and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,160}", parts[1]) is not None
-                    and (len(parts) == 2 or parts[2] in {"apply", "application"}))
+                    and (len(parts) == 2
+                         or len(parts) == 3 and parts[2] in {"apply", "application"}
+                         or len(parts) == 4 and parts[2:] == ["c", "new"]))
         if provider == "jobylon-ats":
             # A numeric job ID is not an employer identity. The employer and
             # role must still match an exact first-party visible JobPosting.
