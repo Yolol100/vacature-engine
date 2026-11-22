@@ -36,7 +36,7 @@
   "scheduler_included": false,
   "scheduler": "No scheduled or manual GitHub vacancy scans. ChatGPT vacancy-search is the sole user-facing on-demand entrypoint; GitHub Actions only runs offline CI.",
   "jobicy_fallback_policy": "REST primary; public RSS fallback is limited to expected transport failures or malformed provider payloads. Unexpected adapter/programming errors fail visibly. Optional targeted HEAD checks treat only 404/410 as closed.",
-  "technical_state": "Optional SQLite state is temporary and local to an explicitly requested acquisition run; older GitHub radar-state and ingestion-state are no longer runtime sources.",
+  "technical_state": "Optional SQLite state is temporary and local to an explicitly requested acquisition run; older automation states are no longer runtime sources.",
   "vacancy_snapshot_history": "SQLite job_snapshots keyed by job_id + content_hash",
   "semantic_review_handoff": "Only explicitly initiated ChatGPT vacature-search requests may use public technical observations; specialist verifies official employer/ATS evidence and deduplicates against the live Vacature Register. No background queue.",
   "queue_workers_included": false,
