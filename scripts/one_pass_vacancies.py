@@ -506,7 +506,7 @@ def _history_identity_keys(row: dict[str, Any]) -> set[str]:
 
 
 _FEEDBACK_SKIP_URL = re.compile(
-    r"\\b(?:Official\\s+URL|Source)\\s*:\\s*(https?://[^\\s<>\\[\\]\\\"']+)",
+    r"\b(?:Official\s+URL|Source)\s*:\s*(https?://\S+)",
     re.IGNORECASE,
 )
 
