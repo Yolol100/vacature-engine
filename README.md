@@ -20,3 +20,11 @@ De technische configuraties ingestion/source-specs.deploy.json en ingestion/sour
 ## Scheiding van taken
 `vacature-engine` does not generate CV or motivation prose.
 The `Feedback` tab in the Vacature Register is mandatory input before preparing a shortlist.
+
+## Veiligheidsgrenzen
+GitHub Actions retains offline CI, maar voert geen geplande zoekopdrachten uit.
+De zoekhelper does not infer candidate experience; het maakt geen feiten of sollicitaties aan.
+Vóór een nieuwe shortlist: always review prior vacancies/applications and
+   `Feedback` in het canonieke Register om doublures te voorkomen.
+
+No personal application history leaves Google Sheets.
