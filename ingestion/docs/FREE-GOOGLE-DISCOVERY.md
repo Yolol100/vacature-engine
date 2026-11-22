@@ -1,12 +1,12 @@
-# Free Google discovery (on-demand plus authorized public worker)
+# Free Google discovery (on-demand only)
 
 The active `Vacature Register` is the only source of truth for source activation.
 Only an active `google-jobs` row allows the optional SerpApi adapter.
-The user explicitly authorized a public-only GitHub Actions job search on 21 November 2026. The scheduled Google portion uses verified free-plan SerpApi Google Jobs no more than once every four hours. It is separate from the on-demand SerpApi adapter.
+Current live Config (`ingestion_schedule=on_demand_chatgpt_only`) supersedes historical worker authorization. No scheduled or automatic searches may run. GitHub Actions runs offline Python tests only.
 
 ## On-demand route
 
-1. The user explicitly asks ChatGPT `vacature-search` to find vacancies.
+1. The user explicitly asks ChatGPT `vacature-search` to find vacancies. The approved caller supplies the current live role-family and source-based Google queries; no built-in stale fallback queries are used.
 2. Read live `Config`, active `Bronnen`, vacancy/application history and
    authorized CandidateEvidence.
 3. Search official employer/ATS roles, then supplement with fresh Google/X-ray

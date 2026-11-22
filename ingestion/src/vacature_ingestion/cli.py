@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import resource
 import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+try:
+    import resource  # Unix-only standard library module
+except ImportError:
+    resource = None  # Memory-use telemetry unavailable on Windows.
 
 from .models import SourceSpec
 from .registry_filter import filter_source_specs, read_active_source_ids, read_active_source_rows
@@ -146,7 +150,8 @@ def cmd_benchmark(args: argparse.Namespace) -> int:
         t0 = time.perf_counter()
         result = runner.ingest_records(spec, _synthetic_greenhouse(count), now="2026-09-05T00:00:00+00:00")
         elapsed = time.perf_counter() - t0
-        rss_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        rss_kb = (resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+                  if resource is not None else None)
         summary = result.summary()
         summary.update({"benchmark_count": count, "wall_seconds": elapsed,
                         "records_per_second": count / elapsed if elapsed else None,
