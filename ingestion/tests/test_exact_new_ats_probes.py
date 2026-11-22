@@ -45,6 +45,7 @@ class NewATSProbeTests(unittest.TestCase):
         for url in (
             "https://acme.recruitee.com", "https://acme.recruitee.com/o",
             "https://acme.recruitee.com/jobs", "https://other.recruitee.com/o/wordpress-developer",
+            "https://jobs.channable.com/o/senior-engineering-manager-core",
             "https://acme.recruitee.com.evil.test/o/wordpress-developer",
             "https://acme.recruitee.com@evil.test/o/wordpress-developer",
             "http://acme.recruitee.com/o/wordpress-developer",
