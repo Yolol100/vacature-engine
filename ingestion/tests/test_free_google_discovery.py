@@ -84,6 +84,10 @@ class FreeDiscoveryTests(unittest.TestCase):
             "https://www.google.com/url?q=https%3A%2F%2Fjobs.lever.co%2Facme%2F42",
             "https://www.google.nl/url?url=https://jobs.lever.co/acme/42",
             "https://www.google.co.uk/aclk?adurl=https://jobs.lever.co/acme/42",
+            "https://m.google.com/goto?url=https://jobs.lever.co/acme/42",
+            "https://www.google.com./goto?job=wordpress",
+            "https://www.google.nl/%75rl?url=https://jobs.lever.co/acme/42",
+            "https://docs.google.com/aclk?adurl=https://jobs.lever.co/acme/42",
         ):
             with self.subTest(link=link):
                 self.assertIsNone(_safe_candidate_url(link))
@@ -117,6 +121,13 @@ class FreeDiscoveryTests(unittest.TestCase):
         normalized = adapter.normalize_records(raw, spec(), now="2026-11-23T00:00:00Z")
         self.assertEqual(len(normalized), 1)
         self.assertEqual(normalized[0]["canonical_url"], "https://jobs.lever.co/acme/42")
+
+    @patch("vacature_ingestion.adapters.serpapi_google._get_json")
+    def test_missing_explicit_query_plan_fails_before_provider_call(self, get):
+        with patch.dict(os.environ, {"SERPAPI_API_KEY": "test"}):
+            with self.assertRaisesRegex(ValueError, "queries"):
+                SerpApiGoogleAdapter().fetch(None, spec(queries=None))
+        get.assert_not_called()
 
     def test_no_api_key_is_safe_failure(self):
         with patch.dict(os.environ, {}, clear=True):
