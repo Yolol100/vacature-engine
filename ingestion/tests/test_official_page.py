@@ -302,6 +302,30 @@ class OfficialPageTests(unittest.TestCase):
         self.assertFalse(report["attempted"])
         fetch.assert_not_called()
 
+    @patch("vacature_ingestion.official_page._fetch_html")
+    def test_lever_exact_apply_route_probed_if_missing_or_wrong_on_discovery(self, fetch):
+        form = ("<html lang='en'><form><input type='email'>"
+                "<input name='resume' type='file'><button type='submit'>Apply</button>"
+                "</form></html>")
+        discovered = {
+            **row(), "source_type": "discovery",
+            "source_id": "google-jobs",
+            "canonical_url": "https://jobs.lever.co/acme/job-123",
+            "apply_url": "https://jobs.lever.co/acme/different-role/apply",
+        }
+        fetch.side_effect = [(200, HTML), (200, form)]
+        report = probe_discovery_official_ats_link(
+            discovered, active_ids={"lever", "google-jobs"}, today=TODAY,
+        )
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(fetch.call_args_list[0].args[0],
+                         "https://jobs.lever.co/acme/job-123")
+        self.assertEqual(fetch.call_args_list[1].args[0],
+                         "https://jobs.lever.co/acme/job-123/apply")
+        self.assertTrue(report["application_form_detected"])
+        self.assertEqual(report["apply_http_status"], 200)
+        self.assertFalse(report["employer_verified"])
+
     @patch("vacature_ingestion.official_page._fetch_html", return_value=(200, HTML))
     def test_missing_employer_on_search_hit_does_not_establish_identity(self, fetch):
         discovered = {
