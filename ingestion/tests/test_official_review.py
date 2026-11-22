@@ -52,6 +52,9 @@ class EuropeanScopeTests(unittest.TestCase):
             "Fully remote from Netherlands": "specific_european_country",
             "Remote - Spain only": "specific_european_country",
             "United States only": "outside_europe_only_or_restricted",
+            "US": "outside_europe_only_or_restricted",
+            "Morocco": "outside_europe_only_or_restricted",
+            "Croatia": "specific_european_country",
             "No applicants from Europe": "europe_excluded",
             "Remote": "unknown",
             "": "unknown",
@@ -60,6 +63,9 @@ class EuropeanScopeTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(europe_work_scope(value), status)
         self.assertEqual(europe_work_scope(None), "unknown")
+        self.assertEqual(geography_signal("US"), "restricted")
+        self.assertEqual(geography_signal("Morocco"), "restricted")
+        self.assertEqual(geography_signal("Croatia"), "unknown")
 
 class OfficialReviewTests(unittest.TestCase):
     def test_restricted_country_is_not_netherlands(self):
