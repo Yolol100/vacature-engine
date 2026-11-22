@@ -20,6 +20,7 @@ from vacature_engine.observations import is_role_specific_vacancy_url
 from vacature_engine.structured import jobposting_signals
 from .ats_resolver import resolve_ats_url
 from .board_ats_discovery import resolve_board_role_link
+from .himalayas_job_check import check_himalayas_job_api
 
 _STATIC_ATS_HOSTS = {
     "ashby": {"jobs.ashbyhq.com"},
@@ -360,6 +361,11 @@ def probe_discovery_official_ats_link(row: dict[str, Any], *,
         "board_page_checked": False,
         "board_http_status": None,
         "board_resolution_status": "not_an_approved_board_role",
+        "board_api_checked": False,
+        "board_api_http_status": None,
+        "board_api_status": "not_himalayas",
+        "provider_location_hint": None,
+        "provider_application_url": None,
     }
     for field in ("canonical_url", "url", "apply_url"):
         link = row.get(field)
@@ -428,9 +434,38 @@ def probe_discovery_official_ats_link(row: dict[str, Any], *,
             "applicant_locations": info.get("applicant_locations"),
         })
         return report
-    # Aggregator URLs cannot be promoted by their title, snippet or redirect.
-    # Only read an exact role page of an active known board, then allow one
-    # unambiguous ATS role link through the existing first-party verification.
+    # Himalayas explicitly documents a public per-job API and protects its
+    # HTML vacancy pages from automated requests. Do not request those pages.
+    # The API can verify a provider listing, not independent employer authority.
+    himalayas = check_himalayas_job_api(row, active_ids=active_ids)
+    if himalayas["board_api_checked"]:
+        report.update({
+            "status": "board_api_only_unverified",
+            "attempted": True,
+            "board_api_checked": True,
+            "board_api_http_status": himalayas["board_api_http_status"],
+            "board_api_status": himalayas["board_api_status"],
+            "provider_location_hint": himalayas["provider_location_hint"],
+            "provider_application_url": himalayas["provider_application_url"],
+        })
+        ats_hint = himalayas["provider_ats_link_hint"]
+        if ats_hint is None:
+            return report
+        official = probe_discovery_official_ats_link({
+            **row, "canonical_url": ats_hint, "url": ats_hint,
+            "apply_url": None,
+        }, active_ids=active_ids, today=today)
+        official.update({
+            "attempted": True,
+            "board_api_checked": True,
+            "board_api_http_status": himalayas["board_api_http_status"],
+            "board_api_status": himalayas["board_api_status"],
+            "provider_location_hint": himalayas["provider_location_hint"],
+            "provider_application_url": himalayas["provider_application_url"],
+        })
+        return official
+    # For other supported boards, only read an exact, active job detail page
+    # and accept a single direct ATS job link as a verification hint.
     board = resolve_board_role_link(
         row, active_ids=active_ids, fetch_html=_fetch_html,
     )
