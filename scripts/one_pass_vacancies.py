@@ -778,6 +778,14 @@ def screen_review_candidates(observations: list[dict[str, Any]],
             counted["possible_prior_match"] += 1
             # A different URL may be the user's previously applied role.
             continue
+        # Search-result landing URLs (such as an Indeed q-...-jobs page)
+        # are not exact vacancy details. They cannot be ATS/apply candidates.
+        page_host = (urlsplit(url).hostname or "").casefold()
+        page_path = urlsplit(url).path.casefold()
+        if ((page_host == "indeed.com" or page_host.endswith(".indeed.com"))
+                and re.fullmatch(r"/q-[^/]+-jobs\\.html", page_path)):
+            counted["non_job_page"] += 1
+            continue
         # Google can return topical articles that mention WordPress and jobs.
         # A clearly editorial top/best/list article is not a role, even when
         # keywords match. Preserve actual careers/job detail URLs.
