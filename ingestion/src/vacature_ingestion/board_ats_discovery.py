@@ -29,15 +29,21 @@ def _authorized_board_role(row: dict[str, Any], active_ids: set[str]) -> str | N
     sid = row.get("source_id")
     if not isinstance(sid, str) or sid not in active_ids:
         return None
-    setting = _BOARD_ROLE_SOURCES.get(sid)
-    if setting is None:
-        return None
     value = row.get("canonical_url") or row.get("url")
     if not isinstance(value, str) or len(value) > 2048:
         return None
     try:
         split = urlsplit(value)
-        if (split.scheme != "https" or split.hostname != setting[0]
+        setting = _BOARD_ROLE_SOURCES.get(sid)
+        if setting is None and sid == "google-jobs":
+            # A sanctioned Google hit may point at an active, separately
+            # registered board. The Google source cannot activate the board.
+            setting = next((
+                spec for board_id, spec in _BOARD_ROLE_SOURCES.items()
+                if board_id in active_ids and split.hostname == spec[0]
+            ), None)
+        if (setting is None or split.scheme != "https"
+                or split.hostname != setting[0]
                 or split.username or split.password or split.port not in (None, 443)
                 or not setting[1].fullmatch(split.path)):
             return None
