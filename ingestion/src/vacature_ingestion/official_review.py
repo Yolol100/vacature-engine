@@ -72,18 +72,18 @@ def geography_signal(value: Any) -> str:
 
 
 _EUROPE_REGION = re.compile(
-    r"\\b(?:europe|european union|eu|e\\.u\\.|eea|european economic area)\\b", re.I,
+    r"\b(?:europe|european union|eu|e\.u\.|eea|european economic area)\b", re.I,
 )
 _EUROPE_COUNTRY = re.compile(
-    r"\\b(?:netherlands|nederland|germany|duitsland|france|frankrijk|"
+    r"\b(?:netherlands|nederland|germany|duitsland|france|frankrijk|"
     r"spain|spanje|italy|italie|poland|polen|portugal|belgium|belgie|"
     r"austria|sweden|denmark|norway|finland|ireland|united kingdom|uk|"
-    r"switzerland|czechia|romania|hungary|greece)\\b", re.I,
+    r"switzerland|czechia|romania|hungary|greece)\b", re.I,
 )
 _EXCLUDED_EUROPE = re.compile(
-    r"\\b(?:excluding|except|not hiring (?:in|from)|no applicants from|"
-    r"cannot work from|not available in)\\s+(?:the\\s+)?"
-    r"(?:europe|european union|eu|e\\.u\\.|eea)\\b", re.I,
+    r"\b(?:excluding|except|not hiring (?:in|from)|no applicants from|"
+    r"cannot work from|not available in)\s+(?:the\s+)?"
+    r"(?:europe|european union|eu|e\.u\.|eea)\b", re.I,
 )
 
 
@@ -100,7 +100,7 @@ def europe_work_scope(value: Any) -> str:
     if _EXCLUDED_EUROPE.search(location):
         return "europe_excluded"
     if _EUROPE_REGION.search(location) or re.search(
-        r"\\b(?:worldwide|globally|anywhere)\\b", location, re.I
+        r"\b(?:worldwide|globally|anywhere)\b", location, re.I
     ):
         if _EXCLUDED_NL.search(location):
             return "europe_with_nl_exclusion"
