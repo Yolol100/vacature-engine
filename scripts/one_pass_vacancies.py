@@ -505,6 +505,31 @@ def _history_identity_keys(row: dict[str, Any]) -> set[str]:
     return keys
 
 
+_FEEDBACK_SKIP_URL = re.compile(
+    r"\\b(?:Official\\s+URL|Source)\\s*:\\s*(https?://[^\\s<>\\[\\]\\\"']+)",
+    re.IGNORECASE,
+)
+
+
+def _explicitly_skipped_feedback_url_keys(row: dict[str, Any]) -> set[str]:
+    """Exact user-rejected role links from Feedback, never whole employers.
+
+    Orphan Feedback rows can have no Vacatures anchor. Only an explicitly
+    marked skip and a role-specific URL preceded by a known label qualifies.
+    Arbitrary prose or a careers landing page must not suppress other roles.
+    """
+    if str(row.get("state") or "").strip().casefold() != "not_interested":
+        return set()
+    keys: set[str] = set()
+    for column in ("feedback_text", "notes"):
+        value = row.get(column)
+        if not isinstance(value, str):
+            continue
+        for match in _FEEDBACK_SKIP_URL.finditer(value):
+            keys.update(_history_url_keys(match.group(1).rstrip(".,;:!?)")))
+    return keys
+
+
 def _previous_index(tables: dict[str, list[dict[str, str]]]) -> tuple[set[str], set[tuple[str, str]]]:
     """Join recorded history before indexing strong role identities.
 
@@ -556,6 +581,7 @@ def _previous_index(tables: dict[str, list[dict[str, str]]]) -> tuple[set[str], 
                         if row.get("vacancy_id", "").strip() in prior_ids)
     for row in history_rows:
         keys.update(_history_identity_keys(row))
+        keys.update(_explicitly_skipped_feedback_url_keys(row))
         title = row.get("title", "").strip().casefold()
         employer = row.get("employer", "").strip().casefold()
         if title and employer:
