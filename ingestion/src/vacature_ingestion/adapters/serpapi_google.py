@@ -10,7 +10,7 @@ import ipaddress
 import os
 import re
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 from .base import Adapter, source_job_id
@@ -22,14 +22,6 @@ from ..http import FetchError
 
 _ACCOUNT_URL = "https://serpapi.com/account.json"
 _SEARCH_URL = "https://serpapi.com/search.json"
-_DEFAULT_QUERIES = (
-    'site:jobs.ashbyhq.com ("WordPress" OR "WooCommerce") remote',
-    'site:job-boards.greenhouse.io ("WordPress" OR "automation") remote',
-    'site:jobs.lever.co ("WordPress" OR "web developer") remote',
-    '"AI workflow automation" (remote OR worldwide)',
-)
-
-
 def _get_json(url: str, *, timeout: float) -> dict:
     """Keep sensitive URL/query/API-key completely out of all exceptions."""
     import json
@@ -109,8 +101,8 @@ def _safe_candidate_url(value: object) -> str | None:
         # SerpApi can return Google navigation/redirect endpoints as organic
         # links. They are not employer job URLs, even with a convincing title
         # or a job URL embedded in their query string. Do not follow redirects.
-        if re.fullmatch(r"(?:www\.)?google\.[a-z]{2,3}(?:\.[a-z]{2,3})?", host):
-            first_path_part = parts.path.strip("/").split("/", 1)[0].casefold()
+        if re.fullmatch(r"(?:[a-z0-9-]+\.)*google\.[a-z]{2,3}(?:\.[a-z]{2,3})?", host.rstrip(".")):
+            first_path_part = unquote(parts.path).strip("/").split("/", 1)[0].casefold()
             if first_path_part in {"goto", "url", "aclk"}:
                 return None
         if host == "localhost" or host.endswith((".localhost", ".local", ".test")):
@@ -151,7 +143,8 @@ class SerpApiGoogleAdapter(Adapter):
         options = spec.options
         if not isinstance(options, dict):
             raise ValueError("Search options must be a mapping")
-        queries = options.get("queries", list(_DEFAULT_QUERIES))
+        # Approved callers must supply current role terms; never invent a fallback query.
+        queries = options.get("queries")
         if not isinstance(queries, list) or not 1 <= len(queries) <= 20 or any(
             not isinstance(q, str) or not 3 <= len(q.strip()) <= 300 for q in queries
         ):
