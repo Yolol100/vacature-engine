@@ -195,7 +195,7 @@ _OFFICIAL_NL_APPLICANT_EXCLUSION = re.compile(
     r"(?:applicants?|candidates?|applications?)\s+(?:from|in)|"
     r"not\s+(?:hiring|accepting)\s+(?:(?:applicants?|candidates?)\s+)?(?:from|in)|"
     r"not\s+available\s+to\s+(?:candidates?|applicants?)\s+in|"
-    r"except|excluding)\s+(?:the\s+)?(?:netherlands|nederland)\b",
+    r"except|excluding)\s+(?:the\s+)?(?:netherlands|nederland|nl)\b",
     re.IGNORECASE,
 )
 
