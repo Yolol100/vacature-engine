@@ -80,6 +80,8 @@ class OfficialNLAndEURestrictions(unittest.TestCase):
             "Not available to candidates in the Netherlands.",
             "Remote Europe, except Netherlands.",
             "European Union excluding the Netherlands.",
+            "EU excluding NL.",
+            "Remote Europe, except NL.",
         ):
             with self.subTest(instruction=instruction):
                 page = {**BASE_PAGE, "visible_text": instruction}
@@ -110,6 +112,14 @@ class OfficialNLAndEURestrictions(unittest.TestCase):
                 self.assertNotIn(
                     "explicit_nl_applicant_exclusion_on_official_page", blockers,
                 )
+
+    def test_nl_eea_region_hint_and_exception_order(self):
+        from vacature_ingestion.official_review import geography_signal
+        self.assertEqual(geography_signal("Remote from NL"), "allowed")
+        self.assertEqual(geography_signal("Remote EEA"), "allowed")
+        self.assertEqual(geography_signal("Remote EU excluding NL"), "restricted")
+        self.assertEqual(geography_signal("EEA excluding Netherlands"), "restricted")
+        self.assertEqual(geography_signal("Remote Europe"), "allowed")
 
     def test_discovery_and_unmatched_pages_cannot_be_employer_proof(self):
         page = {**BASE_PAGE,
