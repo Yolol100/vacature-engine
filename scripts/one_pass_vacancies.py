@@ -526,7 +526,12 @@ def _explicitly_skipped_feedback_url_keys(row: dict[str, Any]) -> set[str]:
         if not isinstance(value, str):
             continue
         for match in _FEEDBACK_SKIP_URL.finditer(value):
-            keys.update(_history_url_keys(match.group(1).rstrip(".,;:!?)")))
+            url = match.group(1).rstrip(".,;:!?)")
+            slug = urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1].casefold()
+            if slug in {"jobs", "careers", "job-openings", "positions",
+                        "openings", "open-positions", "apply", "join-us"}:
+                continue
+            keys.update(_history_url_keys(url))
     return keys
 
 
