@@ -56,20 +56,12 @@ configuration. Only the registered `google-jobs` discovery source is allowed.
 Search hits are *not* final verified vacancies and are never complete
 snapshots for vacancy closure.
 
-GitHub Actions retains offline regression tests. Additionally, the owner
-expressly approved a 30-minute **public-only browser discovery worker**.
-It uses the existing SerpApi secret ONLY after a free-plan account check and
-only at a 4-hour search slot. It never scrapes Google Search directly. It
-scans sanitized
-public source URLs and publishes only public job observations to a
-separate branch. Private Apps Script ingests and deduplicates pending leads.
-Official vacancy/NL eligibility verification remains on-demand.
-See \`docs/SCHEDULED-30M-BROWSER-WORKER.md\`.
-The approved public workflow also starts an ephemeral, localhost-only
-SearXNG Docker instance after checkout for free multi-engine discovery.
-Google may remain blocked, while DuckDuckGo, Bing or Brave can return
-role-specific links. Each result is still unverified, and blocked original
-job sites remain marked as such. No access-control evasion or paid API.
+Only explicitly requested, on-demand Google/ATS/feed discovery is permitted.
+The live Register's `ingestion_schedule=on_demand_chatgpt_only` is authoritative.
+GitHub Actions runs offline tests, not scheduled searches or public workers.
+A validated zero-price SerpApi account and adequate free quota are required
+before a Google request. Every hit still needs official employer/ATS verification.
+No credentials or private evidence may be committed or published.
 
 
 See [FREE-GOOGLE-DISCOVERY.md](docs/FREE-GOOGLE-DISCOVERY.md).
