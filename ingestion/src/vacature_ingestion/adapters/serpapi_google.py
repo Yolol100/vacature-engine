@@ -102,7 +102,14 @@ def _safe_candidate_url(value: object) -> str | None:
         # links. They are not employer job URLs, even with a convincing title
         # or a job URL embedded in their query string. Do not follow redirects.
         if re.fullmatch(r"(?:[a-z0-9-]+\.)*google\.[a-z]{2,3}(?:\.[a-z]{2,3})?", host.rstrip(".")):
-            first_path_part = unquote(parts.path).strip("/").split("/", 1)[0].casefold()
+            # Reject percent-encoded redirects too; never follow or unwrap them.
+            decoded_path = parts.path
+            for _ in range(5):
+                next_path = unquote(decoded_path)
+                if next_path == decoded_path:
+                    break
+                decoded_path = next_path
+            first_path_part = decoded_path.strip("/").split("/", 1)[0].casefold()
             if first_path_part in {"goto", "url", "aclk"}:
                 return None
         if host == "localhost" or host.endswith((".localhost", ".local", ".test")):
