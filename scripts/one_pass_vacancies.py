@@ -40,17 +40,18 @@ from vacature_ingestion.official_page import (
     verified_source_account,
 )
 from vacature_ingestion.requirement_match import compare_requirements, compare_requirement_dimensions
-from scripts.source_recovery import build_source_recovery_handoff
 from vacature_ingestion.final_review import (
     assessment_context, automated_ranking_blockers, validate_assessment,
 )
 # Called both as a package by tests and directly as an Actions CLI script.
 if __package__:
+    from .source_recovery import build_source_recovery_handoff
     from .source_coverage import build_source_coverage, complete_source_coverage
     from .source_health_handoff import source_health_handoff
     from .specialist_handoff import public_specialist_handoff
     from .exhaustive_source_scan import probe_unadapted_active_sources, scan_unadapted_public_job_links
 else:
+    from source_recovery import build_source_recovery_handoff
     from source_coverage import build_source_coverage, complete_source_coverage
     from source_health_handoff import source_health_handoff
     from specialist_handoff import public_specialist_handoff
