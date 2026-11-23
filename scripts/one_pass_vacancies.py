@@ -988,6 +988,7 @@ def evaluate_observations(observations: list[dict[str, Any]],
     exclusions = {"official_job_route_closed": 0, "official_job_expired": 0,
                   "official_original_post_too_old": 0,
                   "verified_mandatory_requirement_mismatch": 0,
+                  "verified_salary_below_minimum": 0,
                   "verified_below_live_thresholds": 0}
     # Exhaustive review may inspect up to 100 independent official ATS pages.
     # Fetch a bounded set concurrently, but preserve candidate order, unique
@@ -1105,7 +1106,10 @@ def evaluate_observations(observations: list[dict[str, Any]],
         if decision["status"] == "verified":
             verified.append(decision["engine_input"])
         elif decision["status"] == "ineligible":
-            exclusions["verified_mandatory_requirement_mismatch"] += 1
+            if "verified_salary_below_minimum" in decision.get("reasons", []):
+                exclusions["verified_salary_below_minimum"] += 1
+            else:
+                exclusions["verified_mandatory_requirement_mismatch"] += 1
         else:
             candidate["still_to_verify"] = decision["missing"]
             pending.append(candidate)
