@@ -40,6 +40,7 @@ from vacature_ingestion.official_page import (
     verified_source_account,
 )
 from vacature_ingestion.requirement_match import compare_requirements, compare_requirement_dimensions
+from scripts.source_recovery import build_source_recovery_handoff
 from vacature_ingestion.final_review import (
     assessment_context, automated_ranking_blockers, validate_assessment,
 )
@@ -1343,6 +1344,10 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
             mode=mode,
         ),
     }
+    # This queue is a proposed next step, not evidence of source completion.
+    audit_report["source_recovery"] = build_source_recovery_handoff(
+        tables["Bronnen"], audit_report["coverage"], all_attempts,
+    )
     # Audit-only proposals are generated from actual, timestamped attempts.
     # The technical caller holds read-only Register credentials and never writes these
     # back into Google Sheets or fills missing historical health timestamps.
