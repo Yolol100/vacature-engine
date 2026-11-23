@@ -225,15 +225,21 @@ class SourceSpecTests(unittest.TestCase):
         self.assertEqual(1, len(google))
         self.assertEqual("google-jobs", google[0].get("source_id"))
 
-    def test_google_queries_target_wordpress_roles_only(self):
+    def test_google_queries_cover_wordpress_webdesign_shopify_and_remote(self):
         google = _load("source-specs.google-optional.json")
         options = google[0].get("options", {})
         queries = options.get("queries", [])
-        self.assertEqual(4, len(queries))
+        self.assertEqual(6, len(queries))
+        self.assertLessEqual(len(queries), options["max_requests_per_run"])
+        self.assertGreaterEqual(options["free_quota_reserve"], 10)
         combined = "\n".join(queries).casefold()
-        self.assertIn("woocommerce", combined)
-        self.assertIn("elementor", combined)
-        self.assertIn("wordpress support", combined)
+        for keyword in (
+            "woocommerce", "elementor", "wordpress support",
+            "shopify", "web designer", "front-end developer",
+            "site:apply.bruntworkcareers.co/jobs/", "part-time",
+        ):
+            with self.subTest(keyword=keyword):
+                self.assertIn(keyword, combined)
         self.assertNotIn("ai workflow automation", combined)
 
 
