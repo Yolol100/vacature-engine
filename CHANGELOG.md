@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased — 2026-11-24 full on-demand source-evidence and browser handoff
+
+- Expanded optional Google/X-ray discovery from WordPress-only to webdesign,
+  Shopify/ecommerce and frontend, including BruntWork, StoreJobs and That Works.
+- Added `scripts/deep_search_handoff.py` to compare live active source IDs
+  against **actual per-listing content/pagination evidence**, identify unfinished
+  employers and request Google-to-browser continuation when fewer than five
+  verified jobs remain; never invoke search or background tasks from the helper.
+- Disambiguated the existing source-coverage routing-plan success from the
+  absence of true deep source evidence.
+- Documented the Chat-mode connected Browser limitation, Work Cloud Browser
+  and explicit recorded partial states. Salary, official employer, NL eligibility,
+  duplicate and applicant-proof gates remain caller-owned and unchanged.
+- Added offline positive/negative regression tests; CI does not certify a
+  real 195-source full job crawl, a passed online salary verification, nor a
+  production browser execution.
+
 ## Unreleased — verified ranking and bounded source expansion
 
 - Label public GitHub run modes so smoke/Google account-only checks cannot be mistaken for full source publications.
