@@ -16,6 +16,11 @@
 - Added offline positive/negative regression tests; CI does not certify a
   real 195-source full job crawl, a passed online salary verification, nor a
   production browser execution.
+- Added an opt-in live-Config first-party EUR salary confirmation gate for
+  final vacancy ranking: monthly/explicit annual EUR, verified floor and safe
+  pending/rejection paths. Missing pay, other currencies, hourly rates,
+  overlapping bands and unproven part-time comparisons cannot silently rank.
+  Other workflows retain legacy advisory salary behavior unless opted in.
 
 ## Unreleased — verified ranking and bounded source expansion
 
