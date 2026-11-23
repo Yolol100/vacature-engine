@@ -9,7 +9,7 @@
     "retries": 0,
     "options": {
       "queries": [
-        "site:apply.bruntworkcareers.co/jobs/ (WordPress OR WooCommerce OR Shopify OR \"Web Designer\" OR \"Front-End Developer\") remote",
+        "(site:apply.bruntworkcareers.co/jobs/ OR site:storejobs.dev/jobs/ OR site:careers.thatworks.agency/jobs/) (WordPress OR WooCommerce OR Shopify OR \"Web Designer\" OR \"Front-End Developer\") remote",
         "(site:jobs.ashbyhq.com OR site:job-boards.greenhouse.io) (WordPress OR WooCommerce OR \"web designer\" OR Shopify OR frontend) (remote OR worldwide OR Europe)",
         "(site:jobs.lever.co OR site:apply.workable.com) (WordPress OR WooCommerce OR Elementor OR \"web designer\" OR Shopify) (remote OR anywhere OR Europe)",
         "site:jobs.wordpress.net/job (WordPress OR WooCommerce OR Elementor OR designer OR developer) remote",
