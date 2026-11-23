@@ -236,7 +236,7 @@ class SourceSpecTests(unittest.TestCase):
         for keyword in (
             "woocommerce", "elementor", "wordpress support",
             "shopify", "web designer", "front-end developer",
-            "site:apply.bruntworkcareers.co/jobs/", "site:storejobs.dev/jobs/",
+            "site:apply.bruntworkcareers.co/jobs/", "site:storejobs.dev",
             "site:careers.thatworks.agency/jobs/", "part-time",
         ):
             with self.subTest(keyword=keyword):
