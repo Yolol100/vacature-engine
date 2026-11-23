@@ -82,16 +82,12 @@ def build_source_recovery_handoff(
         # there is real per-source listing content evidence elsewhere.
         if state == "excluded":
             continue
-        if state == "direct_attempt_succeeded":
-            # Existing adapter evidence is reviewed in the separate specialist
-            # workflow; do not use this triage queue to infer its completion.
-            continue
         domain = _public_domain(str(row.get("base_url") or ""))
         restricted = failure in _ACCESS_LIMITS
         if restricted:
             route = "public_search_only_no_access_bypass"
-        elif state == "public_job_links_discovered_unverified":
-            route = "verify_exact_official_roles_first"
+        elif state in {"public_job_links_discovered_unverified", "direct_attempt_succeeded"}:
+            route = "verify_listing_pagination_and_exact_official_roles"
         else:
             route = "targeted_listing_or_official_ats_then_public_search"
         queries = ([
