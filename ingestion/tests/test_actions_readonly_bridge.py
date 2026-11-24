@@ -63,7 +63,7 @@ class DiscoveryClient:
 
     def get_json(self, url, headers=None):
         self.calls.append(url)
-        if "jobicy.com/api/v2/remote-jobs" in url:
+        if "jobicy.com/api/jobs" in url:
             return {"jobs": [{"id": 400, "jobTitle": "Remote WordPress Developer",
                               "url": "https://jobicy.com/jobs/400", "companyName": "Example",
                               "jobGeo": "Europe"}]}
