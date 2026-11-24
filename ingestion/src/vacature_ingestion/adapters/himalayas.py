@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlencode
 
@@ -13,6 +14,16 @@ def _restriction_name(value: Any) -> str | None:
     if isinstance(value, dict):
         return clean_text(value.get("name") or value.get("label") or value.get("value"))
     return clean_text(value)
+
+
+def _provider_date(value: Any) -> str | None:
+    # The public API may return Unix seconds rather than ISO strings.
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            return datetime.fromtimestamp(value, tz=timezone.utc).isoformat()
+        except (ValueError, OverflowError, OSError):
+            return None
+    return clean_text(value) if isinstance(value, str) else None
 
 
 class HimalayasAdapter(Adapter):
@@ -63,26 +74,35 @@ class HimalayasAdapter(Adapter):
             return jobs[: spec.max_jobs]
 
         base = spec.endpoint or "https://himalayas.app/jobs/api"
-        cursor: str | None = None
-        seen_cursors: set[str] = set()
+        offset = 0
         page = 0
+        seen_ids: set[str] = set()
         while len(jobs) < spec.max_jobs and page < max_pages:
             page += 1
-            params: dict[str, object] = {"limit": 20}
-            if cursor:
-                params["cursor"] = cursor
+            params = {"limit": min(20, spec.max_jobs - len(jobs)), "offset": offset}
             sep = "&" if "?" in base else "?"
             payload = client.get_json(f"{base}{sep}{urlencode(params)}")
             batch = payload.get("jobs") if isinstance(payload, dict) else None
             if not isinstance(batch, list):
                 raise ValueError("Himalayas payload jobs must be a list")
-            jobs.extend(item for item in batch if isinstance(item, dict))
-            cursor = clean_text(payload.get("nextCursor")) if isinstance(payload, dict) else None
-            if not cursor or not batch:
+            if not batch:
                 break
-            if cursor in seen_cursors:
-                raise ValueError("Himalayas repeated cursor")
-            seen_cursors.add(cursor)
+            fresh = []
+            for item in batch:
+                if not isinstance(item, dict):
+                    continue
+                identity = clean_text(item.get("guid")) or clean_text(item.get("applicationLink"))
+                if identity and identity in seen_ids:
+                    continue
+                if identity:
+                    seen_ids.add(identity)
+                fresh.append(item)
+            if not fresh:
+                raise ValueError("Himalayas repeated or malformed offset page")
+            jobs.extend(fresh)
+            offset += len(batch)
+            if len(batch) < params["limit"]:
+                break
             if len(jobs) < spec.max_jobs and page < max_pages:
                 time.sleep(0.5)
         return jobs[: spec.max_jobs]
@@ -92,9 +112,12 @@ class HimalayasAdapter(Adapter):
         url = clean_text(record.get("applicationLink"))
         if not title or not url:
             return None
-        restrictions = record.get("locationRestrictions") if isinstance(record.get("locationRestrictions"), list) else []
+        raw_restrictions = record.get("locationRestrictions")
+        restrictions = raw_restrictions if isinstance(raw_restrictions, list) else []
         restriction_names = [name for name in (_restriction_name(item) for item in restrictions) if name]
-        location = ", ".join(restriction_names) or "Worldwide"
+        location = ", ".join(restriction_names) or (
+            "Worldwide" if raw_restrictions == [] else "Remote"
+        )
         salary = None
         if record.get("minSalary") is not None or record.get("maxSalary") is not None:
             salary = {
@@ -116,9 +139,9 @@ class HimalayasAdapter(Adapter):
             "title": title,
             "location": location,
             "description": html_to_text(record.get("description")),
-            "published_at": clean_text(record.get("pubDate")),
+            "published_at": _provider_date(record.get("pubDate")),
             "updated_at": None,
-            "valid_through": clean_text(record.get("expiryDate")),
+            "valid_through": _provider_date(record.get("expiryDate")),
             "employment_type": clean_text(record.get("employmentType")),
             "salary": salary,
             "listing_language": spec.listing_language,
@@ -131,8 +154,8 @@ class HimalayasAdapter(Adapter):
                 "company_slug": record.get("companySlug"),
                 "location_restrictions": restrictions,
                 "location_restriction_names": restriction_names,
-                "timezone_restrictions": record.get("timezoneRestrictions"),
-                "categories": record.get("categories"),
+                "timezone_restrictions": record.get("timezoneRestriction", record.get("timezoneRestrictions")),
+                "categories": record.get("category", record.get("categories")),
                 "discovery_query": query,
                 "discovery_country": clean_text(spec.options.get("country")),
                 "attribution_required": True,

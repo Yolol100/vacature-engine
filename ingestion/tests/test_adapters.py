@@ -92,6 +92,38 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(all(p["country"] == ["NL"] for p in client.params))
         self.assertFalse(ADAPTERS["himalayas"].is_complete_snapshot(spec, rows))
 
+    def test_himalayas_browse_uses_documented_offset_not_legacy_cursor(self):
+        from unittest.mock import patch
+        from urllib.parse import parse_qs, urlsplit
+        class Client:
+            def __init__(self): self.offsets = []
+            def get_json(self, url):
+                q = parse_qs(urlsplit(url).query)
+                self.offsets.append(int(q["offset"][0]))
+                if "cursor" in q:
+                    raise AssertionError("legacy cursor must not be sent")
+                start = self.offsets[-1]
+                return {"jobs": [{"guid": str(n)} for n in range(start, min(start + int(q["limit"][0]), 45))]}
+        client = Client()
+        spec = SourceSpec("himalayas", "discovery_api", "himalayas", "global",
+                          max_jobs=60)
+        with patch("vacature_ingestion.adapters.himalayas.time.sleep"):
+            rows = ADAPTERS["himalayas"].fetch(client, spec)
+        self.assertEqual([0, 20, 40], client.offsets)
+        self.assertEqual(45, len(rows))
+
+    def test_himalayas_missing_location_is_not_worldwide_and_epoch_is_iso(self):
+        spec = SourceSpec("himalayas", "discovery_api", "himalayas", "global")
+        row = {"guid": "h1", "title": "Shopify Developer",
+               "applicationLink": "https://himalayas.app/jobs/shopify",
+               "pubDate": 1795000000, "timezoneRestriction": ["UTC+1"],
+               "category": ["Engineering"]}
+        out = ADAPTERS["himalayas"].normalize_records([row], spec)[0]
+        self.assertEqual("Remote", out["location"])
+        self.assertEqual("2026-11-18T11:06:40+00:00", out["published_at"])
+        self.assertEqual(["UTC+1"], out["source_metadata"]["timezone_restrictions"])
+        self.assertEqual(["Engineering"], out["source_metadata"]["categories"])
+
     def test_himalayas_malformed_payload_is_not_empty_success(self):
         class Client:
             def get_json(self, url): return {"error": "invalid"}

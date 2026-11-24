@@ -82,10 +82,12 @@ No paid SerpApi, scheduled scans, auto-application or CAPTCHA workarounds.
   frontend developer. Existing WordPress queries remain. Official WWR feeds:
   https://weworkremotely.com/remote-job-rss-feed (attribution required).
 - Himalayas uses the documented NL country filter (includes worldwide roles),
-  short-page-safe pagination with explicit bounded request caps, and never
+  short-page-safe search pagination and documented offset/limit browse pagination
+  with explicit bounded request caps, and never
   upgrades filtered or capped discovery to complete source evidence. See
   https://himalayas.app/api. Jobicy v2 count is bounded to the documented 100;
-  no RSS fallback after access denial or rate limiting. See
+  no RSS fallback after access denial or rate limiting. Respect Jobicy's hourly
+  automated polling limit; cache shared RSS responses and do not schedule scans. See
   https://jobicy.com/jobs-rss-feed. Both still require independent employer proof.
 - Google Custom Search JSON API is closed to new customers and existing access
   ends 2027-01-01 (https://developers.google.com/custom-search/v1/overview).
