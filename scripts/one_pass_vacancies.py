@@ -45,11 +45,13 @@ from vacature_ingestion.final_review import (
 )
 # Called both as a package by tests and directly as an Actions CLI script.
 if __package__:
+    from .source_recovery import build_source_recovery_handoff
     from .source_coverage import build_source_coverage, complete_source_coverage
     from .source_health_handoff import source_health_handoff
     from .specialist_handoff import public_specialist_handoff
     from .exhaustive_source_scan import probe_unadapted_active_sources, scan_unadapted_public_job_links
 else:
+    from source_recovery import build_source_recovery_handoff
     from source_coverage import build_source_coverage, complete_source_coverage
     from source_health_handoff import source_health_handoff
     from specialist_handoff import public_specialist_handoff
@@ -1343,6 +1345,10 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
             mode=mode,
         ),
     }
+    # This queue is a proposed next step, not evidence of source completion.
+    audit_report["source_recovery"] = build_source_recovery_handoff(
+        tables["Bronnen"], audit_report["coverage"], all_attempts,
+    )
     # Audit-only proposals are generated from actual, timestamped attempts.
     # The technical caller holds read-only Register credentials and never writes these
     # back into Google Sheets or fills missing historical health timestamps.

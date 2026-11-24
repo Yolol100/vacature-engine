@@ -287,6 +287,29 @@ class ExhaustiveScanTests(unittest.TestCase):
         self.assertTrue(all(not x.get("published_at") for x in items))
         self.assertTrue(all(not x.get("remote") for x in items))
 
+    def test_public_link_discovery_includes_webdesign_shopify_and_frontend(self):
+        html = """
+        <a href="/careers/shopify-theme-developer">Shopify Theme Developer</a>
+        <a href="/jobs/ecommerce-ux-designer">Ecommerce UX Designer</a>
+        <a href="/jobs/frontend-engineer">Frontend Engineer</a>
+        <a href="/careers/web-designer">Web Designer</a>
+        <a href="/careers/shopify-marketing-manager">Shopify Marketing Manager</a>
+        """
+        source = {
+            "source_id": "company-shop", "source_type": "employer_direct",
+            "source_name": "Shop Design", "base_url": "https://example.org/",
+            "status": "active",
+        }
+        items = public_job_links(html, source)
+        self.assertEqual(
+            {x["title"] for x in items},
+            {"Shopify Theme Developer", "Ecommerce UX Designer",
+             "Frontend Engineer", "Web Designer"},
+        )
+        self.assertTrue(all(x["source_type"] == "discovery" for x in items))
+        self.assertTrue(all(x.get("source_metadata", {}).get("public_html_job_link_unverified")
+                            for x in items))
+
     def test_bounded_scan_records_all_failed_and_successful_sources(self):
         rows = [
             {"source_id": "company-" + str(i),
