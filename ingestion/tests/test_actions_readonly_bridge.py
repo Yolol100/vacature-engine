@@ -122,6 +122,27 @@ class ReadonlyDiscoveryBridgeTests(unittest.TestCase):
                 self.assertEqual(len(row["source_job_id"]), 24)
                 self.assertLessEqual(len(client.calls), 2)
 
+    def test_bridge_uses_only_pinned_primary_and_rejects_duplicate_primary(self):
+        import json
+        import tempfile
+        from pathlib import Path
+        primary = {"source_id": "jobicy-api", "source_type": "discovery_api",
+                   "adapter": "jobicy", "account": "global", "max_jobs": 100,
+                   "options": {"tag": "wordpress"}}
+        secondary = {**primary, "account": "shopify", "options": {"tag": "shopify"}}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "specs.json"
+            path.write_text(json.dumps([secondary, primary]), encoding="utf-8")
+            client = DiscoveryClient()
+            result = read_discovery("jobicy-api", client, manifest_path=path)
+            self.assertEqual(1, len(result["jobs"]))
+            self.assertEqual("global", result["jobs"][0]["source_account"])
+            self.assertEqual(1, len(client.calls))
+            self.assertIn("tag=wordpress", client.calls[0])
+            path.write_text(json.dumps([primary, secondary, primary]), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "Missing or duplicate discovery source"):
+                read_discovery("jobicy-api", DiscoveryClient(), manifest_path=path)
+
     def test_arbeitnow_quarantines_untrusted_only_and_reports_partial(self):
         class Mixed(DiscoveryClient):
             def get_json(self, url, headers=None):
