@@ -48,6 +48,10 @@ _DEPLOY_ENDPOINTS = {
         "https://jobs.wordpress.net/job_category/plugin-development/feed/",
     ("weworkremotely", "programming"):
         "https://weworkremotely.com/categories/remote-programming-jobs.rss",
+    ("weworkremotely", "design"):
+        "https://weworkremotely.com/categories/remote-design-jobs.rss",
+    ("weworkremotely", "front-end"):
+        "https://weworkremotely.com/categories/remote-front-end-programming-jobs.rss",
     ("remoteok", "global"): "https://remoteok.com/api",
     ("teamtailor", "servebolt"): "https://careers.servebolt.com/jobs.rss",
 }
@@ -62,6 +66,7 @@ _DEPLOY_OPTION_FIELDS = {
     "canonical_verification_required", "query", "sort",
     "refresh_semantics", "tag", "rss_fallback_url",
     "feed_delay_hours", "provider_date_not_original", "api_region",
+    "country", "max_pages",
 }
 
 
@@ -140,6 +145,13 @@ def _validate_deploy_spec_contract(specs: object) -> None:
         options = spec.get("options", {})
         if not isinstance(options, dict) or set(options) - _DEPLOY_OPTION_FIELDS:
             raise ValueError("Unexpected nested source options")
+        if "country" in options and (adapter != "himalayas" or options["country"] != "NL"):
+            raise ValueError("Unapproved country filter")
+        if "max_pages" in options and (
+            adapter != "himalayas" or type(options["max_pages"]) is not int
+            or not 1 <= options["max_pages"] <= 5
+        ):
+            raise ValueError("Unbounded discovery pagination")
         registry_id = options.get("registry_source_id")
         if registry_id is not None and (
             not isinstance(registry_id, str)
@@ -175,6 +187,21 @@ class SourceSpecTests(unittest.TestCase):
         specs = _load("source-specs.deploy.json")
         ids = {str(spec.get("source_id")) for spec in specs}
         self.assertTrue({"we-work-remotely", "remote-ok", "himalayas", "jobicy-api", "remotive"}.issubset(ids))
+
+    def test_public_discovery_covers_all_material_role_families(self):
+        specs = _load("source-specs.deploy.json")
+        for adapter, key in (("himalayas", "query"), ("jobicy", "tag")):
+            rows = [s for s in specs if s["adapter"] == adapter]
+            self.assertEqual({"wordpress", "shopify", "web designer", "frontend developer"},
+                             {s["options"][key] for s in rows})
+            self.assertTrue(all(s["max_jobs"] <= 100 for s in rows))
+            self.assertTrue(all(s["options"].get("attribution_required") for s in rows))
+        himalayas = [s for s in specs if s["adapter"] == "himalayas"]
+        self.assertTrue(all(s["options"]["country"] == "NL" and
+                            1 <= s["options"]["max_pages"] <= 5 for s in himalayas))
+        wwr = [s for s in specs if s["adapter"] == "weworkremotely"]
+        self.assertEqual({"programming", "design", "front-end"},
+                         {s["account"] for s in wwr})
 
     def test_wordpress_employer_adapters_remain_without_automation_only_sources(self):
         specs = _load("source-specs.deploy.json")

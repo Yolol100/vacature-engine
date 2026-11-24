@@ -239,6 +239,34 @@
     }
   },
   {
+    "source_id": "we-work-remotely",
+    "source_type": "job_board",
+    "adapter": "weworkremotely",
+    "account": "design",
+    "endpoint": "https://weworkremotely.com/categories/remote-design-jobs.rss",
+    "listing_language": "en",
+    "max_jobs": 200,
+    "options": {
+      "feed_scope": "design",
+      "attribution_required": true,
+      "canonical_verification_required": true
+    }
+  },
+  {
+    "source_id": "we-work-remotely",
+    "source_type": "job_board",
+    "adapter": "weworkremotely",
+    "account": "front-end",
+    "endpoint": "https://weworkremotely.com/categories/remote-front-end-programming-jobs.rss",
+    "listing_language": "en",
+    "max_jobs": 200,
+    "options": {
+      "feed_scope": "front-end",
+      "attribution_required": true,
+      "canonical_verification_required": true
+    }
+  },
+  {
     "source_id": "remote-ok",
     "source_type": "job_board",
     "adapter": "remoteok",
@@ -260,7 +288,59 @@
     "options": {
       "query": "wordpress",
       "sort": "recent",
-      "refresh_semantics": "provider data refreshes every 24h"
+      "refresh_semantics": "provider data refreshes every 24h",
+      "country": "NL",
+      "max_pages": 5,
+      "attribution_required": true,
+      "canonical_verification_required": true
+    }
+  },
+  {
+    "source_id": "himalayas",
+    "source_type": "discovery_api",
+    "adapter": "himalayas",
+    "account": "shopify",
+    "max_jobs": 80,
+    "options": {
+      "query": "shopify",
+      "sort": "recent",
+      "refresh_semantics": "provider data refreshes every 24h",
+      "country": "NL",
+      "max_pages": 4,
+      "attribution_required": true,
+      "canonical_verification_required": true
+    }
+  },
+  {
+    "source_id": "himalayas",
+    "source_type": "discovery_api",
+    "adapter": "himalayas",
+    "account": "web-design",
+    "max_jobs": 80,
+    "options": {
+      "query": "web designer",
+      "sort": "recent",
+      "refresh_semantics": "provider data refreshes every 24h",
+      "country": "NL",
+      "max_pages": 4,
+      "attribution_required": true,
+      "canonical_verification_required": true
+    }
+  },
+  {
+    "source_id": "himalayas",
+    "source_type": "discovery_api",
+    "adapter": "himalayas",
+    "account": "frontend",
+    "max_jobs": 80,
+    "options": {
+      "query": "frontend developer",
+      "sort": "recent",
+      "refresh_semantics": "provider data refreshes every 24h",
+      "country": "NL",
+      "max_pages": 4,
+      "attribution_required": true,
+      "canonical_verification_required": true
     }
   },
   {
@@ -268,9 +348,45 @@
     "source_type": "discovery_api",
     "adapter": "jobicy",
     "account": "global",
-    "max_jobs": 200,
+    "max_jobs": 100,
     "options": {
       "tag": "wordpress",
+      "attribution_required": true,
+      "rss_fallback_url": "https://jobicy.com/jobs/feed"
+    }
+  },
+  {
+    "source_id": "jobicy-api",
+    "source_type": "discovery_api",
+    "adapter": "jobicy",
+    "account": "shopify",
+    "max_jobs": 100,
+    "options": {
+      "tag": "shopify",
+      "attribution_required": true,
+      "rss_fallback_url": "https://jobicy.com/jobs/feed"
+    }
+  },
+  {
+    "source_id": "jobicy-api",
+    "source_type": "discovery_api",
+    "adapter": "jobicy",
+    "account": "web-design",
+    "max_jobs": 100,
+    "options": {
+      "tag": "web designer",
+      "attribution_required": true,
+      "rss_fallback_url": "https://jobicy.com/jobs/feed"
+    }
+  },
+  {
+    "source_id": "jobicy-api",
+    "source_type": "discovery_api",
+    "adapter": "jobicy",
+    "account": "frontend",
+    "max_jobs": 100,
+    "options": {
+      "tag": "frontend developer",
       "attribution_required": true,
       "rss_fallback_url": "https://jobicy.com/jobs/feed"
     }

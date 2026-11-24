@@ -23,16 +23,25 @@ class HimalayasAdapter(Adapter):
         query = clean_text(spec.options.get("query")) if isinstance(spec.options, dict) else None
         sort = clean_text(spec.options.get("sort")) if isinstance(spec.options, dict) else None
         jobs: list[dict[str, Any]] = []
+        options = spec.options if isinstance(spec.options, dict) else {}
+        country = clean_text(options.get("country"))
+        max_pages = options.get("max_pages", max(1, spec.max_jobs))
+        if type(max_pages) is not int or not 1 <= max_pages <= 20000:
+            raise ValueError("Invalid Himalayas max_pages")
+        if country and (len(country) != 2 or not country.isascii() or not country.isalpha()):
+            raise ValueError("Invalid Himalayas country code")
 
         if query:
             base = spec.endpoint or "https://himalayas.app/jobs/api/search"
             page = 1
             seen_ids: set[str] = set()
-            while len(jobs) < spec.max_jobs:
+            while len(jobs) < spec.max_jobs and page <= max_pages:
                 params = {"q": query, "sort": sort or "recent", "page": page}
+                if country:
+                    params["country"] = country.upper()
                 sep = "&" if "?" in base else "?"
                 payload = client.get_json(f"{base}{sep}{urlencode(params)}")
-                batch = payload.get("jobs", []) if isinstance(payload, dict) else []
+                batch = payload.get("jobs") if isinstance(payload, dict) else None
                 if not isinstance(batch, list):
                     raise ValueError("Himalayas search payload jobs must be a list")
                 fresh: list[dict[str, Any]] = []
@@ -49,26 +58,33 @@ class HimalayasAdapter(Adapter):
                 if not batch or not fresh:
                     break
                 page += 1
-                if len(jobs) < spec.max_jobs:
+                if len(jobs) < spec.max_jobs and page <= max_pages:
                     time.sleep(0.5)
             return jobs[: spec.max_jobs]
 
         base = spec.endpoint or "https://himalayas.app/jobs/api"
         cursor: str | None = None
-        while len(jobs) < spec.max_jobs:
+        seen_cursors: set[str] = set()
+        page = 0
+        while len(jobs) < spec.max_jobs and page < max_pages:
+            page += 1
             params: dict[str, object] = {"limit": 20}
             if cursor:
                 params["cursor"] = cursor
             sep = "&" if "?" in base else "?"
             payload = client.get_json(f"{base}{sep}{urlencode(params)}")
-            batch = payload.get("jobs", []) if isinstance(payload, dict) else []
+            batch = payload.get("jobs") if isinstance(payload, dict) else None
             if not isinstance(batch, list):
                 raise ValueError("Himalayas payload jobs must be a list")
             jobs.extend(item for item in batch if isinstance(item, dict))
             cursor = clean_text(payload.get("nextCursor")) if isinstance(payload, dict) else None
             if not cursor or not batch:
                 break
-            time.sleep(0.5)
+            if cursor in seen_cursors:
+                raise ValueError("Himalayas repeated cursor")
+            seen_cursors.add(cursor)
+            if len(jobs) < spec.max_jobs and page < max_pages:
+                time.sleep(0.5)
         return jobs[: spec.max_jobs]
 
     def normalize_record(self, record: dict[str, Any], spec: SourceSpec, now: str) -> dict[str, Any] | None:
@@ -118,5 +134,8 @@ class HimalayasAdapter(Adapter):
                 "timezone_restrictions": record.get("timezoneRestrictions"),
                 "categories": record.get("categories"),
                 "discovery_query": query,
+                "discovery_country": clean_text(spec.options.get("country")),
+                "attribution_required": True,
+                "canonical_verification_required": True,
             },
         }

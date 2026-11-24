@@ -41,7 +41,7 @@ class JobicyAdapter(Adapter):
 
     def _fetch_api(self, client: Any, spec: SourceSpec) -> list[dict[str, Any]]:
         base = spec.endpoint or "https://jobicy.com/api/v2/remote-jobs"
-        count = min(max(1, spec.max_jobs), 200)
+        count = min(max(1, spec.max_jobs), 100)
         params: dict[str, object] = {"count": count}
         if isinstance(spec.options, dict):
             tag = clean_text(spec.options.get("tag"))
@@ -147,7 +147,10 @@ class JobicyAdapter(Adapter):
         options = spec.options if isinstance(spec.options, dict) else {}
         try:
             rows = self._fetch_api(client, spec)
-        except (FetchError, ValueError):
+        except (FetchError, ValueError) as exc:
+            # An access denial or rate limit is not permission to switch routes.
+            if isinstance(exc, FetchError) and exc.status in {401, 403, 429}:
+                raise
             rss_url = clean_text(options.get("rss_fallback_url"))
             if not rss_url:
                 raise

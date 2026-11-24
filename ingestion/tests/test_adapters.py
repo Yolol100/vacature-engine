@@ -73,6 +73,59 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(out["listing_language"],"en")
         self.assertIn("Build WordPress products.",out["description"])
 
+    def test_himalayas_nl_pagination_continues_short_pages_and_obeys_cap(self):
+        from unittest.mock import patch
+        from urllib.parse import parse_qs, urlsplit
+        class Client:
+            def __init__(self): self.params = []
+            def get_json(self, url):
+                params = parse_qs(urlsplit(url).query)
+                self.params.append(params)
+                return {"jobs": [{"guid": str(len(self.params))}]}
+        client = Client()
+        spec = SourceSpec("himalayas", "discovery_api", "himalayas", "shopify",
+                          max_jobs=100, options={"query": "shopify", "country": "NL", "max_pages": 3})
+        with patch("vacature_ingestion.adapters.himalayas.time.sleep"):
+            rows = ADAPTERS["himalayas"].fetch(client, spec)
+        self.assertEqual(3, len(rows))
+        self.assertEqual(["1", "2", "3"], [p["page"][0] for p in client.params])
+        self.assertTrue(all(p["country"] == ["NL"] for p in client.params))
+        self.assertFalse(ADAPTERS["himalayas"].is_complete_snapshot(spec, rows))
+
+    def test_himalayas_malformed_payload_is_not_empty_success(self):
+        class Client:
+            def get_json(self, url): return {"error": "invalid"}
+        spec = SourceSpec("himalayas", "discovery_api", "himalayas", "global",
+                          options={"query": "wordpress"})
+        with self.assertRaisesRegex(ValueError, "jobs must be a list"):
+            ADAPTERS["himalayas"].fetch(Client(), spec)
+
+    def test_jobicy_uses_current_documented_count_limit(self):
+        from urllib.parse import parse_qs, urlsplit
+        class Client:
+            def get_json(self, url):
+                self.params = parse_qs(urlsplit(url).query)
+                return {"jobs": []}
+        client = Client()
+        spec = SourceSpec("jobicy-api", "discovery_api", "jobicy", "shopify",
+                          max_jobs=200, options={"tag": "shopify"})
+        ADAPTERS["jobicy"].fetch(client, spec)
+        self.assertEqual(["100"], client.params["count"])
+        self.assertEqual(["shopify"], client.params["tag"])
+
+    def test_jobicy_never_falls_back_after_denial_or_rate_limit(self):
+        class Client:
+            def __init__(self, status): self.status = status
+            def get_json(self, url):
+                raise FetchError("blocked", "no permission", status=self.status)
+            def get_text(self, url, headers=None):
+                raise AssertionError("must not bypass access limits")
+        spec = SourceSpec("jobicy-api", "discovery_api", "jobicy", "global",
+                          options={"rss_fallback_url": "https://jobicy.com/jobs/feed"})
+        for status in (401, 403, 429):
+            with self.subTest(status=status), self.assertRaises(FetchError):
+                ADAPTERS["jobicy"].fetch(Client(status), spec)
+
     def test_himalayas_maps_remote_restrictions_and_salary(self):
         spec=SourceSpec("himalayas","discovery_api","himalayas","global")
         row={"guid":"h1","title":"WordPress Engineer","companyName":"Acme","applicationLink":"https://himalayas.app/jobs/acme-wordpress","description":"<p>Build WordPress</p>","pubDate":"2026-09-04T00:00:00Z","expiryDate":"2026-10-04T00:00:00Z","employmentType":"Full Time","minSalary":60000,"maxSalary":80000,"currency":"EUR","salaryPeriod":"annual","locationRestrictions":[]}

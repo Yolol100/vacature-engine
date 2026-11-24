@@ -74,3 +74,26 @@ a guarantee that all internet jobs were discovered. Tests are synthetic:
 synthetic QA and documented routes. CVs, CandidateEvidence, mailbox material
 and application status stay private in the source-of-truth Register.
 No paid SerpApi, scheduled scans, auto-application or CAPTCHA workarounds.
+
+## Public feed expansion and alternative search (2026-11-24)
+
+- The existing Register-gated adapters gain eight scoped discovery instances:
+  WWR design/front-end RSS, Himalayas and Jobicy Shopify, web designer and
+  frontend developer. Existing WordPress queries remain. Official WWR feeds:
+  https://weworkremotely.com/remote-job-rss-feed (attribution required).
+- Himalayas uses the documented NL country filter (includes worldwide roles),
+  short-page-safe pagination with explicit bounded request caps, and never
+  upgrades filtered or capped discovery to complete source evidence. See
+  https://himalayas.app/api. Jobicy v2 count is bounded to the documented 100;
+  no RSS fallback after access denial or rate limiting. See
+  https://jobicy.com/jobs-rss-feed. Both still require independent employer proof.
+- Google Custom Search JSON API is closed to new customers and existing access
+  ends 2027-01-01 (https://developers.google.com/custom-search/v1/overview).
+  Do not introduce that API as a new dependency. The existing optional Google
+  adapter remains subject to its own authorization, quota and availability.
+- Native ChatGPT web and authorized Exa search may discover exact public
+  employer pages when the Google route is unavailable. Log provider identity,
+  actual queries, URLs, and missing capabilities independently. Neither Exa
+  nor native web is proof of a Google request or interactive browser execution.
+- Offline tests do not establish live API access, current listing coverage,
+  verified salary, remote eligibility, or completed pagination.
