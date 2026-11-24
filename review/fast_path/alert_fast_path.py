@@ -36,23 +36,34 @@ async def stream_sources(
     ids = list(dict.fromkeys(source_ids))
     gate = asyncio.Semaphore(concurrency)
 
+    loop = asyncio.get_running_loop()
+    end = loop.time() + total_s
+
     async def one(source):
         async with gate:
+            source_end = loop.time() + per_source_s
+            deadline = min(source_end, end)
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                return Outcome(source, "run_timeout")
             try:
-                result = await asyncio.wait_for(fetch(source), timeout=per_source_s)
+                result = await asyncio.wait_for(fetch(source), timeout=remaining)
             except asyncio.TimeoutError:
-                return Outcome(source, "source_timeout")
+                status = "run_timeout" if source_end >= end or loop.time() >= end else "source_timeout"
+                return Outcome(source, status)
             except Exception:
-                return Outcome(source, "source_error")
+                status = "run_timeout" if loop.time() >= end else "source_error"
+                return Outcome(source, status)
+            if loop.time() >= end:
+                return Outcome(source, "run_timeout")
             return Outcome(source, "fetched", result)
 
     tasks = {asyncio.create_task(one(source)): source for source in ids}
     pending = set(tasks)
-    end = asyncio.get_running_loop().time() + total_s
     try:
         while pending:
             done, pending = await asyncio.wait(
-                pending, timeout=max(0, end - asyncio.get_running_loop().time()),
+                pending, timeout=max(0, end - loop.time()),
                 return_when=asyncio.FIRST_COMPLETED,
             )
             if not done:
