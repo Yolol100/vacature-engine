@@ -1,0 +1,8 @@
+[
+  {"source_id": "ashby", "source_type": "ats", "adapter": "ashby", "account": "eneba", "employer": "Eneba", "max_jobs": 80, "timeout_seconds": 12, "retries": 0, "max_response_bytes": 3000000, "options": {"registry_source_id": "eneba-ashby-careers"}},
+  {"source_id": "lever", "source_type": "ats", "adapter": "lever", "account": "superside", "employer": "Superside", "max_jobs": 80, "timeout_seconds": 12, "retries": 0, "max_response_bytes": 3000000, "options": {"registry_source_id": "company-superside"}},
+  {"source_id": "greenhouse", "source_type": "ats", "adapter": "greenhouse", "account": "storyblok", "employer": "Storyblok", "max_jobs": 80, "timeout_seconds": 12, "retries": 0, "max_response_bytes": 3000000, "options": {"registry_source_id": "company-storyblok", "original_date_detail_limit": 0}},
+  {"source_id": "recruitee", "source_type": "ats", "adapter": "recruitee", "account": "shopwareag", "max_jobs": 80, "timeout_seconds": 8, "retries": 0, "max_response_bytes": 1048576, "options": {"registry_source_id": "company-shopware"}},
+  {"source_id": "workable", "source_type": "ats", "adapter": "workable", "account": "netguru", "employer": "Netguru", "endpoint": "https://apply.workable.com/api/v1/widget/accounts/netguru?details=true", "max_jobs": 80, "timeout_seconds": 12, "retries": 0, "max_response_bytes": 3000000, "options": {"registry_source_id": "company-netguru"}},
+  {"source_id": "recruitee", "source_type": "ats", "adapter": "recruitee", "account": "hygraph", "max_jobs": 80, "timeout_seconds": 8, "retries": 0, "max_response_bytes": 1048576, "options": {"registry_source_id": "company-hygraph"}}
+]
