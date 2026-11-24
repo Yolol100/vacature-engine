@@ -134,7 +134,11 @@ from vacature_engine.observations import (
     is_role_specific_vacancy_url, normalize_canonical_url,
 )
 
-_ROLE_WORD = re.compile(r"\b(?:wordpress|woocommerce|gutenberg|elementor|acf)\b", re.I)
+_ROLE_WORD = re.compile(
+    r"\b(?:wordpress|woocommerce|gutenberg|elementor|acf|shopify|ecommerce|e-commerce|"
+    r"webdesign|web designer|website designer|web development|web developer|"
+    r"front[ -]?end|webflow|framer|website ux|ui/ux|ux/ui|figma)\b", re.I,
+)
 _JOB_WORD = re.compile(
     r"\b(?:developer|ontwikkelaar|engineer|specialist|support|designer|"
     r"consultant|webmaster|administrator|beheerder|technician)\b", re.I,
