@@ -887,17 +887,23 @@ class OnePassTests(unittest.TestCase):
             {"source_id": sid, "status": "active", "source_type": "ats",
              "priority": "medium"} for sid in sorted(unique)
         ]
-        p0 = plan_free_source_batches(
-            specs, t, CONFIG, max_sources=20, round_index=0)
-        p1 = plan_free_source_batches(
-            specs, t, CONFIG, max_sources=20, round_index=1)
-        first = {spec.instance_id for batch in p0 for spec in batch}
-        second = {spec.instance_id for batch in p1 for spec in batch}
-        self.assertEqual(len(first), 20)
-        self.assertEqual(len(second), 20)
-        self.assertEqual(len(first | second), len(specs))
-        self.assertNotEqual(first, second)
-        self.assertTrue(all(len(batch) <= 8 for batch in p0 + p1))
+        self.assertGreater(len(specs), 20)
+        rounds = (len(specs) + 19) // 20
+        plans = [plan_free_source_batches(
+            specs, t, CONFIG, max_sources=20, round_index=i)
+            for i in range(rounds)]
+        windows = [{spec.instance_id for batch in plan for spec in batch}
+                   for plan in plans]
+        self.assertTrue(all(len(window) == 20 for window in windows))
+        self.assertNotEqual(windows[0], windows[1])
+        self.assertEqual(len(set().union(*windows)), len(specs))
+        self.assertTrue(all(len(batch) <= 8 for plan in plans for batch in plan))
+        exhaustive = plan_free_source_batches(
+            specs, t, CONFIG, max_sources=20, exhaustive=True)
+        self.assertEqual(set().union(*windows),
+                         {spec.instance_id for batch in exhaustive for spec in batch})
+        self.assertEqual(sum(map(len, exhaustive)), len(specs))
+        self.assertTrue(all(len(batch) <= 8 for batch in exhaustive))
 
     def test_generated_google_plan_is_bounded_and_reports_discovery_not_scans(self):
         t = tables()
