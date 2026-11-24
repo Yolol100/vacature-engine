@@ -114,11 +114,20 @@ def build_source_recovery_handoff(
         priority = (0 if state == "public_job_links_discovered_unverified" else
                     1 if state in {"public_landing_probe_failed", "public_landing_reachable_listing_unverified"}
                     else 2)
+        known_listing_routes = {
+            "the-hub": "https://thehub.io/jobs",
+            "undutchables": "https://undutchables.nl/vacancies",
+        }
+        known_listing_recheck = (
+            not restricted and source_id in known_listing_routes
+            and row.get("base_url") == known_listing_routes[source_id]
+        )
         unresolved.append((priority, source_id, {
             "source_id": source_id,
             "source_status": state,
             "failure_category": failure or None,
             "recommended_route": route,
+            "public_listing_recheck_available": known_listing_recheck,
             "suggested_public_queries_not_executed": queries,
             "status": "followup_not_executed",
         }))

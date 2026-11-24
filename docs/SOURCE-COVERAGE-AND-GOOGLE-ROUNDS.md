@@ -111,3 +111,8 @@ Official documentation https://remotejobs.org/developers/api confirms q, sort=re
 ### Webflow provider correction
 
 The official Webflow employer role page (https://webflow.com/company/careers/roles) and official Ashby posting API (https://api.ashbyhq.com/posting-api/job-board/webflow?includeCompensation=true) were reconciled in the private live Register on 2026-11-24: 31 matching distinct listed posting IDs. Replace the stale Greenhouse tenant mapping with Ashby for the existing employer source binding. The zero-result former tenant was not proof of zero employer vacancies. Ashby publishedAt is last-published metadata, not proof of original employer publication. No production deployment in this PR.
+
+
+### Reusable public listing rechecks (on-demand only)
+
+For an exact active Register row, `python -m scripts.public_listing_recheck --source-id the-hub --register-json '<current row JSON>'` (or `undutchables`) checks the known published pagination route with bounded HTTPS, robots, no redirects, identity reconciliation, page hashes and first-page stability. A trusted CA bundle may be supplied with `--ca-file`. The Hub uses New jobs ordering; Undutchables uses the published onclick page links. The script fails closed on missing evidence, duplicate IDs, changing totals or access failures. It emits listing-only evidence, never marks a candidate eligible, closes jobs, writes the Register, or starts a schedule. The recovery handoff indicates whether this exact route is available; an access restriction still wins.

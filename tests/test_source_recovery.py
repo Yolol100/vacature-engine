@@ -34,6 +34,15 @@ class RecoveryTests(unittest.TestCase):
                          "verify_listing_pagination_and_exact_official_roles")
         self.assertEqual(by_id["active-a"]["status"], "followup_not_executed")
 
+    def test_known_recheck_is_only_suggested_for_exact_permitted_route(self):
+        source = {"source_id": "the-hub", "status": "active", "base_url": "https://thehub.io/jobs"}
+        coverage = {"sources": [{"source_id": "the-hub", "execution": "not_attempted"}]}
+        def available(row, attempts):
+            return build_source_recovery_handoff([row], coverage, attempts)["first_batch"][0]["public_listing_recheck_available"]
+        self.assertTrue(available(source, []))
+        self.assertFalse(available({**source, "base_url": "https://example.org/jobs"}, []))
+        self.assertFalse(available(source, [{"registry_source_ids": ["the-hub"], "failure_category": "blocked_or_login_required"}]))
+
     def test_unsafe_domains_never_enter_suggested_search_queries(self):
         for bad in ("http://127.0.0.1", "file:///etc/passwd",
                     "https://user@host.com", "https://example.local",
