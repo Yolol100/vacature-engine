@@ -1,0 +1,3 @@
+[
+  {"source_id":"ashby","source_type":"ats","adapter":"ashby","account":"hostinger","employer":"Hostinger","max_jobs":80,"timeout_seconds":12,"retries":0,"max_response_bytes":3000000,"options":{"registry_source_id":"company-hostinger"}}
+]
