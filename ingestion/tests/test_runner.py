@@ -109,17 +109,17 @@ class RunnerTests(unittest.TestCase):
         c=FakeClient([p1,p2]); r=self.runner.run_source(spec,client=c)
         self.assertEqual((r.fetched,c.calls),(2,2))
         self.assertIn("/search?",c.urls[0]); self.assertIn("q=wordpress",c.urls[0]); self.assertIn("page=1",c.urls[0]); self.assertIn("page=2",c.urls[1])
-    def test_himalayas_browse_uses_offset(self):
+    def test_himalayas_browse_uses_cursor(self):
         spec = SourceSpec("himalayas", "discovery_api", "himalayas", "global", max_jobs=21)
         def job(n):
             return {"guid": str(n), "title": "Role", "applicationLink": f"https://himalayas.app/jobs/{n}"}
-        c = FakeClient([{"jobs": [job(n) for n in range(20)]}, {"jobs": [job(20)]}])
+        c = FakeClient([{"jobs": [job(n) for n in range(20)], "nextCursor": "page2"}, {"jobs": [job(20)], "nextCursor": None}])
         with patch("vacature_ingestion.adapters.himalayas.time.sleep"):
             result = self.runner.run_source(spec, client=c)
         self.assertEqual((result.fetched, c.calls), (21, 2))
-        self.assertIn("offset=0", c.urls[0])
-        self.assertIn("offset=20", c.urls[1])
-        self.assertNotIn("cursor=", "".join(c.urls))
+        self.assertNotIn("cursor=", c.urls[0])
+        self.assertIn("cursor=page2", c.urls[1])
+        self.assertNotIn("offset=", "".join(c.urls))
 
 
     def test_missing_job_collection_is_not_a_successful_empty_source(self):
