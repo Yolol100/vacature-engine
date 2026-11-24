@@ -506,6 +506,22 @@
     }
   },
   {
+    "source_id": "workable",
+    "source_type": "ats",
+    "adapter": "workable",
+    "account": "rocket-dot-n-et",
+    "employer": "Rocket.net",
+    "endpoint": "https://apply.workable.com/api/v1/widget/accounts/587418",
+    "listing_language": "en",
+    "max_jobs": 1000,
+    "timeout_seconds": 12,
+    "retries": 0,
+    "max_response_bytes": 1048576,
+    "options": {
+      "registry_source_id": "company-rocket-net"
+    }
+  },
+  {
     "source_id": "ashby",
     "source_type": "ats",
     "adapter": "ashby",

@@ -53,6 +53,8 @@ _DEPLOY_ENDPOINTS = {
     ("weworkremotely", "front-end"):
         "https://weworkremotely.com/categories/remote-front-end-programming-jobs.rss",
     ("remoteok", "global"): "https://remoteok.com/api",
+    ("workable", "rocket-dot-n-et"):
+        "https://apply.workable.com/api/v1/widget/accounts/587418",
     ("teamtailor", "servebolt"): "https://careers.servebolt.com/jobs.rss",
 }
 _DEPLOY_FIELDS = {
@@ -131,6 +133,11 @@ def _validate_deploy_spec_contract(specs: object) -> None:
             != "company-servebolt"
         ):
             raise ValueError("Changed pinned Servebolt feed identity")
+        if adapter == "workable" and account == "rocket-dot-n-et" and (
+            spec.get("employer") != "Rocket.net" or
+            (spec.get("options") or {}).get("registry_source_id") != "company-rocket-net"
+        ):
+            raise ValueError("Changed pinned Rocket.net identity")
         if adapter == "publicfeeds" and "endpoint" in spec:
             raise ValueError("Publicfeeds are not a live Apps Script adapter")
         for field, upper in (
@@ -219,7 +226,8 @@ class SourceSpecTests(unittest.TestCase):
     def test_verified_employer_routes_have_explicit_registry_binding(self):
         rows = _load("source-specs.deploy.json")
         expected = {"fueledcareers": "company-10up", "defiant": "company-wordfence",
-                    "crowd-favorite": "company-crowd-favorite", "webflow": "company-webflow",
+                    "crowd-favorite": "company-crowd-favorite", "rocket-dot-n-et": "company-rocket-net",
+                    "webflow": "company-webflow",
                     "netlify": "company-netlify", "vercel": "company-vercel"}
         # A lexical discovery account can share a name with an ATS tenant.
         # Only employer ATS instances can establish an employer binding.
