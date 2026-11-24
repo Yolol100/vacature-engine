@@ -540,5 +540,117 @@
       "registry_source_id": "company-vercel",
       "original_date_detail_limit": 8
     }
+  },
+  {
+    "source_id": "remotejobs-org",
+    "source_type": "discovery_api",
+    "adapter": "publicfeeds",
+    "account": "wordpress",
+    "listing_language": "en",
+    "max_jobs": 100,
+    "options": {
+      "attribution_required": true,
+      "canonical_verification_required": true,
+      "query": "wordpress",
+      "discovery_only": true
+    }
+  },
+  {
+    "source_id": "remotejobs-org",
+    "source_type": "discovery_api",
+    "adapter": "publicfeeds",
+    "account": "woocommerce",
+    "listing_language": "en",
+    "max_jobs": 100,
+    "options": {
+      "attribution_required": true,
+      "canonical_verification_required": true,
+      "query": "woocommerce",
+      "discovery_only": true
+    }
+  },
+  {
+    "source_id": "remotejobs-org",
+    "source_type": "discovery_api",
+    "adapter": "publicfeeds",
+    "account": "elementor",
+    "listing_language": "en",
+    "max_jobs": 100,
+    "options": {
+      "attribution_required": true,
+      "canonical_verification_required": true,
+      "query": "elementor",
+      "discovery_only": true
+    }
+  },
+  {
+    "source_id": "remotejobs-org",
+    "source_type": "discovery_api",
+    "adapter": "publicfeeds",
+    "account": "shopify",
+    "listing_language": "en",
+    "max_jobs": 100,
+    "options": {
+      "attribution_required": true,
+      "canonical_verification_required": true,
+      "query": "shopify",
+      "discovery_only": true
+    }
+  },
+  {
+    "source_id": "remotejobs-org",
+    "source_type": "discovery_api",
+    "adapter": "publicfeeds",
+    "account": "web-designer",
+    "listing_language": "en",
+    "max_jobs": 100,
+    "options": {
+      "attribution_required": true,
+      "canonical_verification_required": true,
+      "query": "web designer",
+      "discovery_only": true
+    }
+  },
+  {
+    "source_id": "remotejobs-org",
+    "source_type": "discovery_api",
+    "adapter": "publicfeeds",
+    "account": "web-developer",
+    "listing_language": "en",
+    "max_jobs": 100,
+    "options": {
+      "attribution_required": true,
+      "canonical_verification_required": true,
+      "query": "web developer",
+      "discovery_only": true
+    }
+  },
+  {
+    "source_id": "remotejobs-org",
+    "source_type": "discovery_api",
+    "adapter": "publicfeeds",
+    "account": "frontend-developer",
+    "listing_language": "en",
+    "max_jobs": 100,
+    "options": {
+      "attribution_required": true,
+      "canonical_verification_required": true,
+      "query": "frontend developer",
+      "discovery_only": true
+    }
+  },
+  {
+    "source_id": "remotejobs-org",
+    "source_type": "discovery_api",
+    "adapter": "publicfeeds",
+    "account": "webflow",
+    "listing_language": "en",
+    "max_jobs": 100,
+    "options": {
+      "attribution_required": true,
+      "canonical_verification_required": true,
+      "query": "webflow",
+      "discovery_only": true
+    }
   }
 ]

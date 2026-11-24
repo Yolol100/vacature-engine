@@ -205,6 +205,17 @@ class SourceSpecTests(unittest.TestCase):
         self.assertEqual({"programming", "design", "front-end"},
                          {s["account"] for s in wwr})
 
+    def test_remotejobs_scoped_queries_keep_legacy_global_and_bounds(self):
+        rows = [r for r in _load("source-specs.deploy.json") if r["source_id"] == "remotejobs-org"]
+        self.assertEqual(1, sum(r["account"] == "global" for r in rows))
+        scoped = [r for r in rows if r["account"] != "global"]
+        self.assertEqual({"wordpress", "woocommerce", "elementor", "shopify",
+                          "web designer", "web developer", "frontend developer", "webflow"},
+                         {r["options"]["query"] for r in scoped})
+        self.assertTrue(all(r["max_jobs"] == 100 and
+                            r["options"]["discovery_only"] for r in scoped))
+        self.assertTrue(all("endpoint" not in r for r in scoped))
+
     def test_verified_employer_routes_have_explicit_registry_binding(self):
         rows = _load("source-specs.deploy.json")
         expected = {"fueledcareers": "company-10up", "defiant": "company-wordfence",
