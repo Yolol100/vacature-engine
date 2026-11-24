@@ -713,7 +713,12 @@ class FreeDiscoveryTests(unittest.TestCase):
                     continue
                 action = line.split("uses:", 1)[1].split("#", 1)[0].strip()
                 with self.subTest(workflow=path.name, action=action):
-                    self.assertRegex(action, r"^actions/[a-z-]+@[0-9a-f]{40}$")
+                    # GitHub-maintained CodeQL subactions are allowed, but must
+                    # satisfy the same immutable full-commit pin requirement.
+                    self.assertRegex(
+                        action,
+                        r"^(?:actions/[a-z-]+|github/codeql-action/(?:init|analyze))@[0-9a-f]{40}$",
+                    )
 
 
 
