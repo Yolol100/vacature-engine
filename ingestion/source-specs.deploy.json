@@ -506,15 +506,14 @@
     }
   },
   {
-    "source_id": "greenhouse",
+    "source_id": "ashby",
     "source_type": "ats",
-    "adapter": "greenhouse",
+    "adapter": "ashby",
     "account": "webflow",
     "employer": "Webflow",
     "max_jobs": 20000,
     "options": {
-      "registry_source_id": "company-webflow",
-      "original_date_detail_limit": 8
+      "registry_source_id": "company-webflow"
     }
   },
   {

@@ -228,6 +228,8 @@ class SourceSpecTests(unittest.TestCase):
         actual = {r["account"]: r.get("options", {}).get("registry_source_id")
                   for r in bound}
         self.assertEqual(expected, actual)
+        webflow = [r for r in bound if r["account"] == "webflow"]
+        self.assertEqual(["ashby"], [r["adapter"] for r in webflow])
         self.assertFalse(any(r.get("options", {}).get("registry_source_id")
                              for r in rows if r["source_id"] == "remotejobs-org"))
 
