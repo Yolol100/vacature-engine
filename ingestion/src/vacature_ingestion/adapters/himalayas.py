@@ -74,36 +74,42 @@ class HimalayasAdapter(Adapter):
             return jobs[: spec.max_jobs]
 
         base = spec.endpoint or "https://himalayas.app/jobs/api"
-        offset = 0
-        page = 0
+        cursor: str | None = None
         seen_ids: set[str] = set()
-        while len(jobs) < spec.max_jobs and page < max_pages:
-            page += 1
-            params = {"limit": min(20, spec.max_jobs - len(jobs)), "offset": offset}
+        seen_cursors: set[str] = set()
+        # Current provider documentation prefers cursor pagination. Offset is
+        # deprecated; never use it as a substitute after access/rate denial.
+        for page in range(max_pages):
+            remaining = spec.max_jobs - len(jobs)
+            if remaining <= 0:
+                break
+            params: dict[str, object] = {"limit": min(20, remaining)}
+            if cursor is not None:
+                params["cursor"] = cursor
             sep = "&" if "?" in base else "?"
             payload = client.get_json(f"{base}{sep}{urlencode(params)}")
             batch = payload.get("jobs") if isinstance(payload, dict) else None
             if not isinstance(batch, list):
                 raise ValueError("Himalayas payload jobs must be a list")
-            if not batch:
-                break
             fresh = []
             for item in batch:
                 if not isinstance(item, dict):
-                    continue
-                identity = clean_text(item.get("guid")) or clean_text(item.get("applicationLink"))
-                if identity and identity in seen_ids:
-                    continue
-                if identity:
-                    seen_ids.add(identity)
+                    raise ValueError("Himalayas malformed browse record")
+                identity = clean_text(item.get("guid"))
+                if not identity or identity in seen_ids:
+                    raise ValueError("Himalayas missing or repeated job identity")
+                seen_ids.add(identity)
                 fresh.append(item)
-            if not fresh:
-                raise ValueError("Himalayas repeated or malformed offset page")
             jobs.extend(fresh)
-            offset += len(batch)
-            if len(batch) < params["limit"]:
+            next_cursor = payload.get("nextCursor")
+            if next_cursor is None:
                 break
-            if len(jobs) < spec.max_jobs and page < max_pages:
+            if (not isinstance(next_cursor, str) or not next_cursor.strip()
+                    or len(next_cursor) > 8192 or next_cursor in seen_cursors or not batch):
+                raise ValueError("Himalayas invalid or repeated cursor")
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+            if len(jobs) < spec.max_jobs and page + 1 < max_pages:
                 time.sleep(0.5)
         return jobs[: spec.max_jobs]
 
