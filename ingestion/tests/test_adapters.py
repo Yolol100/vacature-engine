@@ -145,6 +145,33 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(["100"], client.params["count"])
         self.assertEqual(["shopify"], client.params["tag"])
 
+    def test_jobicy_current_public_route_and_page_count(self):
+        from urllib.parse import urlsplit
+        class Client:
+            def __init__(self, payload): self.payload = payload
+            def get_json(self, url):
+                self.url = url
+                return self.payload
+        spec = SourceSpec("jobicy-api", "discovery_api", "jobicy", "global")
+        good = Client({"success": True, "statusCode": 200, "jobCount": 1,
+                       "jobs": [{"id": 1}], "nextCursor": None, "hasMore": False})
+        self.assertEqual(1, len(ADAPTERS["jobicy"].fetch(good, spec)))
+        self.assertEqual("/api/jobs", urlsplit(good.url).path)
+        bad = Client({"success": True, "jobCount": 2, "jobs": [{"id": 1}]})
+        with self.assertRaisesRegex(ValueError, "jobCount"):
+            ADAPTERS["jobicy"].fetch(bad, spec)
+
+    def test_jobicy_denial_in_successful_http_payload_does_not_fallback(self):
+        class Client:
+            def get_json(self, url):
+                return {"success": False, "statusCode": 429, "jobs": []}
+            def get_text(self, url, headers=None):
+                raise AssertionError("rate-limit response must not switch routes")
+        spec = SourceSpec("jobicy-api", "discovery_api", "jobicy", "global",
+                          options={"rss_fallback_url": "https://jobicy.com/jobs/feed"})
+        with self.assertRaises(FetchError):
+            ADAPTERS["jobicy"].fetch(Client(), spec)
+
     def test_jobicy_cursor_keeps_filters_and_deduplicates(self):
         from unittest.mock import patch
         from urllib.parse import parse_qs, urlsplit
