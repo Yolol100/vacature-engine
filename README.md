@@ -15,7 +15,7 @@ Het [Vacature Register](https://docs.google.com/spreadsheets/d/1Owg3s5ZzPuCYTucp
 De technische configuraties ingestion/source-specs.deploy.json en ingestion/source-specs.google-optional.json blijven beschikbaar voor expliciet gestarte zoekrondes, waarbij het live tabblad Bronnen de toegestane bronnen bepaalt.
 
 ## Controles
-.github/workflows/ingestion-tests.yml draait uitsluitend offline regressietests bij push of pull request, geen tijdgestuurde scans. Het bronregister, motivatiebrieven, cv's en sollicitatiegeschiedenis blijven extern in hun bestaande opslag.
+.github/workflows/ingestion-tests.yml draait uitsluitend regressietests en statische codebeveiligingsanalyse bij push, pull request of handmatige CI-start, geen tijdgestuurde vacaturezoekopdrachten of live brononderzoek. Het bronregister, motivatiebrieven, cv's en sollicitatiegeschiedenis blijven extern in hun bestaande opslag.
 
 ## Scheiding van taken
 `vacature-engine` does not generate CV or motivation prose.
