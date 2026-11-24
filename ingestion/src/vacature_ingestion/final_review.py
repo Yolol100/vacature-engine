@@ -336,9 +336,9 @@ def _verified_first_party_salary(
     if not below:
         return "salary_range_spans_minimum_or_unknown", {}
     types = info.get("employment_types")
-    if not isinstance(types, list) or "FULL_TIME" not in {
-        str(item).upper() for item in types
-    }:
+    if not isinstance(types, list) or {
+        str(item).strip().upper() for item in types
+    } != {"FULL_TIME"}:
         return "salary_below_floor_hours_not_comparable", {}
     return "verified_salary_below_minimum", {}
 
