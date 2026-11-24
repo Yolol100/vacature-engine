@@ -27,9 +27,10 @@ class FakeClient:
         if url == "https://remotejobs.org/api/v1/jobs?q=wordpress&limit=30&offset=0":
             return {"data": [{"id": "1", "title": "Remote WordPress Developer",
                               "company": {"name": "Example"}, "location": "Europe",
-                              "url": "https://remotejobs.org/remote-jobs/wp"}],
+                              "url": "https://remotejobs.org/remote-jobs/wp",
+                              "location_normalization": {"work_arrangement": "remote"}}],
                     "pagination": {"has_more": False}}
-        if url == "https://remotejobs.org/api/v1/jobs?q=automation&limit=30&offset=0":
+        if url == "https://remotejobs.org/api/v1/jobs?q=shopify&limit=30&offset=0":
             return {"data": [], "pagination": {"has_more": False}}
         raise AssertionError("Unexpected public API URL")
 
@@ -113,6 +114,63 @@ class PublicFeedsTests(unittest.TestCase):
                 return {"error": "rate limited"}
         with self.assertRaisesRegex(ValueError, "Invalid RemoteJobs.org response"):
             adapter.fetch(Invalid(), spec("remotejobs-org"))
+
+    def test_remotejobs_scoped_query_paginates_and_never_claims_complete(self):
+        from urllib.parse import parse_qs, urlsplit
+        class Pages(FakeClient):
+            def get_json(self, url, headers=None):
+                self.calls.append(url)
+                q = parse_qs(urlsplit(url).query)
+                self.assertion = q
+                offset, limit = int(q["offset"][0]), int(q["limit"][0])
+                rows = [{"id": str(i), "title": "Shopify Developer",
+                         "url": f"https://remotejobs.org/remote-jobs/shopify-{i}"}
+                        for i in range(offset, min(offset + limit, 60))]
+                return {"data": rows, "pagination": {
+                    "total": 60, "offset": offset, "has_more": offset + len(rows) < 60}}
+        client = Pages()
+        source = SourceSpec("remotejobs-org", "discovery_api", "publicfeeds", "shopify",
+                            max_jobs=100, options={"query": "shopify"})
+        adapter = ADAPTERS["publicfeeds"]
+        rows = adapter.fetch(client, source)
+        self.assertEqual(60, len(rows))
+        self.assertEqual(2, len(client.calls))
+        self.assertEqual(["50"], client.assertion["offset"])
+        self.assertEqual(["shopify"], client.assertion["q"])
+        self.assertFalse(adapter.is_complete_snapshot(source, rows))
+
+    def test_remotejobs_date_and_workplace_remain_discovery_signals(self):
+        adapter = ADAPTERS["publicfeeds"]
+        source = spec("remotejobs-org")
+        record = {"id": "1", "title": "Web Designer",
+                  "url": "https://remotejobs.org/remote-jobs/designer",
+                  "posted_at": "2026-11-24T00:00:00Z"}
+        unknown = adapter.normalize_record(record, source, "")
+        self.assertIsNone(unknown["published_at"])
+        self.assertIsNone(unknown["remote"])
+        self.assertEqual("unknown", unknown["workplace_type"])
+        self.assertEqual(record["posted_at"], unknown["source_metadata"]["provider_posted_at"])
+        hybrid = adapter.normalize_record({**record, "location_normalization":
+                                           {"work_arrangement": "hybrid"}}, source, "")
+        self.assertFalse(hybrid["remote"])
+        self.assertEqual("hybrid", hybrid["workplace_type"])
+
+    def test_remotejobs_scoped_repeated_id_and_unapproved_query_fail_closed(self):
+        adapter = ADAPTERS["publicfeeds"]
+        class Repeating(FakeClient):
+            def get_json(self, url, headers=None):
+                self.calls.append(url)
+                offset = 50 if "offset=50" in url else 0
+                return {"data": [{"id": str(i)} for i in range(50)],
+                        "pagination": {"total": 100, "offset": offset, "has_more": offset == 0}}
+        source = SourceSpec("remotejobs-org", "discovery_api", "publicfeeds", "shopify",
+                            max_jobs=100, options={"query": "shopify"})
+        with self.assertRaisesRegex(ValueError, "Repeated RemoteJobs.org job ID"):
+            adapter.fetch(Repeating(), source)
+        bad = SourceSpec("remotejobs-org", "discovery_api", "publicfeeds", "other",
+                         options={"query": "unapproved"})
+        with self.assertRaisesRegex(ValueError, "Unsupported RemoteJobs.org query"):
+            adapter.fetch(FakeClient(), bad)
 
     def test_malicious_listing_urls_are_rejected(self):
         adapter = ADAPTERS["publicfeeds"]

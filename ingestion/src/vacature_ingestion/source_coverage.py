@@ -94,7 +94,12 @@ def build_source_coverage(
     return {
         "schema_version": 1,
         "active_source_count": len(sources),
+        # Legacy field is ROUTING coverage only: every source has a proposed
+        # adapter/web/browser route. It is NEVER evidence of a live job scan.
         "coverage_complete": not blocked and len(sources) == len(active_ids),
+        "coverage_scope": "routing_plan_only",
+        "deep_listing_coverage_complete": False,
+        "live_listing_evidence_count": 0,
         "execution_counts": dict(sorted(counts.items())),
         "adapter_registry_source_ids": sorted(adapter_ids),
         "live_web_queue_count": len(live_web_queue),

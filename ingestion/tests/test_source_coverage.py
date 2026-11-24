@@ -21,6 +21,9 @@ class SourceCoverageTests(unittest.TestCase):
         coverage = build_source_coverage(specs, active_rows)
         modes = {row["source_id"]: row["execution_mode"] for row in coverage["sources"]}
         self.assertTrue(coverage["coverage_complete"])
+        self.assertEqual(coverage["coverage_scope"], "routing_plan_only")
+        self.assertFalse(coverage["deep_listing_coverage_complete"])
+        self.assertEqual(coverage["live_listing_evidence_count"], 0)
         self.assertEqual(modes["remote-ok"], "on_demand_adapter")
         self.assertNotIn("github_adapter", coverage["execution_counts"])
         self.assertEqual(["remote-ok"], coverage["adapter_registry_source_ids"])

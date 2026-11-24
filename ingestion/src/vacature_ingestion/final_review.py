@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from datetime import date, datetime
 from typing import Any
@@ -273,6 +274,75 @@ def automated_ranking_blockers(candidate: dict[str, Any], page: dict[str, Any],
     return missing
 
 
+
+def _verified_first_party_salary(
+    page: dict[str, Any], minimum_eur_monthly: float,
+) -> tuple[str, dict[str, float]]:
+    """Strict optional shortlist gate. Use only the exact employer JobPosting.
+
+    No guessing salary from a listing snippet, USD -> EUR exchange rate,
+    a contractor headline, unproven weekly hours or a missing currency/unit.
+    Annual EUR is converted by twelve *only* when the official unit is YEAR.
+    A below-floor part-time or unclassified role remains pending until an
+    independent, hours-aware review; it must not be auto-discarded or ranked.
+    """
+    info = page.get("structured")
+    if (page.get("status") != "matching_first_party_jobposting"
+            or not isinstance(info, dict) or info.get("base_salary_present") is not True
+            or str(info.get("base_salary_currency") or "").upper() != "EUR"):
+        return "verified_salary_unknown", {}
+    unit = str(info.get("base_salary_unit") or "").strip().upper()
+    if unit in {"MONTH", "MONTHLY"}:
+        divisor = 1.0
+    elif unit in {"YEAR", "YEARLY", "ANNUAL", "ANNUALLY"}:
+        divisor = 12.0
+    else:
+        return "verified_salary_unit_or_currency_unknown", {}
+    observed: dict[str, float] = {}
+    for source, target in (
+        ("base_salary_value", "salary_monthly_eur"),
+        ("base_salary_min_value", "salary_min_monthly_eur"),
+        ("base_salary_max_value", "salary_max_monthly_eur"),
+    ):
+        value = info.get(source)
+        if value is None:
+            continue
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or value <= 0):
+            return "verified_salary_invalid", {}
+        observed[target] = float(value) / divisor
+    exact = observed.get("salary_monthly_eur")
+    low = observed.get("salary_min_monthly_eur")
+    high = observed.get("salary_max_monthly_eur")
+    if (exact is not None and (low is not None or high is not None)
+            or low is not None and high is not None and low > high):
+        return "verified_salary_invalid", {}
+    if exact is None and low is None and high is None:
+        return "verified_salary_unknown", {}
+    if exact is not None and exact >= minimum_eur_monthly:
+        return "verified", observed
+    if low is not None and low >= minimum_eur_monthly:
+        return "verified", observed
+    # An official salary range spanning the floor is not a promise that the
+    # candidate can obtain its higher end.
+    if high is None and exact is None:
+        return "salary_range_lower_bound_too_low_or_unknown", {}
+    if exact is not None and exact < minimum_eur_monthly:
+        below = True
+    elif high is not None and high < minimum_eur_monthly:
+        below = True
+    else:
+        below = False
+    if not below:
+        return "salary_range_spans_minimum_or_unknown", {}
+    types = info.get("employment_types")
+    if not isinstance(types, list) or {
+        str(item).strip().upper() for item in types
+    } != {"FULL_TIME"}:
+        return "salary_below_floor_hours_not_comparable", {}
+    return "verified_salary_below_minimum", {}
+
+
 def validate_assessment(
     row: dict[str, Any], candidate: dict[str, Any], page: dict[str, Any],
     assessment: Any, *, config: dict[str, str], evidence: list[dict[str, str]],
@@ -439,6 +509,19 @@ def validate_assessment(
             or not set(families).issubset(set(candidate.get("role_family_hints") or []))):
         result["missing"] = ["verified_material_role_family"]
         return result
+    # The user's live Config owns the stricter presentation requirement.
+    # Keep backward-compatible scoring for other workflows unless opted in.
+    salary_fields: dict[str, float] = {}
+    if config.get("vacancy_require_verified_salary_for_final", "").strip().upper() == "TRUE":
+        salary_status, salary_fields = _verified_first_party_salary(
+            page, policy.min_monthly_salary_eur,
+        )
+        if salary_status == "verified_salary_below_minimum":
+            result.update(status="ineligible", missing=[], reasons=[salary_status])
+            return result
+        if salary_status != "verified":
+            result["missing"] = [salary_status]
+            return result
     normalized = {
         "title": row["title"], "employer": row["employer"],
         "canonical_url": row["canonical_url"], "posted_date": info.get("date_posted"),
@@ -446,8 +529,9 @@ def validate_assessment(
         "central_hard_mismatch": False, "listing_language": page.get("page_language"),
         "application_language": application_language, "required_languages": languages,
         "authenticity": "verified", "role_open": True, **values,
-        # Salary stays unknown: no inference or currency/unit conversion.
-        "salary_monthly_eur": None,
+        # Strictly first-party EUR salary only when the live policy opts in;
+        # otherwise preserve the existing optional-salary ranking contract.
+        **(salary_fields if salary_fields else {"salary_monthly_eur": None}),
         "verification": {"assessment_sha256": proof_digest(assessment), **context,
                          "reviewed_on": today.isoformat(), "requirements": len(requirements),
                          "mandatory_requirements": sum(r["mandatory"] for r in requirements),
