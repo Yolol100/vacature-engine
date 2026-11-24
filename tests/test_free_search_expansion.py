@@ -228,6 +228,23 @@ class FreeSearchExpansionTests(unittest.TestCase):
                          ["we-work-remotely", "remote-ok", "ashby", "ashby"])
         self.assertEqual(len({spec.instance_id for batch in batches for spec in batch}), 14)
 
+    def test_exhaustive_wwr_uses_bounded_feed_limit_without_raising_other_caps(self):
+        raw = specs(2) + [{"source_id": "we-work-remotely", "source_type": "job_board",
+                          "adapter": "weworkremotely", "account": "sales-marketing", "max_jobs": 400},
+                         {"source_id": "we-work-remotely", "source_type": "job_board",
+                          "adapter": "weworkremotely", "account": "design", "max_jobs": 40}]
+        tables = registry(source_row("we-work-remotely", "job_board"))
+        for exhaustive in (False, True):
+            rows = [s for b in plan_free_source_batches(raw, tables, CONFIG, max_sources=4,
+                                                        exhaustive=exhaustive) for s in b]
+            caps = {s.account: s.max_jobs for s in rows}
+            self.assertEqual(caps["sales-marketing"], 400 if exhaustive else 80)
+            self.assertEqual(caps["design"], 40)
+            self.assertEqual(caps["employer-0"], 80)
+        retired = registry(source_row("we-work-remotely", "job_board", status="retired"))
+        self.assertTrue(all(s.source_id != "we-work-remotely" for b in plan_free_source_batches(
+            raw, retired, CONFIG, max_sources=4, exhaustive=True) for s in b))
+
     def test_source_failures_do_not_retry_or_stop_later_rounds(self):
         source = SourceSpec("ashby", "ats", "ashby", "failed")
         good = SourceSpec("ashby", "ats", "ashby", "good")

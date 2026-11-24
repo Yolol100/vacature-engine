@@ -167,7 +167,8 @@ def live_policy(tables: dict[str, list[dict[str, str]]]) -> tuple[dict[str, str]
 
 def select_free_specs(raw: list[dict[str, Any]], tables: dict[str, list[dict[str, str]]],
                       config: dict[str, str], limit: int = 8, *,
-                      excluded_instance_ids: set[str] | None = None) -> list[SourceSpec]:
+                      excluded_instance_ids: set[str] | None = None,
+                      exhaustive_wwr: bool = False) -> list[SourceSpec]:
     """Select the next active Register-approved public ATS/feed instances.
 
     An instance already attempted in this run must not consume another slot,
@@ -230,7 +231,9 @@ def select_free_specs(raw: list[dict[str, Any]], tables: dict[str, list[dict[str
     else:
         chosen = ordered[:limit]
     return [
-        replace(SourceSpec.from_dict(x), max_jobs=min(int(x.get("max_jobs", 80)), 80),
+        replace(SourceSpec.from_dict(x), max_jobs=min(int(x.get("max_jobs", 80)),
+                400 if exhaustive_wwr and x.get("source_id") == "we-work-remotely"
+                and x.get("adapter") == "weworkremotely" else 80),
                 timeout_seconds=12.0, retries=1)
         for x in sorted(chosen, key=rank)
     ]
@@ -264,6 +267,7 @@ def plan_free_source_batches(raw: list[dict[str, Any]],
         batch = select_free_specs(
             raw, tables, config, limit=batch_size,
             excluded_instance_ids=selected,
+            exhaustive_wwr=exhaustive,
         )
         if not batch:
             break
