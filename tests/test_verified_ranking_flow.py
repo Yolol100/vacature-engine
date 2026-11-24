@@ -158,6 +158,15 @@ class VerifiedRankingFlowTests(unittest.TestCase):
         self.assertIn("salary_below_floor_hours_not_comparable",
                       result["review_candidates"][0]["still_to_verify"])
 
+    def test_salary_gate_preserves_mixed_or_unknown_hours_for_review(self):
+        for types in (("FULL_TIME", "PART_TIME"), ("FULL_TIME", "CONTRACTOR"), (), ("PART_TIME",)):
+            with self.subTest(types=types):
+                result = self._salary_enabled_review(amount=3000, types=types)
+                self.assertEqual([], result["final_recommendations"])
+                self.assertIn("salary_below_floor_hours_not_comparable",
+                              result["review_candidates"][0]["still_to_verify"])
+                self.assertEqual(0, result["official_exclusion_counts"]["verified_salary_below_minimum"])
+
     def test_salary_gate_holds_unconfirmed_ranges_and_wrong_currency(self):
         for kwargs in (
             {"min_value": 3000, "max_value": 5000},
