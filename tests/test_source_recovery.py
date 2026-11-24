@@ -46,6 +46,50 @@ class RecoveryTests(unittest.TestCase):
         )
         self.assertEqual(report["first_batch"][0]["suggested_public_queries_not_executed"], [])
 
+    def test_missing_coverage_source_is_never_silently_dropped(self):
+        sources = [
+            {"source_id": "first", "status": "active", "base_url": "https://example.com/jobs"},
+            {"source_id": "omitted", "status": "active", "base_url": "https://example.org/jobs"},
+            {"source_id": "evidence", "status": "active", "source_type": "application_evidence"},
+        ]
+        report = build_source_recovery_handoff(
+            sources, {"sources": [{"source_id": "first", "execution": "direct_attempt_succeeded"}]},
+            [],
+        )
+        self.assertEqual(report["missing_coverage_source_ids"], ["omitted"])
+        self.assertEqual(report["non_vacancy_sources_excluded"], 1)
+        self.assertEqual(set(report["queued_source_ids"]), {"first", "omitted"})
+        self.assertEqual(report["unresolved_active_sources"], 2)
+
+    def test_only_complete_substantive_listing_evidence_skips_recovery(self):
+        source = [{"source_id": "verified", "status": "active",
+                   "base_url": "https://example.com/jobs"}]
+        record = {
+            "source_id": "verified", "execution": "checked_content",
+            "checked_at": "2026-11-24T09:00:00Z",
+            "listing_url_checked": "https://example.com/jobs",
+            "reason_or_content_evidence": "All public role pages checked; no matches",
+            "pagination_complete": True,
+        }
+        good = build_source_recovery_handoff(source, {"sources": [record]}, [])
+        self.assertEqual(good["unresolved_active_sources"], 0)
+        self.assertEqual(good["status"], "no_followup_required")
+        for missing in ("checked_at", "listing_url_checked", "reason_or_content_evidence",
+                        "pagination_complete"):
+            incomplete = dict(record)
+            incomplete.pop(missing)
+            report = build_source_recovery_handoff(
+                source, {"sources": [incomplete]}, [],
+            )
+            self.assertEqual(report["unresolved_active_sources"], 1, missing)
+
+    def test_duplicate_coverage_source_rejected(self):
+        with self.assertRaises(ValueError):
+            build_source_recovery_handoff(
+                [{"source_id": "same", "status": "active"}],
+                {"sources": [{"source_id": "same"}, {"source_id": "same"}]}, [],
+            )
+
     def test_no_duplicates_or_bad_limits(self):
         with self.assertRaises(ValueError):
             build_source_recovery_handoff(
