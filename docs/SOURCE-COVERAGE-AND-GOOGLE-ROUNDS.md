@@ -82,10 +82,10 @@ No paid SerpApi, scheduled scans, auto-application or CAPTCHA workarounds.
   frontend developer. Existing WordPress queries remain. Official WWR feeds:
   https://weworkremotely.com/remote-job-rss-feed (attribution required).
 - Himalayas uses the documented NL country filter (includes worldwide roles),
-  short-page-safe search pagination and documented offset/limit browse pagination
+  short-page-safe search pagination and documented cursor-based browse pagination
   with explicit bounded request caps, and never
   upgrades filtered or capped discovery to complete source evidence. See
-  https://himalayas.app/api. Jobicy v2 count is bounded to the documented 100;
+  https://himalayas.app/api. Jobicy /api/jobs count is bounded to the documented 100;
   no RSS fallback after access denial or rate limiting. Respect Jobicy's hourly
   automated polling limit; cache shared RSS responses and do not schedule scans. See
   https://jobicy.com/jobs-rss-feed. Both still require independent employer proof.
