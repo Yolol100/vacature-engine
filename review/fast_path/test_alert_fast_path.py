@@ -76,6 +76,39 @@ class FastPathTests(unittest.IsolatedAsyncioTestCase):
         await stream.aclose()
         self.assertTrue(cancelled.is_set())
 
+    async def test_slow_consumer_cannot_accept_late_completion(self):
+        release = asyncio.Event()
+
+        async def fetch(source):
+            if source == "slow_gate":
+                await asyncio.sleep(0.055)
+            if source == "late":
+                await release.wait()
+            return source
+
+        stream = stream_sources(["slow_gate", "late"], fetch, concurrency=1, per_source_s=0.09, total_s=0.10)
+        self.assertEqual((await anext(stream)).source, "slow_gate")
+        await asyncio.sleep(0.06)
+        release.set()
+        await asyncio.sleep(0.02)
+        self.assertEqual([r async for r in stream], [Outcome("late", "run_timeout")])
+
+    async def test_slow_consumer_keeps_already_finished_result(self):
+        release, finished = asyncio.Event(), asyncio.Event()
+
+        async def fetch(source):
+            if source == "early":
+                await release.wait()
+                finished.set()
+            return source
+
+        stream = stream_sources(["fast", "early"], fetch, per_source_s=0.15, total_s=0.15)
+        self.assertEqual((await anext(stream)).source, "fast")
+        release.set()
+        await asyncio.wait_for(finished.wait(), 0.1)
+        await asyncio.sleep(0.18)
+        self.assertEqual([r async for r in stream], [Outcome("early", "fetched", "early")])
+
     async def test_no_sources_no_reads(self):
         async def fetch(_):
             self.fail("must not run")
