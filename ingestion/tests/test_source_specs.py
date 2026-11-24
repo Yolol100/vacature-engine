@@ -52,6 +52,24 @@ _DEPLOY_ENDPOINTS = {
         "https://weworkremotely.com/categories/remote-design-jobs.rss",
     ("weworkremotely", "front-end"):
         "https://weworkremotely.com/categories/remote-front-end-programming-jobs.rss",
+    ("weworkremotely", "all"):
+        "https://weworkremotely.com/remote-jobs.rss",
+    ("weworkremotely", "customer-support"):
+        "https://weworkremotely.com/categories/remote-customer-support-jobs.rss",
+    ("weworkremotely", "product"):
+        "https://weworkremotely.com/categories/remote-product-jobs.rss",
+    ("weworkremotely", "full-stack"):
+        "https://weworkremotely.com/categories/remote-full-stack-programming-jobs.rss",
+    ("weworkremotely", "back-end"):
+        "https://weworkremotely.com/categories/remote-back-end-programming-jobs.rss",
+    ("weworkremotely", "sales-marketing"):
+        "https://weworkremotely.com/categories/remote-sales-and-marketing-jobs.rss",
+    ("weworkremotely", "management-finance"):
+        "https://weworkremotely.com/categories/remote-management-and-finance-jobs.rss",
+    ("weworkremotely", "devops-sysadmin"):
+        "https://weworkremotely.com/categories/remote-devops-sysadmin-jobs.rss",
+    ("weworkremotely", "other"):
+        "https://weworkremotely.com/categories/all-other-remote-jobs.rss",
     ("remoteok", "global"): "https://remoteok.com/api",
     ("workable", "rocket-dot-n-et"):
         "https://apply.workable.com/api/v1/widget/accounts/587418",
@@ -209,8 +227,12 @@ class SourceSpecTests(unittest.TestCase):
         jobicy = [s for s in specs if s["adapter"] == "jobicy"]
         self.assertTrue(all(1 <= s["options"]["max_pages"] <= 3 for s in jobicy))
         wwr = [s for s in specs if s["adapter"] == "weworkremotely"]
-        self.assertEqual({"programming", "design", "front-end"},
+        self.assertEqual({"programming", "design", "front-end", "all", "customer-support",
+                          "product", "full-stack", "back-end", "sales-marketing",
+                          "management-finance", "devops-sysadmin", "other"},
                          {s["account"] for s in wwr})
+        self.assertTrue(all(s["max_jobs"] == 400 and
+                            s["options"].get("attribution_required") is True for s in wwr))
 
     def test_remotejobs_scoped_queries_keep_legacy_global_and_bounds(self):
         rows = [r for r in _load("source-specs.deploy.json") if r["source_id"] == "remotejobs-org"]
