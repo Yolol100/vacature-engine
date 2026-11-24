@@ -64,24 +64,41 @@ def build_source_recovery_handoff(
         for source_id in attempt.get("registry_source_ids") or []:
             if isinstance(source_id, str) and error:
                 attempt_errors[source_id] = error
-    unresolved = []
-    seen: set[str] = set()
+    coverage_by_id: dict[str, dict[str, Any]] = {}
     for entry in entries:
         if not isinstance(entry, dict):
             continue
         source_id = str(entry.get("source_id") or "").strip()
-        row = by_id.get(source_id)
-        if not row or source_id in seen:
-            continue
-        seen.add(source_id)
+        if not source_id or source_id in coverage_by_id:
+            raise ValueError("Missing or duplicate coverage source ID")
+        coverage_by_id[source_id] = entry
+    # Use live Bronnen as the full inventory. A missing coverage entry is
+    # evidence of an unattempted source, never permission to silently omit it.
+    missing_coverage_ids: list[str] = []
+    unresolved = []
+    excluded_non_vacancy = 0
+    for source_id, row in by_id.items():
         if str(row.get("status") or "").casefold() != "active":
             continue
-        state = str(entry.get("execution") or "not_attempted")
-        failure = attempt_errors.get(source_id, "")
-        # Never count an adapter response as a completed paginated scan unless
-        # there is real per-source listing content evidence elsewhere.
-        if state == "excluded":
+        if str(row.get("source_type") or "").casefold() == "application_evidence":
+            excluded_non_vacancy += 1
             continue
+        entry = coverage_by_id.get(source_id)
+        if entry is None:
+            missing_coverage_ids.append(source_id)
+            entry = {"source_id": source_id, "execution": "not_attempted"}
+        state = str(entry.get("execution") or entry.get("status") or "not_attempted")
+        # An independently reviewed content check is complete only if the
+        # exact listing, timestamp, substantive observation and pagination
+        # completeness are all explicitly recorded. A successful HTTP/ATS
+        # request is not sufficient.
+        if (state == "checked_content"
+                and entry.get("pagination_complete") is True
+                and bool(entry.get("listing_url_checked"))
+                and bool(entry.get("checked_at"))
+                and bool(entry.get("reason_or_content_evidence"))):
+            continue
+        failure = attempt_errors.get(source_id, "")
         domain = _public_domain(str(row.get("base_url") or ""))
         restricted = failure in _ACCESS_LIMITS
         if restricted:
@@ -111,6 +128,8 @@ def build_source_recovery_handoff(
         "read_only": True,
         "queries_executed": 0,
         "unresolved_active_sources": len(unresolved),
+        "missing_coverage_source_ids": missing_coverage_ids,
+        "non_vacancy_sources_excluded": excluded_non_vacancy,
         "queued_source_ids": [source_id for _, source_id, _ in unresolved],
         "first_batch": [entry for _, _, entry in unresolved[:limit]],
         "remaining_after_batch": max(0, len(unresolved) - limit),
