@@ -92,24 +92,27 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(all(p["country"] == ["NL"] for p in client.params))
         self.assertFalse(ADAPTERS["himalayas"].is_complete_snapshot(spec, rows))
 
-    def test_himalayas_browse_uses_documented_offset_not_legacy_cursor(self):
+    def test_himalayas_browse_uses_current_documented_cursor(self):
         from unittest.mock import patch
         from urllib.parse import parse_qs, urlsplit
         class Client:
-            def __init__(self): self.offsets = []
+            def __init__(self): self.cursors = []
             def get_json(self, url):
                 q = parse_qs(urlsplit(url).query)
-                self.offsets.append(int(q["offset"][0]))
-                if "cursor" in q:
-                    raise AssertionError("legacy cursor must not be sent")
-                start = self.offsets[-1]
-                return {"jobs": [{"guid": str(n)} for n in range(start, min(start + int(q["limit"][0]), 45))]}
+                if "offset" in q:
+                    raise AssertionError("deprecated offset must not be sent")
+                cursor = q.get("cursor", [None])[0]
+                self.cursors.append(cursor)
+                start = {None: 0, "page-2": 20, "page-3": 40}[cursor]
+                end = min(start + int(q["limit"][0]), 45)
+                return {"jobs": [{"guid": str(n)} for n in range(start, end)],
+                        "nextCursor": {20: "page-2", 40: "page-3"}.get(end)}
         client = Client()
         spec = SourceSpec("himalayas", "discovery_api", "himalayas", "global",
                           max_jobs=60)
         with patch("vacature_ingestion.adapters.himalayas.time.sleep"):
             rows = ADAPTERS["himalayas"].fetch(client, spec)
-        self.assertEqual([0, 20, 40], client.offsets)
+        self.assertEqual([None, "page-2", "page-3"], client.cursors)
         self.assertEqual(45, len(rows))
 
     def test_himalayas_missing_location_is_not_worldwide_and_epoch_is_iso(self):
