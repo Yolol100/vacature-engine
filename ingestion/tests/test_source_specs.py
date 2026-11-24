@@ -221,9 +221,15 @@ class SourceSpecTests(unittest.TestCase):
         expected = {"fueledcareers": "company-10up", "defiant": "company-wordfence",
                     "crowd-favorite": "company-crowd-favorite", "webflow": "company-webflow",
                     "netlify": "company-netlify", "vercel": "company-vercel"}
+        # A lexical discovery account can share a name with an ATS tenant.
+        # Only employer ATS instances can establish an employer binding.
+        bound = [r for r in rows if r["account"] in expected and r["source_type"] == "ats"]
+        self.assertEqual(len(expected), len(bound))
         actual = {r["account"]: r.get("options", {}).get("registry_source_id")
-                  for r in rows if r["account"] in expected}
+                  for r in bound}
         self.assertEqual(expected, actual)
+        self.assertFalse(any(r.get("options", {}).get("registry_source_id")
+                             for r in rows if r["source_id"] == "remotejobs-org"))
 
     def test_wordpress_employer_adapters_remain_without_automation_only_sources(self):
         specs = _load("source-specs.deploy.json")
