@@ -41,7 +41,7 @@ class JobicyAdapter(Adapter):
     complete_snapshot = False  # Jobicy uses bounded API/RSS and optional fallback.
 
     def _fetch_api(self, client: Any, spec: SourceSpec) -> list[dict[str, Any]]:
-        base = spec.endpoint or "https://jobicy.com/api/v2/remote-jobs"
+        base = spec.endpoint or "https://jobicy.com/api/jobs"
         count = min(max(1, spec.max_jobs), 100)
         params: dict[str, object] = {"count": count}
         if isinstance(spec.options, dict):
@@ -69,7 +69,12 @@ class JobicyAdapter(Adapter):
             if not isinstance(jobs, list):
                 raise ValueError("Jobicy payload jobs must be a list")
             if payload.get("success") is False:
+                status = payload.get("statusCode")
+                if type(status) is int and status in {401, 403, 429}:
+                    raise FetchError("blocked", "Jobicy denied or rate-limited public feed", status=status)
                 raise ValueError("Jobicy reported an unsuccessful response")
+            if "jobCount" in payload and (type(payload["jobCount"]) is not int or payload["jobCount"] != len(jobs)):
+                raise ValueError("Jobicy jobCount does not match the returned page")
             for item in jobs:
                 if not isinstance(item, dict):
                     raise ValueError("Jobicy malformed job record")
@@ -234,7 +239,7 @@ class JobicyAdapter(Adapter):
             "source_type": spec.source_type,
             "source_job_id": source_job_id(spec, record.get("id")),
             "source_instance": spec.instance_id,
-            "source_url": clean_text(record.get("_source_endpoint")) or spec.endpoint or "https://jobicy.com/api/v2/remote-jobs",
+            "source_url": clean_text(record.get("_source_endpoint")) or spec.endpoint or "https://jobicy.com/api/jobs",
             "canonical_url": url,
             "url": url,
             "employer": clean_text(record.get("companyName")),
