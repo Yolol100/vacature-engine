@@ -145,6 +145,39 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(["100"], client.params["count"])
         self.assertEqual(["shopify"], client.params["tag"])
 
+    def test_jobicy_cursor_keeps_filters_and_deduplicates(self):
+        from unittest.mock import patch
+        from urllib.parse import parse_qs, urlsplit
+        class Client:
+            def __init__(self): self.calls = []
+            def get_json(self, url):
+                self.calls.append(parse_qs(urlsplit(url).query))
+                if len(self.calls) == 1:
+                    return {"jobs": [{"id": 1}], "hasMore": True, "nextCursor": "opaque+/="}
+                return {"jobs": [{"id": 1}, {"id": 2}], "hasMore": False, "nextCursor": None}
+        client = Client()
+        spec = SourceSpec("jobicy-api", "discovery_api", "jobicy", "shopify",
+                          max_jobs=300, options={"tag": "shopify", "max_pages": 3})
+        with patch("vacature_ingestion.adapters.jobicy.time.sleep") as sleep:
+            result = ADAPTERS["jobicy"].fetch(client, spec)
+        self.assertEqual([1, 2], [j["id"] for j in result])
+        self.assertEqual(["opaque+/="], client.calls[1]["cursor"])
+        self.assertTrue(all(q["count"] == ["100"] and q["tag"] == ["shopify"] for q in client.calls))
+        sleep.assert_called_once_with(1)
+        self.assertFalse(ADAPTERS["jobicy"].is_complete_snapshot(spec, result))
+
+    def test_jobicy_repeated_or_missing_cursor_is_not_success(self):
+        from unittest.mock import patch
+        class Client:
+            def __init__(self, payload): self.payload = payload
+            def get_json(self, url): return self.payload
+        spec = SourceSpec("jobicy-api", "discovery_api", "jobicy", "global",
+                          max_jobs=300, options={"max_pages": 3})
+        for cursor in ("repeat", None):
+            with self.subTest(cursor=cursor), patch("vacature_ingestion.adapters.jobicy.time.sleep"):
+                with self.assertRaises(ValueError):
+                    ADAPTERS["jobicy"].fetch(Client({"jobs": [{"id": 1}], "hasMore": True, "nextCursor": cursor}), spec)
+
     def test_jobicy_never_falls_back_after_denial_or_rate_limit(self):
         class Client:
             def __init__(self, status): self.status = status

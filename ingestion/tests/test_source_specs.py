@@ -148,8 +148,8 @@ def _validate_deploy_spec_contract(specs: object) -> None:
         if "country" in options and (adapter != "himalayas" or options["country"] != "NL"):
             raise ValueError("Unapproved country filter")
         if "max_pages" in options and (
-            adapter != "himalayas" or type(options["max_pages"]) is not int
-            or not 1 <= options["max_pages"] <= 5
+            adapter not in {"himalayas", "jobicy"} or type(options["max_pages"]) is not int
+            or not 1 <= options["max_pages"] <= (6 if adapter == "himalayas" else 3)
         ):
             raise ValueError("Unbounded discovery pagination")
         registry_id = options.get("registry_source_id")
@@ -194,14 +194,25 @@ class SourceSpecTests(unittest.TestCase):
             rows = [s for s in specs if s["adapter"] == adapter]
             self.assertEqual({"wordpress", "shopify", "web designer", "frontend developer"},
                              {s["options"][key] for s in rows})
-            self.assertTrue(all(s["max_jobs"] <= 100 for s in rows))
+            self.assertTrue(all(s["max_jobs"] <= (120 if adapter == "himalayas" else 300) for s in rows))
             self.assertTrue(all(s["options"].get("attribution_required") for s in rows))
         himalayas = [s for s in specs if s["adapter"] == "himalayas"]
         self.assertTrue(all(s["options"]["country"] == "NL" and
-                            1 <= s["options"]["max_pages"] <= 5 for s in himalayas))
+                            1 <= s["options"]["max_pages"] <= 6 for s in himalayas))
+        jobicy = [s for s in specs if s["adapter"] == "jobicy"]
+        self.assertTrue(all(1 <= s["options"]["max_pages"] <= 3 for s in jobicy))
         wwr = [s for s in specs if s["adapter"] == "weworkremotely"]
         self.assertEqual({"programming", "design", "front-end"},
                          {s["account"] for s in wwr})
+
+    def test_verified_employer_routes_have_explicit_registry_binding(self):
+        rows = _load("source-specs.deploy.json")
+        expected = {"fueledcareers": "company-10up", "defiant": "company-wordfence",
+                    "crowd-favorite": "company-crowd-favorite", "webflow": "company-webflow",
+                    "netlify": "company-netlify", "vercel": "company-vercel"}
+        actual = {r["account"]: r.get("options", {}).get("registry_source_id")
+                  for r in rows if r["account"] in expected}
+        self.assertEqual(expected, actual)
 
     def test_wordpress_employer_adapters_remain_without_automation_only_sources(self):
         specs = _load("source-specs.deploy.json")

@@ -99,3 +99,7 @@ No paid SerpApi, scheduled scans, auto-application or CAPTCHA workarounds.
   nor native web is proof of a Google request or interactive browser execution.
 - Offline tests do not establish live API access, current listing coverage,
   verified salary, remote eligibility, or completed pagination.
+
+## Bounded cursor continuation and additional employer routes
+
+Jobicy documents cursor pagination across the public seven-day feed: https://jobicy.com/jobs-rss-feed. Use the opaque returned nextCursor with unchanged filters and page size, at least one second between pages, and at most three pages per configured query. Never bypass a rate limit, and never equate a bounded feed traversal with complete employer coverage. The public API's per-page count remains at most 100. Himalayas frontend search has a six-page/120-record budget rather than four pages/80 records; do not treat a capped or changing snapshot as exhausted. Additional optional public ATS instances are bound to existing active Register employer IDs (Fueled, Defiant/Wordfence, Crowd Favorite, Webflow, Netlify, Vercel). No new provider, credentials, schedules, or automatic applications. Public API listing evidence is separate from exact job verification.

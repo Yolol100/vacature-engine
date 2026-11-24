@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import urlencode
@@ -54,16 +55,52 @@ class JobicyAdapter(Adapter):
             if geo:
                 params["geo"] = geo
         sep = "&" if "?" in base else "?"
-        endpoint = f"{base}{sep}{urlencode(params)}"
-        payload = client.get_json(endpoint)
-        jobs = payload.get("jobs", []) if isinstance(payload, dict) else []
-        if not isinstance(jobs, list):
-            raise ValueError("Jobicy payload jobs must be a list")
-        rows = [item for item in jobs if isinstance(item, dict)][: spec.max_jobs]
-        for item in rows:
-            item.setdefault("_jobicy_mode", "api")
-            item.setdefault("_source_endpoint", base)
-        return rows
+        options = spec.options if isinstance(spec.options, dict) else {}
+        max_pages = options.get("max_pages", 1)
+        if type(max_pages) is not int or not 1 <= max_pages <= 3:
+            raise ValueError("Invalid Jobicy max_pages")
+        rows: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
+        seen_cursors: set[str] = set()
+        for page in range(max_pages):
+            endpoint = f"{base}{sep}{urlencode(params)}"
+            payload = client.get_json(endpoint)
+            jobs = payload.get("jobs") if isinstance(payload, dict) else None
+            if not isinstance(jobs, list):
+                raise ValueError("Jobicy payload jobs must be a list")
+            if payload.get("success") is False:
+                raise ValueError("Jobicy reported an unsuccessful response")
+            for item in jobs:
+                if not isinstance(item, dict):
+                    raise ValueError("Jobicy malformed job record")
+                identity = clean_text(item.get("id")) or clean_text(item.get("url"))
+                if identity and identity in seen_ids:
+                    continue
+                if identity:
+                    seen_ids.add(identity)
+                item.setdefault("_jobicy_mode", "api")
+                item.setdefault("_source_endpoint", base)
+                rows.append(item)
+                if len(rows) >= spec.max_jobs:
+                    return rows[: spec.max_jobs]
+            # Legacy payloads without pagination fields remain bounded discovery.
+            cursor = payload.get("nextCursor")
+            more = payload.get("hasMore")
+            if more is False and cursor is not None:
+                raise ValueError("Jobicy inconsistent cursor state")
+            if cursor is None:
+                if more is True:
+                    raise ValueError("Jobicy missing continuation cursor")
+                break
+            if (not isinstance(cursor, str) or not cursor.strip()
+                    or len(cursor) > 8192 or cursor in seen_cursors or not jobs):
+                raise ValueError("Jobicy invalid or repeated cursor")
+            if page + 1 >= max_pages:
+                break
+            seen_cursors.add(cursor)
+            params["cursor"] = cursor
+            time.sleep(1)
+        return rows[: spec.max_jobs]
 
     def _fetch_rss(self, client: Any, spec: SourceSpec, rss_url: str) -> list[dict[str, Any]]:
         xml_text = client.get_text(

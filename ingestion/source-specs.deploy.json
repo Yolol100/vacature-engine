@@ -332,13 +332,13 @@
     "source_type": "discovery_api",
     "adapter": "himalayas",
     "account": "frontend",
-    "max_jobs": 80,
+    "max_jobs": 120,
     "options": {
       "query": "frontend developer",
       "sort": "recent",
       "refresh_semantics": "provider data refreshes every 24h",
       "country": "NL",
-      "max_pages": 4,
+      "max_pages": 6,
       "attribution_required": true,
       "canonical_verification_required": true
     }
@@ -348,11 +348,12 @@
     "source_type": "discovery_api",
     "adapter": "jobicy",
     "account": "global",
-    "max_jobs": 100,
+    "max_jobs": 300,
     "options": {
       "tag": "wordpress",
       "attribution_required": true,
-      "rss_fallback_url": "https://jobicy.com/jobs/feed"
+      "rss_fallback_url": "https://jobicy.com/jobs/feed",
+      "max_pages": 3
     }
   },
   {
@@ -360,11 +361,12 @@
     "source_type": "discovery_api",
     "adapter": "jobicy",
     "account": "shopify",
-    "max_jobs": 100,
+    "max_jobs": 300,
     "options": {
       "tag": "shopify",
       "attribution_required": true,
-      "rss_fallback_url": "https://jobicy.com/jobs/feed"
+      "rss_fallback_url": "https://jobicy.com/jobs/feed",
+      "max_pages": 3
     }
   },
   {
@@ -372,11 +374,12 @@
     "source_type": "discovery_api",
     "adapter": "jobicy",
     "account": "web-design",
-    "max_jobs": 100,
+    "max_jobs": 300,
     "options": {
       "tag": "web designer",
       "attribution_required": true,
-      "rss_fallback_url": "https://jobicy.com/jobs/feed"
+      "rss_fallback_url": "https://jobicy.com/jobs/feed",
+      "max_pages": 3
     }
   },
   {
@@ -384,11 +387,12 @@
     "source_type": "discovery_api",
     "adapter": "jobicy",
     "account": "frontend",
-    "max_jobs": 100,
+    "max_jobs": 300,
     "options": {
       "tag": "frontend developer",
       "attribution_required": true,
-      "rss_fallback_url": "https://jobicy.com/jobs/feed"
+      "rss_fallback_url": "https://jobicy.com/jobs/feed",
+      "max_pages": 3
     }
   },
   {
@@ -463,6 +467,78 @@
     "max_response_bytes": 1048576,
     "options": {
       "registry_source_id": "company-servebolt"
+    }
+  },
+  {
+    "source_id": "greenhouse",
+    "source_type": "ats",
+    "adapter": "greenhouse",
+    "account": "fueledcareers",
+    "employer": "Fueled",
+    "max_jobs": 20000,
+    "options": {
+      "registry_source_id": "company-10up",
+      "original_date_detail_limit": 8
+    }
+  },
+  {
+    "source_id": "workable",
+    "source_type": "ats",
+    "adapter": "workable",
+    "account": "defiant",
+    "employer": "Defiant / Wordfence",
+    "max_jobs": 20000,
+    "listing_language": "en",
+    "options": {
+      "registry_source_id": "company-wordfence"
+    }
+  },
+  {
+    "source_id": "workable",
+    "source_type": "ats",
+    "adapter": "workable",
+    "account": "crowd-favorite",
+    "employer": "Crowd Favorite",
+    "max_jobs": 20000,
+    "listing_language": "en",
+    "options": {
+      "registry_source_id": "company-crowd-favorite"
+    }
+  },
+  {
+    "source_id": "greenhouse",
+    "source_type": "ats",
+    "adapter": "greenhouse",
+    "account": "webflow",
+    "employer": "Webflow",
+    "max_jobs": 20000,
+    "options": {
+      "registry_source_id": "company-webflow",
+      "original_date_detail_limit": 8
+    }
+  },
+  {
+    "source_id": "greenhouse",
+    "source_type": "ats",
+    "adapter": "greenhouse",
+    "account": "netlify",
+    "employer": "Netlify",
+    "max_jobs": 20000,
+    "options": {
+      "registry_source_id": "company-netlify",
+      "original_date_detail_limit": 8
+    }
+  },
+  {
+    "source_id": "greenhouse",
+    "source_type": "ats",
+    "adapter": "greenhouse",
+    "account": "vercel",
+    "employer": "Vercel",
+    "max_jobs": 20000,
+    "options": {
+      "registry_source_id": "company-vercel",
+      "original_date_detail_limit": 8
     }
   }
 ]
