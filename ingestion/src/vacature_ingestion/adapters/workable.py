@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from itertools import islice
+from typing import Any, Iterable
 from urllib.parse import quote
 
-from .base import Adapter, source_job_id
+from .base import Adapter, NormalizedBatch, source_job_id
 from ..models import SourceSpec
-from ..normalize import clean_text, html_to_text
+from ..normalize import clean_text, html_to_text, normalize_canonical_url
 
 _ACCOUNT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,127}$")
 
@@ -86,6 +87,15 @@ class WorkableAdapter(Adapter):
         jobs = payload["jobs"]
         if not isinstance(jobs, list):
             raise ValueError("Workable payload jobs must be a list")
+        continuation_keys = ("next", "next_page", "nextPage", "cursor", "nextCursor", "next_cursor",
+                             "has_more", "hasMore")
+        containers = (payload, payload.get("links"), payload.get("pagination"), payload.get("meta"))
+        if any(
+            container.get(key)
+            for container in containers if isinstance(container, dict)
+            for key in continuation_keys
+        ):
+            raise ValueError("Unexpected Workable continuation; catalogue completeness not established")
         if spec.endpoint == "https://apply.workable.com/api/v1/widget/accounts/587418":
             # The public employer page pins this numeric widget account. Do not
             # treat a changed tenant or incomplete/malformed response as absence.
@@ -101,7 +111,34 @@ class WorkableAdapter(Adapter):
                         or job.get("url") not in {f"https://apply.workable.com/j/{code}", f"https://apply.workable.com/{spec.account}/j/{code}"}):
                     raise ValueError("Malformed or duplicate Rocket.net widget job")
                 seen.add(code)
-        return [job for job in jobs if isinstance(job, dict)][: spec.max_jobs]
+        # Keep malformed rows in the capped response so batch normalization can
+        # count them; silently filtering before counting can authorize closure.
+        return jobs[: spec.max_jobs]
+
+    @staticmethod
+    def _has_listing_identity(record: dict[str, Any]) -> bool:
+        title = record.get("title")
+        job_id = record.get("id") or record.get("shortcode")
+        url = record.get("url") or record.get("shortlink")
+        return (
+            isinstance(title, str) and bool(clean_text(title))
+            and type(job_id) in (str, int) and bool(clean_text(job_id, max_chars=1000))
+            and isinstance(url, str) and bool(normalize_canonical_url(clean_text(url)))
+        )
+
+    def normalize_batch(
+        self, records: Iterable[dict[str, Any]], spec: SourceSpec, now: str | None = None,
+    ) -> NormalizedBatch:
+        valid = []
+        quarantined = 0
+        for record in islice(records, spec.max_jobs):
+            if not isinstance(record, dict) or not self._has_listing_identity(record):
+                quarantined += 1
+                continue
+            valid.append(record)
+        batch = super().normalize_batch(valid, spec, now)
+        batch.quarantine_count += quarantined
+        return batch
 
     def normalize_record(self, record: dict[str, Any], spec: SourceSpec, now: str) -> dict[str, Any] | None:
         title = clean_text(record.get("title"))
