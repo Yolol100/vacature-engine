@@ -25,3 +25,19 @@ windows of 2, 2, and 1, including reversed observation input on continuation.
 No unverified role became a recommendation. Removing an eligible URL or
 advancing the date rejected continuation before any detail request. Sources,
 Register, production jobs and alerts were not changed.
+
+## Process several batches with one discovery pass
+
+On the same exhaustive command, `--review-batch-size 6` processes the
+selected window against one in-memory queue, in groups of at most six.
+The lower of the two existing live verification limits still caps the entire
+run, not each group. The report lists actual group sizes and any rows left.
+Final ranking and existing eligibility and history checks still operate on the
+full processed window. A new command using the cursor still repeats source
+discovery; there is deliberately no persisted raw listing snapshot.
+
+An offline fixture used six provisional rows, a five-check global allowance
+and group size two. One source-discovery pass produced groups 2, 2 and 1,
+five distinct official probe attempts and one explicit deferred candidate.
+It demonstrated request reuse, not real-provider latency, eligibility or
+delivery. No production path or schedule was enabled.

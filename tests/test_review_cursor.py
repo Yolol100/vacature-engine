@@ -96,3 +96,38 @@ class ReviewCursorTests(unittest.TestCase):
         self.assertEqual(second["review_window"]["before_window"], 2)
         self.assertEqual(second["review_window"]["after_window"], 1)
         self.assertEqual(probe.call_count, 4)
+
+    @patch("scripts.one_pass_vacancies.probe_discovery_official_ats_link",
+           return_value={"status": "unverified", "attempted": True, "job_http_status": 200})
+    @patch("scripts.one_pass_vacancies.plan_free_source_batches", return_value=[])
+    def test_batch_processing_reuses_one_discovery_and_respects_live_limit(self, _batches, probe):
+        self.tables["Config"].append({
+            "key": "vacancy_search_stop_when_target_verified", "value": "FALSE",
+        })
+        for item in self.tables["Config"]:
+            if item["key"] == "vacancy_exhaustive_official_page_budget":
+                item["value"] = "5"
+        sixth = observation("https://example.org/careers/jobs/wordpress-6",
+                            title="WordPress Developer 6", employer="Studio 6",
+                            source_type="employer_direct", source_id="company-probe")
+        with patch("scripts.one_pass_vacancies.scan_unadapted_public_job_links",
+                   return_value=([], self.rows + [sixth])) as discover:
+            report = run_once(self.tables, ROOT, "page-1", today=date(2026, 10, 20),
+                              review_batch_size=2)
+        discover.assert_called_once()
+        self.assertEqual(report["review_window"]["batch_sizes"], [2, 2, 1])
+        self.assertEqual(report["review_window"]["after_window"], 1)
+        self.assertIsNotNone(report["review_window"]["next_cursor"])
+        self.assertEqual(probe.call_count, 5)
+        self.assertEqual(len({call.args[0]["canonical_url"] for call in probe.call_args_list}), 5)
+        self.assertFalse(report["final_recommendations"])
+
+    @patch("scripts.one_pass_vacancies.scan_unadapted_public_job_links")
+    def test_invalid_batch_size_is_rejected_before_discovery(self, discover):
+        self.tables["Config"].append({
+            "key": "vacancy_search_stop_when_target_verified", "value": "FALSE",
+        })
+        for size in (0, 21, True):
+            with self.assertRaisesRegex(ValueError, "between 1 and 20"):
+                run_once(self.tables, ROOT, "page-1", review_batch_size=size)
+        discover.assert_not_called()

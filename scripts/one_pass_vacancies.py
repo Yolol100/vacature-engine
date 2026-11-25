@@ -996,7 +996,8 @@ def evaluate_observations(observations: list[dict[str, Any]],
                           assessments: dict[str, dict[str, Any]],
                           page_cache: dict[str, dict[str, Any]],
                           probe_cache: dict[str, dict[str, Any]] | None = None,
-                          review_cursor: str | None = None) -> dict[str, Any]:
+                          review_cursor: str | None = None,
+                          review_batch_size: int | None = None) -> dict[str, Any]:
     """Verify every eligible candidate up to live bounded on-demand budgets."""
     if probe_cache is None:
         probe_cache = {}
@@ -1010,6 +1011,12 @@ def evaluate_observations(observations: list[dict[str, Any]],
     ) if exhaustive else 10)
     all_results = exhaustive and config.get(
         "vacancy_exhaustive_return_all_verified", "FALSE").strip().upper() == "TRUE"
+    if review_batch_size is not None:
+        _validate_review_batch_size(review_batch_size)
+        if not exhaustive or page_cache or probe_cache:
+            raise ValueError("Review batches require exhaustive mode and fresh check budgets")
+        if review_cursor is None:
+            review_cursor = "start"
     if review_cursor is not None and (not exhaustive or page_cache or probe_cache):
         raise ValueError("Review windows require exhaustive mode and fresh check budgets")
     window: dict[str, Any] = {}
@@ -1065,11 +1072,13 @@ def evaluate_observations(observations: list[dict[str, Any]],
     # Fetch a bounded set concurrently, but preserve candidate order, unique
     # URL caching and all subsequent employer/date/NL/assessment gates.
     # In the default (non-exhaustive) mode the original sequential flow stays.
-    if exhaustive and page_budget > 1:
+    def prefetch(group: list[dict[str, Any]]) -> None:
+        if not exhaustive or page_budget <= 1:
+            return
         queued: list[tuple[str, dict[str, Any]]] = []
         planned = set(page_cache)
         available = max(0, page_budget - used_page_budget())
-        for candidate in candidates:
+        for candidate in group:
             url = candidate["official_role_candidate_url"]
             original = originals.get(url)
             if (url in planned or original is None or
@@ -1087,9 +1096,19 @@ def evaluate_observations(observations: list[dict[str, Any]],
             with ThreadPoolExecutor(max_workers=min(3, len(queued))) as pool:
                 for (url, _), page in zip(queued, pool.map(fetch_one, queued)):
                     page_cache[url] = page
+    def staged_candidates():
+        if review_batch_size is None:
+            prefetch(candidates)
+            yield from candidates
+            return
+        for start in range(0, len(candidates), review_batch_size):
+            group = candidates[start:start + review_batch_size]
+            prefetch(group)
+            yield from group
+
     pending: list[dict[str, Any]] = []
     verified: list[dict[str, Any]] = []
-    for candidate in candidates:
+    for candidate in staged_candidates():
         url = candidate["official_role_candidate_url"]
         original = originals.get(url)
         if (original is None or candidate["official_checks"]["official_role"]
@@ -1195,6 +1214,11 @@ def evaluate_observations(observations: list[dict[str, Any]],
             key: item[key] for key in ("core_fit", "evidence_fit", "workstyle_fit")
         }
         item["score_breakdown"]["recency"] = item["score"] - sum(item["score_breakdown"].values())
+    if review_batch_size is not None:
+        window["batch_sizes"] = [
+            min(review_batch_size, len(candidates) - start)
+            for start in range(0, len(candidates), review_batch_size)
+        ]
     return {
         "raw_observations": len(observations), "review_count": len(pending),
         # A board-only GET is useful discovery evidence, not an official
@@ -1232,13 +1256,19 @@ def evaluate_observations(observations: list[dict[str, Any]],
     }
 
 
+def _validate_review_batch_size(size: int) -> None:
+    if type(size) is not int or not 1 <= size <= 20:
+        raise ValueError("Review batch size must be between 1 and 20")
+
+
 def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
              *, today: date | None = None, max_free_sources: int = 20,
              verified_assessments: list[dict[str, Any]] | None = None,
              discovery_round: int | None = None,
              google_queries_per_run: int = 8,
              private_candidate_evidence_available: bool = True,
-             review_cursor: str | None = None) -> dict[str, Any]:
+             review_cursor: str | None = None,
+             review_batch_size: int | None = None) -> dict[str, Any]:
     if mode not in GOOGLE_MODES:
         raise ValueError("Unsupported safe search mode")
     today = today or datetime.now(ZoneInfo("Europe/Amsterdam")).date()
@@ -1264,6 +1294,9 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
             raise RegisterPreflightError("Invalid exhaustive result mode")
     if review_cursor is not None:
         _parse_review_cursor(review_cursor)
+    if review_batch_size is not None:
+        _validate_review_batch_size(review_batch_size)
+    if review_cursor is not None or review_batch_size is not None:
         if not exhaustive or not GOOGLE_MODES[mode]:
             raise ValueError("Review windows require exhaustive discovery")
     active_ids = {row["source_id"] for row in active_source_rows_from_values([
@@ -1346,6 +1379,7 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
             assessments=assessments, page_cache=page_cache,
             probe_cache=probe_cache,
             **({"review_cursor": review_cursor} if review_cursor is not None else {}),
+            **({"review_batch_size": review_batch_size} if review_batch_size is not None else {}),
         )
     with tempfile.TemporaryDirectory() as temp:
         runner = IngestionRunner(Path(temp) / "observations.sqlite3")
@@ -1463,6 +1497,8 @@ def main() -> int:
                         help="Maximum planned Google queries (1-20); every page uses free quota")
     parser.add_argument("--discovery-round", default="auto",
                         help="Nonnegative rotating window number; auto rotates by Amsterdam date")
+    parser.add_argument("--review-batch-size", type=int,
+                        help="Exhaustive review: check in batches against one in-memory discovery queue (1-20)")
     parser.add_argument("--review-cursor",
                         help="Exhaustive review: start, or next_cursor from the prior unchanged queue")
     parser.add_argument("--verified-assessments", type=Path,
@@ -1470,6 +1506,8 @@ def main() -> int:
     parser.add_argument("--public-discovery-only", action="store_true",
                         help="Public mode: do not fetch or score private CandidateEvidence")
     args = parser.parse_args()
+    if args.review_batch_size is not None and not 1 <= args.review_batch_size <= 20:
+        parser.error("--review-batch-size must be between 1 and 20")
     if args.max_free_sources not in range(1, 21):
         parser.error("--max-free-sources must be between 1 and 20")
     if args.google_queries_per_run not in range(1, 21):
@@ -1498,6 +1536,7 @@ def main() -> int:
             google_queries_per_run=args.google_queries_per_run,
             private_candidate_evidence_available=not args.public_discovery_only,
             review_cursor=args.review_cursor,
+            review_batch_size=args.review_batch_size,
         )
     except DiscoveryUnavailableError as exc:
         args.out.parent.mkdir(parents=True, exist_ok=True)
