@@ -12,6 +12,7 @@ import json
 import os
 import re
 import tempfile
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import deepcopy
 from dataclasses import dataclass, replace
@@ -556,6 +557,13 @@ def _explicitly_skipped_feedback_url_keys(row: dict[str, Any]) -> set[str]:
     return keys
 
 
+def _weak_history_label(employer: str, title: str) -> tuple[str, str]:
+    """Normalize formatting only; do not infer an employer alias or role retitle."""
+    employer = " ".join(unicodedata.normalize("NFC", employer).casefold().split())
+    title = " ".join(unicodedata.normalize("NFC", title).casefold().split())
+    return employer, re.sub(r"\s*([()/])\s*", r"\1", title)
+
+
 def _previous_index(tables: dict[str, list[dict[str, str]]]) -> tuple[set[str], set[tuple[str, str]]]:
     """Join recorded history before indexing strong role identities.
 
@@ -608,10 +616,9 @@ def _previous_index(tables: dict[str, list[dict[str, str]]]) -> tuple[set[str], 
     for row in history_rows:
         keys.update(_history_identity_keys(row))
         keys.update(_explicitly_skipped_feedback_url_keys(row))
-        title = row.get("title", "").strip().casefold()
-        employer = row.get("employer", "").strip().casefold()
-        if title and employer:
-            weak.add((employer, title))
+        label = _weak_history_label(row.get("employer", ""), row.get("title", ""))
+        if all(label):
+            weak.add(label)
     return keys, weak
 
 
@@ -818,7 +825,7 @@ def screen_review_candidates(observations: list[dict[str, Any]],
         ) is not None:
             counted["source_location_restricted"] += 1
             continue
-        if (employer.casefold(), title.casefold()) in weak and employer and title:
+        if employer and title and _weak_history_label(employer, title) in weak:
             counted["possible_prior_match"] += 1
             # A different URL may be the user's previously applied role.
             continue
