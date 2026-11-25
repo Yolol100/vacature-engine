@@ -168,7 +168,7 @@ def live_policy(tables: dict[str, list[dict[str, str]]]) -> tuple[dict[str, str]
 def select_free_specs(raw: list[dict[str, Any]], tables: dict[str, list[dict[str, str]]],
                       config: dict[str, str], limit: int = 8, *,
                       excluded_instance_ids: set[str] | None = None,
-                      exhaustive_wwr: bool = False) -> list[SourceSpec]:
+                      exhaustive: bool = False) -> list[SourceSpec]:
     """Select the next active Register-approved public ATS/feed instances.
 
     An instance already attempted in this run must not consume another slot,
@@ -230,10 +230,19 @@ def select_free_specs(raw: list[dict[str, Any]], tables: dict[str, list[dict[str
             chosen.extend(remainder[:limit - len(chosen)])
     else:
         chosen = ordered[:limit]
+
+    def observation_cap(item: dict[str, Any]) -> int:
+        # Greenhouse boards return a single bounded list with a provider total;
+        # keeping up to 400 rows does not add list requests or replace the cap
+        # on detail enrichment. Other discovery contracts retain their limits.
+        wide = exhaustive and (
+            (item.get("source_id") == "we-work-remotely" and item.get("adapter") == "weworkremotely")
+            or (item.get("source_id") == "greenhouse" and item.get("adapter") == "greenhouse")
+        )
+        return min(int(item.get("max_jobs", 80)), 400 if wide else 80)
+
     return [
-        replace(SourceSpec.from_dict(x), max_jobs=min(int(x.get("max_jobs", 80)),
-                400 if exhaustive_wwr and x.get("source_id") == "we-work-remotely"
-                and x.get("adapter") == "weworkremotely" else 80),
+        replace(SourceSpec.from_dict(x), max_jobs=observation_cap(x),
                 timeout_seconds=12.0, retries=1)
         for x in sorted(chosen, key=rank)
     ]
@@ -267,7 +276,7 @@ def plan_free_source_batches(raw: list[dict[str, Any]],
         batch = select_free_specs(
             raw, tables, config, limit=batch_size,
             excluded_instance_ids=selected,
-            exhaustive_wwr=exhaustive,
+            exhaustive=exhaustive,
         )
         if not batch:
             break
@@ -996,6 +1005,10 @@ def evaluate_observations(observations: list[dict[str, Any]],
                   "verified_mandatory_requirement_mismatch": 0,
                   "verified_salary_below_minimum": 0,
                   "verified_below_live_thresholds": 0}
+
+    def used_page_budget() -> int:
+        return len(page_cache) + sum(bool(p.get("attempted")) for p in probe_cache.values())
+
     # Exhaustive review may inspect up to 100 independent official ATS pages.
     # Fetch a bounded set concurrently, but preserve candidate order, unique
     # URL caching and all subsequent employer/date/NL/assessment gates.
@@ -1003,13 +1016,14 @@ def evaluate_observations(observations: list[dict[str, Any]],
     if exhaustive and page_budget > 1:
         queued: list[tuple[str, dict[str, Any]]] = []
         planned = set(page_cache)
+        available = max(0, page_budget - used_page_budget())
         for candidate in candidates:
             url = candidate["official_role_candidate_url"]
             original = originals.get(url)
             if (url in planned or original is None or
                     candidate["official_checks"]["official_role"] != "confirmed_current_public_ats"):
                 continue
-            if len(planned) >= page_budget:
+            if len(queued) >= available:
                 break
             planned.add(url)
             queued.append((url, original))
@@ -1034,9 +1048,7 @@ def evaluate_observations(observations: list[dict[str, Any]],
             # evidence separately; only verified source observations enter
             # the guarded ranking/assessment pipeline.
             if url not in probe_cache:
-                if len(page_cache) + sum(
-                    bool(probe.get("attempted")) for probe in probe_cache.values()
-                ) >= page_budget:
+                if used_page_budget() >= page_budget:
                     probe_cache[url] = {
                         "status": "official_page_budget_reached",
                         "attempted": False, "official_role_url": None,
@@ -1063,7 +1075,7 @@ def evaluate_observations(observations: list[dict[str, Any]],
             pending.append(candidate)
             continue
         if url not in page_cache:
-            if len(page_cache) >= page_budget:
+            if used_page_budget() >= page_budget:
                 candidate["still_to_verify"].append("official_page_check_budget_reached")
                 pending.append(candidate)
                 continue
