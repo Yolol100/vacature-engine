@@ -13,7 +13,8 @@ import os
 import re
 import tempfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import replace
+from copy import deepcopy
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 from pathlib import Path
@@ -997,7 +998,9 @@ def evaluate_observations(observations: list[dict[str, Any]],
                           page_cache: dict[str, dict[str, Any]],
                           probe_cache: dict[str, dict[str, Any]] | None = None,
                           review_cursor: str | None = None,
-                          review_batch_size: int | None = None) -> dict[str, Any]:
+                          review_batch_size: int | None = None,
+                          _retain_exact_role: Callable[[dict[str, Any], dict[str, str]], None] | None = None
+                          ) -> dict[str, Any]:
     """Verify every eligible candidate up to live bounded on-demand budgets."""
     if probe_cache is None:
         probe_cache = {}
@@ -1214,6 +1217,9 @@ def evaluate_observations(observations: list[dict[str, Any]],
             else:
                 exclusions["verified_mandatory_requirement_mismatch"] += 1
         else:
+            if (_retain_exact_role is not None and url not in assessments
+                    and page["status"] == "matching_first_party_jobposting"):
+                _retain_exact_role(original, candidate["assessment_context"])
             candidate["still_to_verify"] = decision["missing"]
             pending.append(candidate)
     # Restore input ordering before the final ranking and handoff.
@@ -1285,10 +1291,14 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
              google_queries_per_run: int = 8,
              private_candidate_evidence_available: bool = True,
              review_cursor: str | None = None,
-             review_batch_size: int | None = None) -> dict[str, Any]:
+             review_batch_size: int | None = None,
+             _retain_exact_role: Callable[[dict[str, Any], dict[str, str]], None] | None = None
+             ) -> dict[str, Any]:
     if mode not in GOOGLE_MODES:
         raise ValueError("Unsupported safe search mode")
     today = today or datetime.now(ZoneInfo("Europe/Amsterdam")).date()
+    if _retain_exact_role is not None and (not private_candidate_evidence_available or not GOOGLE_MODES[mode]):
+        raise ValueError("Local role retention requires private active discovery")
     if not private_candidate_evidence_available and (
             verified_assessments or tables.get("CandidateEvidence")):
         raise ValueError("Public discovery cannot accept private candidate evidence")
@@ -1397,6 +1407,7 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
             probe_cache=probe_cache,
             **({"review_cursor": review_cursor} if review_cursor is not None else {}),
             **({"review_batch_size": review_batch_size} if review_batch_size is not None else {}),
+            **({"_retain_exact_role": _retain_exact_role} if _retain_exact_role is not None else {}),
         )
     with tempfile.TemporaryDirectory() as temp:
         runner = IngestionRunner(Path(temp) / "observations.sqlite3")
@@ -1502,6 +1513,59 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
         **loop["evaluation"],
         **audit_report,
     }
+
+
+@dataclass(frozen=True, repr=False)
+class _LocalRoleReview:
+    """Private in-process handoff, not an import format or security boundary."""
+
+    today: date
+    observation: dict[str, Any]
+    context: dict[str, str]
+
+
+def discover_local_role(
+    tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
+    role_url: str, *, today: date | None = None,
+) -> tuple[dict[str, Any], _LocalRoleReview | None]:
+    """Optionally retain only the selected exact official observation in memory."""
+    if _safe_candidate_url(role_url) != role_url or not is_role_specific_vacancy_url(role_url):
+        raise ValueError("Local review requires an exact canonical vacancy URL")
+    today = today or datetime.now(ZoneInfo("Europe/Amsterdam")).date()
+    role = None
+
+    def retain(row: dict[str, Any], context: dict[str, str]) -> None:
+        nonlocal role
+        if row.get("canonical_url") == role_url:
+            role = _LocalRoleReview(today, deepcopy(row), dict(context))
+
+    report = run_once(tables, root, mode, today=today, _retain_exact_role=retain)
+    return report, role
+
+
+def finalize_local_role(
+    role: _LocalRoleReview, review: dict[str, Any], *, today: date | None = None,
+) -> dict[str, Any]:
+    """Reload the authoritative Register and recheck this role, not its catalogue."""
+    today = today or datetime.now(ZoneInfo("Europe/Amsterdam")).date()
+    if not isinstance(role, _LocalRoleReview) or role.today != today:
+        raise ValueError("Local review needs an observation captured today")
+    url = role.observation["canonical_url"]
+    if (not isinstance(review, dict) or review.get("canonical_url") != url
+            or any(review.get(key) != value for key, value in role.context.items())):
+        raise ValueError("Review does not belong to the retained role and evidence")
+    tables = load_register(include_candidate_evidence=True)
+    config, policy = live_policy(tables)
+    active_ids = {row["source_id"] for row in tables["Bronnen"] if row["status"].casefold() == "active"}
+    if verified_source_account(role.observation, active_ids=active_ids) is None:
+        raise RegisterPreflightError("Retained role no longer has an approved source")
+    # Existing screen applies fresh history before any page checks; assessment
+    # validation rebinds fresh exact-role/apply evidence and current policy.
+    result = evaluate_observations(
+        [role.observation], tables, config, policy, today=today,
+        assessments={url: review}, page_cache={},
+    )
+    return {**result, "scope": "one_retained_role", "catalogue_fetches": 0, "read_only": True}
 
 
 def main() -> int:
