@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-from typing import Any
+from itertools import islice
+from typing import Any, Iterable
 from urllib.parse import quote
 
-from .base import Adapter, source_job_id
+from .base import Adapter, NormalizedBatch, source_job_id
 from ..models import SourceSpec
-from ..normalize import clean_text, html_to_text
+from ..normalize import clean_text, html_to_text, normalize_canonical_url
 
 
 class AshbyAdapter(Adapter):
@@ -21,13 +22,38 @@ class AshbyAdapter(Adapter):
             raise ValueError("Ashby payload jobs must be a list")
         return jobs[: spec.max_jobs]
 
+    def normalize_batch(
+        self, records: Iterable[dict[str, Any]], spec: SourceSpec, now: str | None = None,
+    ) -> NormalizedBatch:
+        # Missing content in a listed row is not evidence that the role has closed.
+        eligible = []
+        quarantined = 0
+        for record in islice(records, spec.max_jobs):
+            if isinstance(record, dict) and record.get("isListed") is False:
+                continue
+            if not isinstance(record, dict) or not self._has_listing_identity(record):
+                quarantined += 1
+                continue
+            eligible.append(record)
+        batch = super().normalize_batch(eligible, spec, now)
+        batch.quarantine_count += quarantined
+        return batch
+
+    @staticmethod
+    def _has_listing_identity(record: dict[str, Any]) -> bool:
+        title, url = record.get("title"), record.get("jobUrl")
+        return (
+            isinstance(title, str)
+            and bool(clean_text(title))
+            and isinstance(url, str)
+            and bool(normalize_canonical_url(clean_text(url)))
+        )
+
     def normalize_record(self, record: dict[str, Any], spec: SourceSpec, now: str) -> dict[str, Any] | None:
-        if record.get("isListed") is False:
+        if record.get("isListed") is False or not self._has_listing_identity(record):
             return None
         title = clean_text(record.get("title"))
         url = clean_text(record.get("jobUrl"))
-        if not title or not url:
-            return None
         compensation = record.get("compensation") if isinstance(record.get("compensation"), dict) else None
         salary = None
         if compensation:
