@@ -275,6 +275,48 @@ def automated_ranking_blockers(candidate: dict[str, Any], page: dict[str, Any],
 
 
 
+# Narrow contradiction check only. These explicit labels and EUR periods
+# are not a general compensation extractor or a substitute for structured pay.
+_EUR_NUMBER = r"(?:[0-9]{1,3}(?:\.[0-9]{3}){1,2}(?:,[0-9]{2})?|[0-9]{1,3}(?:,[0-9]{3}){1,2}(?:\.[0-9]{2})?|[0-9]{1,7}(?:[.,][0-9]{2})?)"
+_VISIBLE_BASE_PAY = re.compile(
+    r"(?<!net )(?<!netto )(?<!estimated )(?<!geschat )\b"
+    r"(?:base salary|gross salary|bruto (?:maand|jaar)?salaris|"
+    r"(?:maand|jaar)salaris|salary|salaris)\s*:\s*"
+    rf"(?:€|EUR\b)\s*(?P<low>{_EUR_NUMBER})"
+    rf"(?:\s*[-–—]\s*(?:(?:€|EUR\b)\s*)?(?P<high>{_EUR_NUMBER}))?"
+    r"\s*(?:per\s+|/\s*)(?P<period>month|maand|year|jaar)\b"
+    r"(?!\s+(?:net(?:to)?\b|pro[ -]rata\b|(?:at|bij|for|voor)\s+\d))",
+    re.IGNORECASE,
+)
+
+
+def _normalize_visible_eur(amount: str) -> float:
+    # The pattern admits grouped thousands and two-digit decimals in either
+    # locale; the rightmost two-digit suffix, if present, is the decimal.
+    parts = re.split(r"[.,]", amount)
+    if len(parts) > 1 and len(parts[-1]) == 2:
+        return float("".join(parts[:-1]) + "." + parts[-1])
+    return float("".join(parts))
+
+
+def _visible_salary_conflicts(page: dict[str, Any], low: float | None, high: float | None) -> bool:
+    visible = page.get("visible_text")
+    if not isinstance(visible, str):
+        return False
+    for match in _VISIBLE_BASE_PAY.finditer(" ".join(visible[:25_000].split())):
+        divisor = 12.0 if match["period"].casefold() in {"year", "jaar"} else 1.0
+        shown_low = _normalize_visible_eur(match["low"]) / divisor
+        shown_high = _normalize_visible_eur(match["high"] or match["low"]) / divisor
+        if not 0 < shown_low <= shown_high:
+            continue
+        # Only clearly disjoint values count. An overlapping band may
+        # describe the same offer with a different amount of detail.
+        if ((low is not None and shown_high + 0.01 < low) or
+                (high is not None and high + 0.01 < shown_low)):
+            return True
+    return False
+
+
 def _verified_first_party_salary(
     page: dict[str, Any], minimum_eur_monthly: float,
 ) -> tuple[str, dict[str, float]]:
@@ -319,6 +361,9 @@ def _verified_first_party_salary(
         return "verified_salary_invalid", {}
     if exact is None and low is None and high is None:
         return "verified_salary_unknown", {}
+    if _visible_salary_conflicts(page, exact if exact is not None else low,
+                                 exact if exact is not None else high):
+        return "verified_salary_conflicting_visible_amount", {}
     if exact is not None and exact >= minimum_eur_monthly:
         return "verified", observed
     if low is not None and low >= minimum_eur_monthly:

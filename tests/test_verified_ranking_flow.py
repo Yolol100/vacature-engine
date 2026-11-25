@@ -112,11 +112,12 @@ def evaluate(t, row, page, assessment):
 class VerifiedRankingFlowTests(unittest.TestCase):
     def _salary_enabled_review(self, *, amount=None, min_value=None, max_value=None,
                                currency="EUR", unit="MONTH",
-                               types=("FULL_TIME",)):
+                               types=("FULL_TIME",), visible_suffix=""):
         t, row, page, assessment = fixture()
         t["Config"].append({
             "key": "vacancy_require_verified_salary_for_final", "value": "TRUE",
         })
+        page["visible_text"] += " " + visible_suffix
         page["structured"].update({
             "base_salary_present": amount is not None or min_value is not None
                                    or max_value is not None,
@@ -139,6 +140,46 @@ class VerifiedRankingFlowTests(unittest.TestCase):
     def test_salary_gate_converts_only_explicit_annual_eur_into_months(self):
         result = self._salary_enabled_review(amount=48000, unit="YEAR")
         self.assertEqual(4000.0, result["final_recommendations"][0]["salary_monthly_eur"])
+
+    def test_salary_gate_holds_explicit_conflicting_visible_pay(self):
+        for visible in (
+            "Base salary: €3,200 per month.",
+            "Bruto maandsalaris: EUR 3.200,00 per maand.",
+            "Salary: €3,000–€3,300 per month.",
+            "Base salary: EUR 38,400 per year.",
+        ):
+            with self.subTest(visible=visible):
+                result = self._salary_enabled_review(amount=48000, unit="YEAR", visible_suffix=visible)
+                self.assertEqual([], result["final_recommendations"])
+                self.assertIn("verified_salary_conflicting_visible_amount",
+                              result["review_candidates"][0]["still_to_verify"])
+
+    def test_salary_gate_preserves_matching_pay_and_ignores_unrelated_amounts(self):
+        for visible in (
+            "Base salary: €4,000 per month.",
+            "Training budget: €3,200 per year. Home equipment allowance: EUR 500 per year.",
+            "Net salary: €3,200 per month.",
+            "Salary: EUR 3,200 per month net.",
+            "Salary: £3,200 per month.",
+            "Salary: EUR 3,200 per month at 32 hours.",
+        ):
+            with self.subTest(visible=visible):
+                result = self._salary_enabled_review(amount=48000, unit="YEAR", visible_suffix=visible)
+                self.assertEqual(1, len(result["final_recommendations"]))
+                self.assertEqual(4000.0, result["final_recommendations"][0]["salary_monthly_eur"])
+
+    def test_salary_gate_holds_conflict_instead_of_excluding_below_floor(self):
+        result = self._salary_enabled_review(amount=3200, visible_suffix="Salary: EUR 4,000 per month.")
+        self.assertEqual(0, result["official_exclusion_counts"]["verified_salary_below_minimum"])
+        self.assertIn("verified_salary_conflicting_visible_amount",
+                      result["review_candidates"][0]["still_to_verify"])
+
+    def test_salary_gate_keeps_a_consistent_visible_range(self):
+        result = self._salary_enabled_review(
+            min_value=48000, max_value=60000, unit="YEAR",
+            visible_suffix="Base salary: €4.000–€5.000 per month.",
+        )
+        self.assertEqual(1, len(result["final_recommendations"]))
 
     def test_salary_gate_never_promotes_unknown_to_fully_verified(self):
         result = self._salary_enabled_review()
