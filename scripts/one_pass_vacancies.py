@@ -7,6 +7,7 @@ This is a REVIEW QUEUE, not a verified recommendation or an application.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -702,13 +703,28 @@ def _observed_age(row: dict[str, Any], today: date) -> int | None:
         return None
 
 
+def _parse_review_cursor(cursor: str | None) -> tuple[int, str | None]:
+    if cursor is None or cursor == "start":
+        return 0, None
+    if not isinstance(cursor, str) or not re.fullmatch(r"v1:[0-9a-f]{64}:[1-9][0-9]{0,8}", cursor):
+        raise ValueError("Invalid review cursor")
+    _, digest, offset = cursor.split(":")
+    return int(offset), digest
+
+
 def screen_review_candidates(observations: list[dict[str, Any]],
                              tables: dict[str, list[dict[str, str]]],
                              policy: VacancyPolicy, *, today: date,
                              limit: int = 60,
                              count_overflow: bool = False,
+                             review_cursor: str | None = None,
+                             cursor_result: dict[str, Any] | None = None,
                              ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Suppress prior roles; hard-exclude only explicit mismatches; keep all unknowns unverified."""
+    offset, expected = _parse_review_cursor(review_cursor)
+    windowed = review_cursor is not None
+    fingerprint = hashlib.sha256(f"vacature-review-v1:{today.isoformat()}\n".encode())
+    eligible = 0
     historical_keys, weak = _previous_index(tables)
     counted = {"unapproved_source": 0, "previously_registered": 0, "possible_prior_match": 0,
                "explicit_mismatch": 0, "unsafe_link": 0, "off_target": 0,
@@ -843,9 +859,16 @@ def screen_review_candidates(observations: list[dict[str, Any]],
                      or verified_signals["original_publication"] == "too_old")):
             counted["official_region_rejected"] += 1
             continue
+        if windowed:
+            # Bind the offset to the ordered, deduplicated public queue, not
+            # private evidence. Every selected row is evaluated afresh.
+            fingerprint.update(json.dumps(url, ensure_ascii=True).encode() + b"\n")
+            eligible += 1
+            if eligible <= offset:
+                continue
         if len(output) >= limit:
             counted["review_limit_exceeded"] += 1
-            if not count_overflow:
+            if not count_overflow and not windowed:
                 break
             continue
         # Only verified ATS-provider records can be compared with private,
@@ -908,6 +931,18 @@ def screen_review_candidates(observations: list[dict[str, Any]],
         0 if x["official_checks"]["remote"] == "confirmed" else 1,
         x["official_role_candidate_url"],
     ))
+    if windowed:
+        digest = fingerprint.hexdigest()
+        if expected is not None and (expected != digest or offset >= eligible):
+            raise RegisterPreflightError("Review queue changed or ended; restart with --review-cursor start")
+        end = offset + len(output)
+        if cursor_result is not None:
+            cursor_result.update({
+                "before_window": offset, "in_window": len(output),
+                "after_window": eligible - end,
+                "next_cursor": f"v1:{digest}:{end}" if end < eligible else None,
+                "scope": "this_ordered_candidate_queue_only",
+            })
     return output, counted
 
 
@@ -960,7 +995,8 @@ def evaluate_observations(observations: list[dict[str, Any]],
                           config: dict[str, str], policy: VacancyPolicy, *, today: date,
                           assessments: dict[str, dict[str, Any]],
                           page_cache: dict[str, dict[str, Any]],
-                          probe_cache: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
+                          probe_cache: dict[str, dict[str, Any]] | None = None,
+                          review_cursor: str | None = None) -> dict[str, Any]:
     """Verify every eligible candidate up to live bounded on-demand budgets."""
     if probe_cache is None:
         probe_cache = {}
@@ -974,9 +1010,13 @@ def evaluate_observations(observations: list[dict[str, Any]],
     ) if exhaustive else 10)
     all_results = exhaustive and config.get(
         "vacancy_exhaustive_return_all_verified", "FALSE").strip().upper() == "TRUE"
+    if review_cursor is not None and (not exhaustive or page_cache or probe_cache):
+        raise ValueError("Review windows require exhaustive mode and fresh check budgets")
+    window: dict[str, Any] = {}
     candidates, counts = screen_review_candidates(
         observations, tables, policy, today=today,
-        limit=review_budget, count_overflow=exhaustive,
+        limit=min(review_budget, page_budget) if review_cursor is not None else review_budget,
+        count_overflow=exhaustive, review_cursor=review_cursor, cursor_result=window,
     )
     active_ids = {r["source_id"] for r in tables["Bronnen"]
                   if r.get("status", "").casefold() == "active"}
@@ -1179,6 +1219,7 @@ def evaluate_observations(observations: list[dict[str, Any]],
         ),
         "official_page_budget": page_budget,
         "review_candidate_budget": review_budget,
+        **({"review_window": window} if window else {}),
         "review_candidates_over_budget": counts["review_limit_exceeded"],
         "all_verified_results_requested": all_results,
         "verified_results_ranked": len(final),
@@ -1196,7 +1237,8 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
              verified_assessments: list[dict[str, Any]] | None = None,
              discovery_round: int | None = None,
              google_queries_per_run: int = 8,
-             private_candidate_evidence_available: bool = True) -> dict[str, Any]:
+             private_candidate_evidence_available: bool = True,
+             review_cursor: str | None = None) -> dict[str, Any]:
     if mode not in GOOGLE_MODES:
         raise ValueError("Unsupported safe search mode")
     today = today or datetime.now(ZoneInfo("Europe/Amsterdam")).date()
@@ -1220,6 +1262,10 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
             "TRUE", "FALSE",
         }:
             raise RegisterPreflightError("Invalid exhaustive result mode")
+    if review_cursor is not None:
+        _parse_review_cursor(review_cursor)
+        if not exhaustive or not GOOGLE_MODES[mode]:
+            raise ValueError("Review windows require exhaustive discovery")
     active_ids = {row["source_id"] for row in active_source_rows_from_values([
         ["source_id", "status"],
         *[[row["source_id"], row["status"]] for row in tables["Bronnen"]],
@@ -1299,6 +1345,7 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
             items, tables, config, policy, today=today,
             assessments=assessments, page_cache=page_cache,
             probe_cache=probe_cache,
+            **({"review_cursor": review_cursor} if review_cursor is not None else {}),
         )
     with tempfile.TemporaryDirectory() as temp:
         runner = IngestionRunner(Path(temp) / "observations.sqlite3")
@@ -1416,6 +1463,8 @@ def main() -> int:
                         help="Maximum planned Google queries (1-20); every page uses free quota")
     parser.add_argument("--discovery-round", default="auto",
                         help="Nonnegative rotating window number; auto rotates by Amsterdam date")
+    parser.add_argument("--review-cursor",
+                        help="Exhaustive review: start, or next_cursor from the prior unchanged queue")
     parser.add_argument("--verified-assessments", type=Path,
                         help="Private vacature-search evidence handoff; never feed-provided JSON")
     parser.add_argument("--public-discovery-only", action="store_true",
@@ -1448,6 +1497,7 @@ def main() -> int:
             verified_assessments=assessments, discovery_round=discovery_round,
             google_queries_per_run=args.google_queries_per_run,
             private_candidate_evidence_available=not args.public_discovery_only,
+            review_cursor=args.review_cursor,
         )
     except DiscoveryUnavailableError as exc:
         args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -1466,7 +1516,7 @@ def main() -> int:
     # Keep the full public source ledger in the artifact, not the runner logs.
     safe_log = {key: value for key, value in report.items()
                 if key not in {"review_candidates", "preflight_counts",
-                               "coverage", "source_attempts"}}
+                               "coverage", "source_attempts", "review_window"}}
     coverage = report.get("coverage") or {}
     safe_log["coverage_summary"] = coverage.get("summary", {})
     safe_log["coverage_execution_counts"] = coverage.get("execution_counts", {})
