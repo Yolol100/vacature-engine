@@ -623,6 +623,15 @@ _NON_TECH_BUSINESS_TITLE = re.compile(
 )
 
 
+# Website-build aliases from the existing role scope, not employer names.
+_WEBSITE_PLATFORM_DEVELOPER = re.compile(
+    r"\b(?:shopify(?:[\s–—-]+(?:theme|storefront))?|"
+    r"webflow(?:[\s–—-]+web)?|framer(?:[\s–—-]+website)?)"
+    r"[\s–—-]+developer\b(?![\s–—-]+(?:advocate|relations)\b)",
+    re.I,
+)
+
+
 # Generic technical titles may need an ATS description to reveal the domain.
 # "Account Manager", "Security Engineer" or "Talent Community" must not match
 # simply because their employer's boilerplate mentions WordPress/n8n.
@@ -651,6 +660,9 @@ def _role_hints(row: dict[str, Any], policy: VacancyPolicy) -> list[str]:
     matched = {name for name, tokens in _ROLE_TERMS.items()
                if name in policy.target_role_families
                and any(term in title for term in tokens)}
+    if ("web_design_development" in policy.target_role_families
+            and _WEBSITE_PLATFORM_DEVELOPER.search(title)):
+        matched.add("web_design_development")
     # Incidental employer boilerplate must never qualify unrelated job titles.
     if row.get("source_type") == "ats" and any(
         term in title for term in _GENERIC_TECH_TITLE_TERMS
