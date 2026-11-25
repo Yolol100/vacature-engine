@@ -12,7 +12,7 @@ import json
 import os
 import re
 import tempfile
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import replace
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
@@ -1068,12 +1068,11 @@ def evaluate_observations(observations: list[dict[str, Any]],
     def used_page_budget() -> int:
         return len(page_cache) + sum(bool(p.get("attempted")) for p in probe_cache.values())
 
-    # Exhaustive review may inspect up to 100 independent official ATS pages.
-    # Fetch a bounded set concurrently, but preserve candidate order, unique
-    # URL caching and all subsequent employer/date/NL/assessment gates.
-    # In the default (non-exhaustive) mode the original sequential flow stays.
-    def prefetch(group: list[dict[str, Any]]) -> None:
+    # Scheduled ATS checks share the existing budget. Batches only reorder
+    # detail evaluation, not evidence rules or final candidate ordering.
+    def prefetch(group: list[dict[str, Any]], *, consume_ready: bool = False):
         if not exhaustive or page_budget <= 1:
+            yield from group
             return
         queued: list[tuple[str, dict[str, Any]]] = []
         planned = set(page_cache)
@@ -1088,26 +1087,41 @@ def evaluate_observations(observations: list[dict[str, Any]],
                 break
             planned.add(url)
             queued.append((url, original))
-        if len(queued) > 1:
-            def fetch_one(item: tuple[str, dict[str, Any]]) -> dict[str, Any]:
-                return fetch_official_page_evidence(
-                    item[1], active_ids=active_ids, today=today,
-                )
-            with ThreadPoolExecutor(max_workers=min(3, len(queued))) as pool:
+        if len(queued) <= 1:
+            yield from group
+            return
+
+        def fetch_one(item: tuple[str, dict[str, Any]]) -> dict[str, Any]:
+            return fetch_official_page_evidence(item[1], active_ids=active_ids, today=today)
+
+        with ThreadPoolExecutor(max_workers=min(3, len(queued))) as pool:
+            if consume_ready:
+                by_url = {c["official_role_candidate_url"]: c for c in group}
+                futures = {pool.submit(fetch_one, item): item[0] for item in queued}
+                # Only already-fetched candidates are evaluated during this
+                # stage. Fallback probes cannot spend an in-flight ATS slot.
+                for future in as_completed(futures):
+                    url = futures[future]
+                    page_cache[url] = future.result()
+                    yield by_url.pop(url)
+            else:
                 for (url, _), page in zip(queued, pool.map(fetch_one, queued)):
                     page_cache[url] = page
-    def staged_candidates():
-        if review_batch_size is None:
-            prefetch(candidates)
-            yield from candidates
-            return
-        for start in range(0, len(candidates), review_batch_size):
-            group = candidates[start:start + review_batch_size]
-            prefetch(group)
+        if consume_ready:
+            yield from by_url.values()
+        else:
             yield from group
 
+    def staged_candidates():
+        if review_batch_size is None:
+            yield from prefetch(candidates)
+            return
+        for start in range(0, len(candidates), review_batch_size):
+            yield from prefetch(candidates[start:start + review_batch_size], consume_ready=True)
+
+    positions = {c["official_role_candidate_url"]: i for i, c in enumerate(candidates)}
     pending: list[dict[str, Any]] = []
-    verified: list[dict[str, Any]] = []
+    verified_indexed: list[tuple[int, dict[str, Any]]] = []
     for candidate in staged_candidates():
         url = candidate["official_role_candidate_url"]
         original = originals.get(url)
@@ -1193,7 +1207,7 @@ def evaluate_observations(observations: list[dict[str, Any]],
             missing=missing, active_ids=active_ids,
         )
         if decision["status"] == "verified":
-            verified.append(decision["engine_input"])
+            verified_indexed.append((positions[url], decision["engine_input"]))
         elif decision["status"] == "ineligible":
             if "verified_salary_below_minimum" in decision.get("reasons", []):
                 exclusions["verified_salary_below_minimum"] += 1
@@ -1202,6 +1216,9 @@ def evaluate_observations(observations: list[dict[str, Any]],
         else:
             candidate["still_to_verify"] = decision["missing"]
             pending.append(candidate)
+    # Restore input ordering before the final ranking and handoff.
+    pending.sort(key=lambda c: positions[c["official_role_candidate_url"]])
+    verified = [item for _, item in sorted(verified_indexed, key=lambda entry: entry[0])]
     # Existing anchors, weights, threshold boundaries and sorting stay intact.
     rank_policy = (replace(policy, max_output_roles=max(1, len(verified)))
                    if all_results else policy)
