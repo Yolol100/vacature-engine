@@ -3,10 +3,14 @@ from __future__ import annotations
 import json
 import random
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
+from threading import Lock
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 
 class FetchError(RuntimeError):
@@ -26,6 +30,77 @@ def _http_error_category(status: int) -> str:
     return "http_error"
 
 
+class _NoJobicyRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # The feed has an explicit canonical endpoint. Do not follow a redirect
+        # that the provider request gate cannot independently pace.
+        return None
+
+
+def _jobicy_retry_delay(header: str | None, *, now: float) -> float:
+    if header:
+        value = header.strip()
+        if value.isascii() and value.isdecimal() and len(value) <= 16:
+            return max(1.0, float(value))
+        try:
+            when = parsedate_to_datetime(value)
+            if when.tzinfo is not None:
+                return max(1.0, when.timestamp() - now)
+        except (ValueError, TypeError, OverflowError, OSError):
+            pass
+    return 3600.0
+
+
+class _JobicyGate:
+    """Share Jobicy spacing and Retry-After among this process's HTTP clients."""
+
+    def __init__(self, *, clock=time.monotonic, sleep=time.sleep, wall_clock=time.time):
+        self._lock = Lock()
+        self._clock = clock
+        self._sleep = sleep
+        self._wall_clock = wall_clock
+        self._next = float("-inf")
+        self._blocked_until = float("-inf")
+
+    @contextmanager
+    def pause_and_observe(self):
+        with self._lock:
+            current = self._clock()
+            if current < self._blocked_until:
+                raise FetchError("rate_limited", "Jobicy deferred until provider cooldown ends", status=429)
+            if current < self._next:
+                self._sleep(self._next - current)
+            self._next = self._clock() + 1.0
+            try:
+                yield
+            except HTTPError as exc:
+                if exc.code == 429:
+                    delay = _jobicy_retry_delay(
+                        exc.headers.get("Retry-After") if exc.headers else None,
+                        now=self._wall_clock(),
+                    )
+                    self._blocked_until = self._clock() + delay
+                    raise FetchError("rate_limited", "Jobicy responded with 429; deferred",
+                                     status=429) from exc
+                raise
+
+
+_JOBICY_GATE = _JobicyGate()
+_JOBICY_OPENER = build_opener(_NoJobicyRedirect()).open
+
+
+@contextmanager
+def _open_public(request: Request, *, timeout: float):
+    host = urlsplit(request.full_url).hostname
+    if host in {"jobicy.com", "www.jobicy.com"}:
+        with _JOBICY_GATE.pause_and_observe():
+            with _JOBICY_OPENER(request, timeout=timeout) as response:
+                yield response
+    else:
+        with urlopen(request, timeout=timeout) as response:
+            yield response
+
+
 @dataclass
 class HttpClient:
     timeout_seconds: float = 20.0
@@ -42,7 +117,7 @@ class HttpClient:
                 if headers:
                     req_headers.update(headers)
                 request = Request(url, headers=req_headers, method="GET")
-                with urlopen(request, timeout=self.timeout_seconds) as response:
+                with _open_public(request, timeout=self.timeout_seconds) as response:
                     status = getattr(response, "status", 200)
                     declared = response.headers.get("Content-Length")
                     if declared:
@@ -87,7 +162,7 @@ class HttpClient:
                 if headers:
                     req_headers.update(headers)
                 request = Request(url, headers=req_headers, method="HEAD")
-                with urlopen(request, timeout=self.timeout_seconds) as response:
+                with _open_public(request, timeout=self.timeout_seconds) as response:
                     return int(getattr(response, "status", 200))
             except HTTPError as exc:
                 last = exc
