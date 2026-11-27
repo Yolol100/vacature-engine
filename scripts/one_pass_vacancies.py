@@ -642,6 +642,9 @@ def _role_hints(row: dict[str, Any], policy: VacancyPolicy) -> list[str]:
     matched = {name for name, tokens in _ROLE_TERMS.items()
                if name in policy.target_role_families
                and any(term in title for term in tokens)}
+    if ("wordpress_ecosystem" in policy.target_role_families and
+            re.search(r"\b(?:acf|advanced custom fields)\b", title)):
+        matched.add("wordpress_ecosystem")
     # Incidental employer boilerplate must never qualify unrelated job titles.
     if row.get("source_type") == "ats" and any(
         term in title for term in _GENERIC_TECH_TITLE_TERMS
@@ -698,6 +701,12 @@ def screen_review_candidates(observations: list[dict[str, Any]],
                   if r.get("status", "").casefold() == "active"}
     config = {row.get("key"): row.get("value", "") for row in tables["Config"]}
     prefixes = _nonproduction_prefixes(config)
+    excluded_title_terms = [term.strip().casefold() for term in
+                            config.get("vacancy_excluded_role_title_terms", "").split(",")
+                            if term.strip()]
+    excluded_title_pattern = (re.compile(r"(?<!\w)(?:" + "|".join(
+        re.escape(term) for term in excluded_title_terms) + r")(?!\w)", re.I)
+        if excluded_title_terms else None)
     approved: list[dict[str, Any]] = []
     identities_by_url: dict[str, set[str]] = {}
     for row in observations:
@@ -721,8 +730,21 @@ def screen_review_candidates(observations: list[dict[str, Any]],
     seen: set[str] = set()
     # Respect live source-class priorities. A Google/board title never gets to
     # crowd out official ATS evidence merely because its request finished first.
-    ordered = sorted(canonicalize_observations(approved),
-                     key=lambda row: _review_sort_key(row, tables))
+    source_order = [value.strip() for value in
+                    config.get("direct_discovery_order", "").split(",")]
+    class_ranks = {kind: source_order.index(kind) for kind in source_order}
+    source_priorities = {}
+    for item in tables["Bronnen"]:
+        if item.get("status", "").casefold() == "active":
+            source_priorities.setdefault(item.get("source_id"),
+                                         item.get("priority", "").casefold())
+    def cached_review_key(row):
+        kind = "google" if row.get("source_id") == "google-jobs" else row.get("source_type")
+        return (class_ranks.get(kind, 999),
+                {"high": 0, "medium": 1, "low": 2}.get(
+                    source_priorities.get(row.get("source_id"), ""), 3),
+                str(row.get("canonical_url") or row.get("url") or ""))
+    ordered = sorted(canonicalize_observations(approved), key=cached_review_key)
     for row in ordered:
         url = _safe_candidate_url(row.get("canonical_url") or row.get("url"))
         if not url or not is_role_specific_vacancy_url(url):
@@ -751,6 +773,9 @@ def screen_review_candidates(observations: list[dict[str, Any]],
                 continue
         employer = str(row.get("employer") or "").strip()
         title = str(row.get("title") or "").strip()
+        if excluded_title_pattern and excluded_title_pattern.search(title):
+            counted["off_target"] += 1
+            continue
         listing_language = str(row.get("listing_language") or "").strip().lower()
         remote = row.get("remote")
         age = _observed_age(row, today)
@@ -1180,6 +1205,10 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
             verified_assessments or tables.get("CandidateEvidence")):
         raise ValueError("Public discovery cannot accept private candidate evidence")
     config, policy = live_policy(tables)
+    # The ChatGPT controller owns the ordered Exa/web/Google discovery stages.
+    # Never trigger an earlier Google request from this read-only helper.
+    defer_google = (config.get("vacancy_fallback_sequence") ==
+                    "exa_then_chatgpt_web_browser_then_google")
     exhaustive = config.get("vacancy_search_mode") == "exhaustive_all_active_sources"
     if (exhaustive and config.get("vacancy_search_stop_when_target_verified", "").casefold()
             != "false"):
@@ -1243,10 +1272,12 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
                 "free_quota_reserve": 10,
             })
             google_spec = replace(initial_google_spec, options=google_options)
-            google_status = google_free_gate(google_spec, pages)
+            google_status = ("deferred_to_chat_controller" if defer_google else
+                             google_free_gate(google_spec, pages))
         else:
             google_spec = None
-            google_status = "invalid_generated_query_plan"
+            google_status = ("deferred_to_chat_controller" if defer_google else
+                             "invalid_generated_query_plan")
     else:
         google_spec = None
     if not pages:
@@ -1295,6 +1326,9 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
                     for attempt in google_attempts
                     for source_id in attempt.get("registry_source_ids", [])
                 }
+                if defer_google:
+                    # Leave Google explicitly unattempted in this engine ledger.
+                    covered_ids.add("google-jobs")
                 for batch in batches:
                     for spec in batch:
                         covered_ids.add(spec.source_id)
