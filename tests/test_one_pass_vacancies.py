@@ -964,6 +964,40 @@ class OnePassTests(unittest.TestCase):
         self.assertIn("--discovery-round", result.stdout)
         self.assertIn("--google-queries-per-run", result.stdout)
 
+    def test_controller_order_defers_google_and_keeps_exhaustive(self):
+        t = tables()
+        t["Config"] += [
+            {"key": "vacancy_fallback_sequence", "value": "exa_then_chatgpt_web_browser_then_google"},
+            {"key": "vacancy_search_mode", "value": "exhaustive_all_active_sources"},
+            {"key": "vacancy_search_stop_when_target_verified", "value": "FALSE"},
+        ]
+        with patch("scripts.one_pass_vacancies.google_free_gate") as gate:
+            report = run_once(t, ROOT, "check")
+        gate.assert_not_called()
+        self.assertEqual(report["google"], "deferred_to_chat_controller")
+        self.assertTrue(report["exhaustive_requested"])
+        self.assertEqual(report["search_requests"], 0)
+
+    def test_config_excludes_shopify_role_title_but_keeps_wordpress(self):
+        t = tables()
+        t["Config"].append({"key": "vacancy_excluded_role_title_terms", "value": "shopify"})
+        t["Config"] = [dict(row, value="wordpress_ecosystem")
+                       if row["key"] == "target_role_families" else row
+                       for row in t["Config"]]
+        config = {r["key"]: r["value"] for r in t["Config"]}
+        candidates = [
+            observation("https://jobs.ashbyhq.com/acme/shopify-new",
+                        title="WordPress and Shopify Developer"),
+            observation("https://jobs.ashbyhq.com/acme/acf-new",
+                        title="ACF Plugin Developer"),
+        ]
+        selected, counts = screen_review_candidates(
+            candidates, t, policy_from_config(config),
+            today=date(2026, 11, 28),
+        )
+        self.assertEqual(counts["off_target"], 1)
+        self.assertEqual([row["title"] for row in selected], ["ACF Plugin Developer"])
+
     def test_check_never_fetches_vacancies(self):
         with patch("scripts.one_pass_vacancies.google_free_gate", return_value="ready"), \
              patch("scripts.one_pass_vacancies.IngestionRunner") as runner:
