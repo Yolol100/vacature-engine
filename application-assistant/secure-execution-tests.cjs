@@ -79,14 +79,14 @@ async function main(){
  await test('concurrent identical role at most one POST',async()=>{const x=await fixture('concurrent'),r=await Promise.all([run(x),run(x)]);assert.deepEqual(r.map(x=>x.status).sort(),['blocked','submitted_verified']);assert.equal(count(x),1);});
  await test('GET redirect blocked before data disclosure',async()=>{const x=await fixture('getredirect');behavior.get(x.role.vacancy_id).redirectGet=true;assert.equal((await run(x)).status,'blocked');assert.equal(count(x),0);});
  const role=p?.role|| (await fixture('mail')).role,identity=exactRoute(role).identity;
- const att={vacancy_id:role.vacancy_id,role_identity:identity,batch_sha256:batch,payload_sha256:'c'.repeat(64),status:'submission_unknown',attempted_at:new Date(Date.now()-60000).toISOString()};
+ assert(attempt&&attempt.status==='submitted_verified');const att=attempt;
  const body='Thank you for applying to '+role.title+' at '+role.employer+'. We received your application. '+role.official_url;
  const gmail={id:'fixture-gmail',from:'Synthetic ATS <receipt@example.invalid>',to:['candidate@example.invalid'],labels:['INBOX'],email_ts:new Date().toISOString(),subject:'Thank you for applying',body};
  const outlook={id:'fixture-outlook',sender:{emailAddress:{address:'receipt@example.invalid'}},toRecipients:[{emailAddress:{address:'candidate@example.invalid'}}],receivedDateTime:gmail.email_ts,subject:gmail.subject,body:{contentType:'html',content:body}};
  const verify=m=>reviewReceipt({role,approvalBatchSha256:batch,attempt:att,expectedRecipient:'candidate@example.invalid',allowedSenders:['receipt@example.invalid'],message:m});
  let review;
  await test('Gmail and Outlook full connector shape produce receipt candidates only',()=>{review=verify(normalize('gmail',gmail));assert.equal(review.status,'receipt_candidate');assert.equal(review.match,'exact_role_url');assert.equal(review.register_write_allowed,false);assert.equal(verify(normalize('outlook',outlook,'received')).status,'receipt_candidate');});
- await test('reject wrong sender, recipient, stale message and sent mail',()=>{for(const g of [{...gmail,from:'fraud@example.invalid'},{...gmail,to:['other@example.invalid']},{...gmail,email_ts:new Date(Date.now()-120000).toISOString()},{...gmail,labels:['SENT']}])assert.equal(verify(normalize('gmail',g)).status,'submission_unknown');});
+ await test('reject wrong sender, recipient, stale message and sent mail',()=>{for(const g of [{...gmail,from:'fraud@example.invalid'},{...gmail,to:['other@example.invalid']},{...gmail,email_ts:new Date(Date.parse(att.attempted_at)-120000).toISOString()},{...gmail,labels:['SENT']}])assert.equal(verify(normalize('gmail',g)).status,'submission_unknown');});
  await test('generic receipt, negative receipt and wrong role URL do not confirm',()=>{for(const b of ['Thank you for applying','Your application was not received. '+role.official_url,'Thank you for applying to '+role.title+' at '+role.employer+' https://jobs.lever.co/other/11111111-1111-4111-8111-111111111111'])assert.equal(verify(normalize('gmail',{...gmail,body:b})).status,'submission_unknown');});
  await test('exact title/employer match stays review-only',()=>{const r=verify(normalize('gmail',{...gmail,body:'We received your application for '+role.title+' at '+role.employer}));assert.equal(r.match,'exact_title_employer_review');assert.equal(r.register_write_allowed,false);});
  await test('Outlook truncated body and unknown folder blocked',()=>{assert.throws(()=>normalize('outlook',outlook,'unknown'),/REQUIRED/);assert.throws(()=>normalize('outlook',{...outlook,body:{contentType:'text',content:'text... (truncated)'}},'received'),/REQUIRED/);});
@@ -99,7 +99,7 @@ async function main(){
     Vacatures:sheet(2,[['vacancy_id','status','title','employer','canonical_url','official_url'],[id,'shown',role.title,role.employer,role.official_url,role.official_url]]),
     Applications:sheet(3,[['vacancy_id','status','application_route','application_url','cv_file_name','submitted_at'],[id,'prepared_cv_ready','form',role.application_url,role.cv_file_name,'']]),
     ApplicationEvents:sheet(4,[['event_id','vacancy_id','occurred_at','event_type','source','status_after','notes']]),
-    Feedback:sheet(5,[['vacancy_id','feedback_at','state','applied','notes']])}};
+    Feedback:sheet(5,[['vacancy_id','feedback_at','state','applied','notes','feedback_text']])}};
   const approval={vacancy_id:id,role_sha256:digest(role),package_sha256:role.package_sha256,batch_sha256:batch};
   const mailEvidence=confirmReceipt({review,attestation:permit(review,'confirm_original_mail_receipt'),trustPublicKey,mode:'synthetic_fixture'});
   for(const evidence of [attempt.evidence,mailEvidence]){
