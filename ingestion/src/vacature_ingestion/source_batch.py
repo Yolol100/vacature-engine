@@ -128,8 +128,13 @@ def query_url(base, params):
     return urlunsplit((u.scheme, u.netloc, u.path or "/", "&".join(x for x in (u.query, q) if x), ""))
 
 
-MARKETPLACES = {"upwork.com", "freelance.nl", "freelancer.nl", "freelancer.com",
-                "fiverr.com", "peopleperhour.com", "malt.com", "malt.nl", "guru.com"}
+MARKETPLACES = {
+    "upwork.com", "freelance.nl", "freelancer.nl", "freelancer.com",
+    "freelancer.in", "freelancer.co.uk", "freelancer.com.au",
+    "freelancer.ca", "freelancer.de", "freelancer.fr",
+    "vworker.com", "rentacoder.com", "fiverr.com", "peopleperhour.com",
+    "malt.com", "malt.nl", "malt.fr", "guru.com",
+}
 
 
 def is_marketplace(url):

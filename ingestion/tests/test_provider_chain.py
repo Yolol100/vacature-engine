@@ -103,6 +103,10 @@ class ChainTests(unittest.TestCase):
             advance(p,td,QUERIES,**args)
             s=advance(p,td,QUERIES,response=response("chatgpt_web_browser",hits=[
                 hit("https://www.upwork.com/jobs/123"),hit("https://www.freelance.nl/opdracht/123"),
+                hit("https://www.freelancer.in/jobs/wordpress/"),
+                hit("https://www.freelancer.co.uk/jobs/wordpress/"),
+                hit("https://www.vworker.com/jobs/woocommerce/"),
+                hit("https://www.rentacoder.com/jobs/wordpress"),
                 hit("https://127.0.0.1/job"),hit("https://google.com/url?q=word"),
                 hit("https://example.com/jobs/123?token=secret"),hit("https://example.com/jobs/123?%74oken=secret"),
                 hit(source_ids=["site"],verification_status="verified",salary_hint="999999",provider_date="2026-11-30"),
@@ -234,6 +238,22 @@ class ChainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             with self.assertRaises(ValueError):
                 advance(routes_for(rows,[],POLICY),td,QUERIES)
+
+    def test_marketplace_aliases_excluded_without_substring_false_positives(self):
+        from vacature_ingestion.source_batch import is_marketplace
+        for host in ("www.freelancer.in","freelancer.co.uk","freelancer.com.au",
+                     "www.vworker.com","www.rentacoder.com","www.malt.fr"):
+            with self.subTest(host=host):
+                self.assertTrue(is_marketplace("https://"+host+"/jobs"))
+        for host in ("freelancer.example.com","notfreelancer.com",
+                     "freelancer.in.example.com","careers.example.org"):
+            with self.subTest(host=host):
+                self.assertFalse(is_marketplace("https://"+host+"/jobs"))
+        p=routes_for([row("market","https://www.freelancer.in/jobs"),
+                      row("site","https://freelancer.example.com/jobs")],[],
+                     {**POLICY,"provider_chain":True})
+        self.assertEqual(len(p["tasks"]),1)
+        self.assertEqual(p["tasks"][0]["base_url"],"https://freelancer.example.com/jobs")
 
     def test_searxng_pages_end_on_duplicate_without_retry(self):
         with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
