@@ -11,7 +11,7 @@ const keys={
   Vacatures:['vacancy_id','status','title','employer','canonical_url','official_url'],
   Applications:['vacancy_id','status','application_route','application_url','cv_file_name','submitted_at'],
   ApplicationEvents:['event_id','vacancy_id','occurred_at','event_type','source','status_after','notes'],
-  Feedback:['vacancy_id','feedback_at','state','applied','notes']
+  Feedback:['vacancy_id','feedback_at','state','applied','feedback_text','notes']
 };
 const scalar=x=>x===undefined||x===null?'':String(x).trim();
 const bool=x=>scalar(x).toLowerCase()==='true';
@@ -79,6 +79,14 @@ function planRegistration(snapshot,input){
       if(identity(r)===binding.identity)fail('ATS_ROLE_DUPLICATE');
     }
   }
+  // Honour exact URL exclusions even if their original vacancy_id has no matching row.
+  for(const x of t.Feedback.rows){
+    if(x.row.state!=='not_interested'&&x.row.state!=='applied'&&!bool(x.row.applied))continue;
+    for(const match of (x.row.feedback_text+'\n'+x.row.notes).matchAll(/(?:^|[\s;])(?:Official URL|Source):\s*(https:\/\/[^\s<>"']+)/gi)){
+      let other;try{const u=new URL(match[1].replace(/[.,;]+$/,''));u.search='';u.hash='';other=roleURL(u.href);}catch{continue;}
+      if(identity(other)===binding.identity&&x.row.vacancy_id!==id)fail('FEEDBACK_EXACT_ROLE_HISTORY');
+    }
+  }
   const submitted=s=>['submitted','applied'].includes(s);
   const f=feedback[0],known=events.filter(e=>e.row.event_type==='submitted');
   const base={schema:'application-assistant.register-plan.v2',mode:snapshot.mode,spreadsheet_id:snapshot.spreadsheet_id,
@@ -99,20 +107,22 @@ function planRegistration(snapshot,input){
   }else requests.push(append(t.Feedback,{vacancy_id:id,feedback_at:evidence.occurred_at,state:'applied',applied:true}));
   requests.push(append(t.ApplicationEvents,{event_id:eventId,vacancy_id:id,occurred_at:evidence.occurred_at,event_type:'submitted',
     source:evidence.kind,status_after:'submitted',notes:'evidence_sha256:'+evidence.evidence_ref_sha256}));
-  return {...base,status:'review_required',event_id:eventId,occurred_at:evidence.occurred_at,evidence_ref_sha256:evidence.evidence_ref_sha256,requests};
+  return {...base,status:'review_required',event_id:eventId,occurred_at:evidence.occurred_at,evidence_kind:evidence.kind,evidence_ref_sha256:evidence.evidence_ref_sha256,
+    role_readback_sha256:roleProjection(vacancy.row,app.row),requests};
 }
 function verifyFreshPlan(plan,currentSnapshot,input){
   const current=planRegistration(currentSnapshot,input);
   if(digest(current)!==digest(plan))fail('STALE_OR_CHANGED_REGISTER_PLAN');
   return {status:'fresh_plan_verified',register_write_allowed:false};
 }
+function roleProjection(v,a){return digest([v.vacancy_id,v.title,v.employer,v.canonical_url,v.official_url,a.vacancy_id,a.application_route,a.application_url,a.cv_file_name]);}
 function verifyRegistrationReadback(plan,snapshot){
   if(plan.spreadsheet_id!==snapshot.spreadsheet_id||plan.mode!==snapshot.mode)fail('READBACK_TARGET_CHANGED');
   const t=allTables(snapshot),id=plan.vacancy_id,v=single(t.Vacatures,id).row,a=single(t.Applications,id).row,f=single(t.Feedback,id).row;
   const events=find(t.ApplicationEvents,id).filter(x=>x.row.event_type==='submitted');
   if(v.status!=='submitted'||a.status!=='submitted'||a.submitted_at!==plan.occurred_at||f.state!=='applied'||!bool(f.applied)||
     events.length!==1||events[0].row.event_id!==plan.event_id||events[0].row.occurred_at!==plan.occurred_at||
-    events[0].row.status_after!=='submitted'||events[0].row.notes!=='evidence_sha256:'+plan.evidence_ref_sha256)fail('REGISTER_READBACK_MISMATCH');
+    events[0].row.status_after!=='submitted'||events[0].row.source!==plan.evidence_kind||roleProjection(v,a)!==plan.role_readback_sha256||events[0].row.notes!=='evidence_sha256:'+plan.evidence_ref_sha256)fail('REGISTER_READBACK_MISMATCH');
   return {status:'registered_readback_verified',mode:snapshot.mode,register_write_allowed:false};
 }
 module.exports={planRegistration,verifyFreshPlan,verifyRegistrationReadback};
