@@ -494,8 +494,51 @@ class TenantBatchFollowupTests(unittest.TestCase):
             self.assertEqual(len(reader.urls),2)
             self.assertEqual(item["status"],"partial")
             self.assertEqual(item["reason"],"provider_page_cap_reached_cursor_preserved")
-            # The page-cap terminal status is not eligible for resume.
             self.assertEqual(item["cursor"],2)
             self.assertEqual(item["remotejobs_total"],200)
+
+    def test_remotejobs_page_cap_one_resumes_to_second_page(self):
+        p=plan_for(row("remotejobs-org","https://remotejobs.org/api/v1/jobs","discovery_api","public_api"))
+        task=next(t for t in p["tasks"] if t["kind"]=="remotejobs")
+        first=task_url(task,{"cursor":None})
+        second=task_url(task,{"cursor":1})
+        reader=FixtureReader({
+            first:{"data":[record(1)],"pagination":{"has_more":True,"offset":0,"total":2}},
+            second:{"data":[record(2)],"pagination":{"has_more":False,"offset":1,"total":2}},
+        })
+        with tempfile.TemporaryDirectory() as td:
+            path=Path(td)/"state.json"
+            one=run_batch(p,path,reader=reader,limit=1,workers=1,page_cap=1)
+            item=one["tasks"][task["task_id"]]
+            self.assertEqual(item["status"],"partial")
+            self.assertEqual(item["reason"],"page_budget_reached_cursor_preserved")
+            self.assertEqual(item["cursor"],1)
+            two=run_batch(p,path,reader=reader,limit=1,workers=1,page_cap=1,resume_partial=True)
+            item=two["tasks"][task["task_id"]]
+            self.assertEqual(item["status"],"complete_query")
+            self.assertEqual(len(item["pages"]),2)
+            self.assertEqual(reader.urls,[first,second])
+
+    def test_remotejobs_legacy_checkpoint_without_total_is_not_resumed(self):
+        p=plan_for(row("remotejobs-org","https://remotejobs.org/api/v1/jobs","discovery_api","public_api"))
+        task=next(t for t in p["tasks"] if t["kind"]=="remotejobs")
+        with tempfile.TemporaryDirectory() as td:
+            path=Path(td)/"state.json"
+            state=initial_state(p)
+            item=state["tasks"][task["task_id"]]
+            item.update(status="partial",page=2,cursor=1,
+                        pages=[{"url":task_url(task,{"cursor":None}),"record_count":50}])
+            for key,other in state["tasks"].items():
+                if key != task["task_id"]:
+                    other["status"]="complete_query"
+            path.write_text(json.dumps(state),encoding="utf-8")
+            reader=FixtureReader({})
+            resumed=run_batch(p,path,reader=reader,limit=1,workers=1,
+                              page_cap=1,resume_partial=True)
+            item=resumed["tasks"][task["task_id"]]
+            self.assertEqual(reader.urls,[])
+            self.assertEqual(item["status"],"unavailable")
+            self.assertEqual(item["reason"],"legacy_remotejobs_checkpoint_missing_total")
+            self.assertEqual(item["cursor"],1)
 
 if __name__=="__main__":unittest.main()

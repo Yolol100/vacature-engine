@@ -830,6 +830,16 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
     state=json.loads(p.read_text(encoding="utf-8")) if p.exists() else initial_state(plan)
     if state.get("schema")!="source-batch-checkpoint.v1" or state.get("plan_sha256")!=plan["plan_sha256"] or set(state.get("tasks",{}))!={x["task_id"] for x in plan["tasks"]}:
         raise ValueError("Checkpoint plan changed")
+    # A legacy RemoteJobs cursor without its page-one total cannot be
+    # resumed safely: offset pagination may have shifted since that snapshot.
+    for task in plan["tasks"]:
+        if task["kind"] == "remotejobs":
+            item = state["tasks"][task["task_id"]]
+            if (item.get("pages") and item.get("cursor") is not None
+                    and type(item.get("remotejobs_total")) is not int):
+                item.update(status="unavailable",
+                            reason="legacy_remotejobs_checkpoint_missing_total",
+                            finished_at=now())
     if recover_interrupted:
         for item in state["tasks"].values():
             if item["status"]=="in_progress":
@@ -908,7 +918,8 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                     if len(s["pages"])>=page_limit:
                         s["status"]="partial"
                         s["reason"]=("provider_page_cap_reached_cursor_preserved"
-                                     if task["kind"]=="remotejobs" else "page_budget_reached_cursor_preserved")
+                                     if task["kind"]=="remotejobs" and len(s["pages"])>=2
+                                     else "page_budget_reached_cursor_preserved")
                 update(key,s)
                 if s["status"] in TERMINAL:
                     break

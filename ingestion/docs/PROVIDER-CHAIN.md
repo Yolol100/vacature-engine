@@ -64,6 +64,12 @@ stops the entire local stage. At most three result pages per query per engine;
 stop on empty/repeated results. Google and Google wrappers are not permitted.
 SerpApi retains successfully returned pages on a later provider error; the
 result remains incomplete and the provider is not retried.
+
+RemoteJobs is capped at two pages (at most 100 records) per query, independent
+of the controller batch budget. With page_cap=1, the first page remains
+resumable once so the second permitted page can be fetched; after page two the
+provider cap is terminal. A legacy checkpoint with a RemoteJobs cursor but no
+pinned first-page total is terminalized as unavailable and is never resumed.
 SearXNG is not installed or started by this repository. See the
 [search API](https://docs.searxng.org/dev/search_api.html).
 Use --historical-report PRIVATE_PUBLIC_DISCOVERY_REPORT.json to derive an
