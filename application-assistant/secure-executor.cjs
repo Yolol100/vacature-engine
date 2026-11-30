@@ -6,7 +6,10 @@ const http=require('node:http'),https=require('node:https'),dns=require('node:dn
 const {hash,digest,canonical}=require('./runner.cjs');
 const {exactRoute,planFields}=require('./ats-adapters.cjs');
 const {inspectCandidateForm,inspectFixtureForm}=require('./form-inspector.cjs');
-const VERSION='2.2.0-review.2',fail=m=>{throw Error(m);};
+const VERSION='2.2.1-review.1',fail=m=>{throw Error(m);};
+// Review builds cannot be promoted by a caller-controlled key or flag.
+// A separately reviewed, owner-provisioned release host is required.
+const PRODUCTION_RELEASE_ACCEPTED=false;
 const sha=x=>typeof x==='string'&&/^[0-9a-f]{64}$/.test(x);
 const isDate=x=>typeof x==='string'&&Number.isFinite(Date.parse(x));
 const fields=['role_verified','employer_permits_automation','eligible_nl_remote','salary_verified','candidate_evidence_verified','package_render_verified','privacy_ai_rules_verified','history_clear','mailbox_history_checked','live_config_checked','exact_form_verified','independent_review_passed','register_writer_ready','runtime_verified'];
@@ -69,11 +72,12 @@ async function validateMultipart(body,contentType,plan){
    }else if(v!==item.value)fail('POST_VALUE_MISMATCH');
  }
 }
-async function reserve(dir,identity,payload,claims){
+async function reserve(dir,identity,payload,claims,attemptedAt){
  const fn=path.join(dir,hash(identity)+'.json');let h;
  try{h=await fs.open(fn,'wx',0o600);}catch(e){if(e.code==='EEXIST')return null;throw e;}
  try{await h.writeFile(JSON.stringify({schema:'application-assistant.attempt.v2',identity_sha256:hash(identity),
-    payload_sha256:digest(payload),batch_sha256:claims.batch_sha256,attempted_at:new Date().toISOString(),status:'submission_unknown'}));await h.sync();}
+    role_identity:identity,vacancy_id:payload.role.vacancy_id,role_sha256:digest(payload.role),package_sha256:payload.role.package_sha256,
+    payload_sha256:digest(payload),batch_sha256:claims.batch_sha256,attempted_at:attemptedAt,status:'submission_unknown'}));await h.sync();}
  finally{await h.close();}
  return fn;
 }
@@ -108,7 +112,7 @@ function receipt(response,payload,binding,claims,mode){
 }
 function createExecutor({mode,trustPublicKey,approvedJournalDirectory,playwrightModule,productionEnabled=false}){
  if(!['synthetic_fixture','production'].includes(mode)||typeof trustPublicKey!=='string'||!path.isAbsolute(approvedJournalDirectory))fail('INVALID_EXECUTOR_CONFIG');
- if(mode==='production'&&productionEnabled!==true)fail('PRODUCTION_DISABLED');
+ if(mode==='production'&&(!PRODUCTION_RELEASE_ACCEPTED||productionEnabled!==true))fail('PRODUCTION_DISABLED');
  // Trust key, enablement, module path and fixed journal are provided by the owner-controlled host, never by a batch.
  const key=crypto.createPublicKey(trustPublicKey);
  if(key.asymmetricKeyType!=='ed25519')fail('INVALID_TRUST_KEY');
@@ -116,7 +120,7 @@ function createExecutor({mode,trustPublicKey,approvedJournalDirectory,playwright
   const claims=verifyPermit(key,permit,'execute_exact_role',mode,payload);
   const {binding,u}=roleAndRoute(payload,mode),r=payload.role;
   const base={schema:'application-assistant.execution.v2',mode,version:VERSION,vacancy_id:r.vacancy_id,role_identity:binding.identity,
-    payload_sha256:digest(payload),batch_sha256:claims.batch_sha256,register_write_allowed:false};
+    role_sha256:digest(r),package_sha256:r.package_sha256,payload_sha256:digest(payload),batch_sha256:claims.batch_sha256,register_write_allowed:false};
   const out=(status,reason,extra={})=>({...base,status,reason,...extra});
   let browser,context,journal=null,response=null,attemptedAt='',armed=false,sent=false,denied=false;
   try{
@@ -194,9 +198,10 @@ function createExecutor({mode,trustPublicKey,approvedJournalDirectory,playwright
     }else if(await loc.inputValue()!==item.value)return out('blocked','BROWSER_VALUE_MISMATCH');
    }
    verifyPermit(key,permit,'execute_exact_role',mode,payload);
-   journal=await reserve(real,binding.identity,payload,claims);
+   attemptedAt=new Date().toISOString();
+   journal=await reserve(real,binding.identity,payload,claims,attemptedAt);
    if(!journal)return out('blocked','EXISTING_ATTEMPT_NO_RETRY');
-   attemptedAt=new Date().toISOString();armed=true;
+   armed=true;
    await button.click({timeout:12000});
    armed=false;
    const evidence=(!denied&&sent)?receipt(response,payload,binding,claims,mode):null;
