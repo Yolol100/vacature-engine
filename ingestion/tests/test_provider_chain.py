@@ -4,10 +4,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
-from vacature_ingestion.provider_chain import advance, searxng_search, ORDER, _local_index
-from vacature_ingestion.source_batch import routes_for, StopScan
+from vacature_ingestion.provider_chain import advance, searxng_search, ORDER, _local_index, _google
+from vacature_ingestion.source_batch import routes_for, StopScan, run_batch
 
 POLICY = {"max_posting_age_days":"7","min_monthly_salary_eur":"3000",
           "target_role_families":"wordpress_ecosystem","excluded_providers":[]}
@@ -246,6 +246,127 @@ class ChainTests(unittest.TestCase):
             self.assertEqual(len(out["hits"]),1)
             self.assertEqual(conn.request.call_count,2)
             self.assertIn("pageno=2",conn.request.call_args.args[1])
+
+    def test_google_mid_batch_failure_retains_first_query_hits(self):
+        from vacature_ingestion.http import FetchError
+        from test_free_google_discovery import free_account
+        first={"organic_results":[{"title":"WordPress Developer","link":URL}]}
+        with patch.dict("os.environ",{"SERPAPI_API_KEY":"fixture"},clear=True), patch(
+            "vacature_ingestion.adapters.serpapi_google._get_json",
+            side_effect=[free_account(),first,FetchError("provider_http_error","fixture",status=429)]) as get:
+            result=_google(QUERIES,{"google-jobs"})
+        self.assertEqual(result["status"],"blocked")
+        self.assertEqual(result["queries"],QUERIES[:1])
+        self.assertEqual([x["url"] for x in result["hits"]],[URL])
+        self.assertEqual(get.call_count,3)
+
+    def test_independent_upstream_continues_after_upstream_refusal(self):
+        with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
+            conn=cls.return_value
+            r=conn.getresponse.return_value
+            r.status=200
+            r.read.side_effect=[
+                json.dumps({"results":[],"unresponsive_engines":[["mojeek","rate limit"]]}).encode(),
+                json.dumps({"results":[{"url":URL,"title":"WordPress Developer","engines":["brave"]}]}).encode(),
+                json.dumps({"results":[]}).encode()]
+            out=searxng_search(QUERIES[:1],8888,["mojeek","brave"])
+            self.assertEqual(out["status"],"partial")
+            self.assertEqual(len(out["hits"]),1)
+            self.assertEqual([x["status"] for x in out["engine_outcomes"]],["blocked","completed"])
+            self.assertEqual(conn.request.call_count,3)
+            self.assertIn("engines=mojeek",conn.request.call_args_list[0].args[1])
+            self.assertIn("engines=brave",conn.request.call_args_list[1].args[1])
+
+    def test_local_refusal_does_not_rotate_upstream_and_bang_is_rejected(self):
+        with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
+            cls.return_value.getresponse.return_value.status=403
+            out=searxng_search(QUERIES,8888,["mojeek","brave"])
+            self.assertEqual(out["status"],"blocked")
+            cls.assert_called_once()
+        with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
+            for engines,queries in ((["google"],QUERIES),(["mojeek"],["!google WordPress"])):
+                with self.assertRaises(ValueError):
+                    searxng_search(queries,8888,engines)
+            cls.assert_not_called()
+
+    def test_interruption_preserves_direct_checkpoint_candidates(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=plan()
+            root=Path(td)
+            args=dict(excluded=["exa","chatgpt_web_browser","google","searxng","local_index"],direct_batches=1)
+            def interrupted(plan,path,**kwargs):
+                run_batch(plan,path,reader=Reader(),workers=1)
+                raise KeyboardInterrupt
+            with patch("vacature_ingestion.provider_chain.run_batch",side_effect=interrupted):
+                with self.assertRaises(KeyboardInterrupt):
+                    advance(p,td,QUERIES,**args)
+            with patch("vacature_ingestion.provider_chain.run_batch") as again:
+                out=advance(p,td,QUERIES,**args)
+            again.assert_not_called()
+            self.assertEqual(out["stages"][4]["reason"],"interrupted_direct_pages_preserved")
+            self.assertEqual(len(out["candidate_discovery"]),1)
+            final=json.loads((root/"coverage_report.json").read_text())
+            self.assertEqual(final["network_pages"],1)
+            self.assertEqual(final["coverage_claim"],"partial")
+
+    def test_resumes_unused_batch_budget_without_repeating_completed_source(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=routes_for([row("one","https://one.example.com/jobs"),
+                          row("two","https://two.example.com/jobs")],[],POLICY)
+            reader=Reader()
+            args=dict(excluded=["exa","chatgpt_web_browser","google","searxng","local_index"],
+                      direct_batches=2,batch_size=1,reader=reader)
+            def interrupted(plan,path,**kwargs):
+                run_batch(plan,path,**kwargs)
+                raise KeyboardInterrupt
+            with patch("vacature_ingestion.provider_chain.run_batch",side_effect=interrupted):
+                with self.assertRaises(KeyboardInterrupt):
+                    advance(p,td,QUERIES,**args)
+            out=advance(p,td,QUERIES,**args)
+            self.assertEqual(len(reader.urls),2)
+            self.assertEqual(set(reader.urls),{t["base_url"] for t in p["tasks"]})
+            self.assertEqual(len(out["candidate_discovery"]),2)
+            self.assertEqual(out["stages"][4]["reason"],"interrupted_direct_pages_preserved")
+
+    def test_interrupted_inflight_request_is_not_replayed(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=routes_for([row("one","https://one.example.com/jobs"),
+                          row("two","https://two.example.com/jobs")],[],POLICY)
+            class InterruptedReader(Reader):
+                def get(self,url):
+                    self.urls.append(url)
+                    if len(self.urls)==1:
+                        raise KeyboardInterrupt
+                    return {"status":200,"content_type":"text/html"},self.payload
+            r=InterruptedReader()
+            args=dict(excluded=["exa","chatgpt_web_browser","google","searxng","local_index"],
+                      direct_batches=2,batch_size=1,reader=r)
+            with self.assertRaises(KeyboardInterrupt):
+                advance(p,td,QUERIES,**args)
+            out=advance(p,td,QUERIES,**args)
+            self.assertEqual(len(r.urls),2)
+            self.assertEqual(len(set(r.urls)),2)
+            self.assertEqual(len(out["candidate_discovery"]),1)
+            final=json.loads((Path(td)/"coverage_report.json").read_text())
+            self.assertIn("interrupted_request_not_replayed",[s.get("reason") for s in final["sources"]])
+
+    def test_runtime_failure_preserves_direct_checkpoint_candidates(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=plan()
+            def interrupted(plan,path,**kwargs):
+                run_batch(plan,path,reader=Reader(),workers=1)
+                raise OSError("fixture")
+            with patch("vacature_ingestion.provider_chain.run_batch",side_effect=interrupted):
+                out=advance(p,td,QUERIES,excluded=["exa","chatgpt_web_browser","google","searxng","local_index"],direct_batches=1)
+            self.assertEqual(out["stages"][4]["reason"],"direct_stage_failed_pages_preserved")
+            self.assertEqual(len(out["candidate_discovery"]),1)
+
+    def test_new_chain_refuses_unrelated_direct_checkpoint(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=plan()
+            run_batch(p,Path(td)/"source-checkpoint.json",reader=Reader(),workers=1)
+            with self.assertRaisesRegex(ValueError,"unrelated source checkpoint"):
+                advance(p,td,QUERIES)
 
     def test_partial_query_batch_is_not_completed(self):
         with tempfile.TemporaryDirectory() as td:

@@ -108,7 +108,7 @@ def _result(status, reason, *, queries=(), visited_urls=(), hits=()):
 
 
 def _checked_result(value, planned):
-    if not isinstance(value, dict) or value.get("status") not in STATUSES:
+    if not isinstance(value, dict) or not isinstance(value.get("status"),str) or value["status"] not in STATUSES:
         raise ValueError("Invalid provider result")
     status = value["status"]
     reason = value.get("reason", "")
@@ -117,11 +117,11 @@ def _checked_result(value, planned):
     queries = value.get("queries", [])
     urls = value.get("visited_urls", [])
     hits = value.get("hits", [])
-    if (not isinstance(queries, list) or any(q not in planned for q in queries)
+    if (not isinstance(queries, list) or any(not isinstance(q,str) or q not in planned for q in queries)
             or not isinstance(urls, list) or len(urls) > MAX_HITS
             or not isinstance(hits, list) or len(hits) > MAX_HITS):
         raise ValueError("Provider evidence exceeds the pinned request")
-    urls = list(dict.fromkeys(u for u in urls if _public_url(u)))
+    urls = list(dict.fromkeys(clean for u in urls if (clean := _public_url(u))))
     if status == "not_reached" and (queries or urls or hits):
         raise ValueError("Skipped provider cannot claim observations")
     if status == "completed" and set(queries) != set(planned):
@@ -141,9 +141,27 @@ def searxng_search(queries, port, engines, *, excluded=(), timeout=8):
             or any(not isinstance(e, str) or not re.fullmatch(r"[a-z0-9][a-z0-9 _-]{0,39}", e) for e in engines)
             or len(set(engines)) != len(engines)):
         raise ValueError("Explicit approved upstream engines required")
-    if "google" in excluded and any("google" in e or e in {"startpage","whoogle"} for e in engines):
-        raise ValueError("Excluded Google cannot be re-enabled via SearXNG")
+    # Never route a blocked Google provider through a metasearch wrapper.
+    # Known independent web-index choices only; operator still confirms terms.
+    if any(e not in {"mojeek", "brave"} for e in engines):
+        raise ValueError("Only explicitly authorized independent search engines are supported")
+    if any("!" in q for q in queries):
+        raise ValueError("SearXNG engine-selection query syntax is not allowed")
     hits, attempted, urls = [], [], []
+    if len(engines)>1:
+        outcomes = []
+        for engine in engines:
+            part = searxng_search(queries, port, [engine], excluded=excluded, timeout=timeout)
+            hits.extend(part["hits"])
+            attempted.extend(part["queries"])
+            outcomes.append({"engine":engine,"status":part["status"],"reason":part["reason"]})
+            if len(hits)>=MAX_HITS or part["reason"].startswith("searxng_http_") or part["reason"]=="local_searxng_unavailable_or_invalid":
+                break  # Local server refusal/unavailability is not an upstream failure.
+        completed = len(outcomes)==len(engines) and all(x["status"]=="completed" for x in outcomes)
+        status = "completed" if completed else "partial" if hits or any(x["status"]=="completed" for x in outcomes) else outcomes[-1]["status"]
+        return {**_result(status, "bounded_upstream_search" if completed else "upstream_chain_incomplete",
+                          queries=list(dict.fromkeys(attempted)), hits=hits[:MAX_HITS]),
+                "engine_outcomes":outcomes}
     for query in queries:
         attempted.append(query)
         seen = set()
@@ -204,13 +222,23 @@ def _google(queries, active):
                       max_jobs=200, timeout_seconds=10, retries=0,
                       options={"queries": queries, "max_pages": 1,
                                "max_requests_per_run": len(queries), "free_quota_reserve": 10})
+    hits, completed = [], []
+    def on_page(query, rows):
+        hits[:] = rows
+        if query not in completed:
+            completed.append(query)
     try:
-        hits = SerpApiGoogleAdapter().fetch(None, spec)
-        return _result("completed", "bounded_free_google_search", queries=queries,
-                       visited_urls=["https://serpapi.com/search.json"], hits=hits)
+        hits = SerpApiGoogleAdapter().fetch(None, spec, on_page=on_page)
+        complete = set(completed)==set(queries)
+        return _result("completed" if complete else "unavailable",
+                       "bounded_free_google_search" if complete else "incomplete_provider_query_batch",
+                       queries=completed, visited_urls=["https://serpapi.com/search.json"] if completed else [],
+                       hits=hits)
     except FetchError as exc:
         blocked = exc.category in {"free_quota_blocked", "provider_error"} or exc.status in {401, 403, 429}
-        return _result("blocked" if blocked else "unavailable", exc.category)
+        return _result("blocked" if blocked else "unavailable", exc.category,
+                       queries=completed, visited_urls=["https://serpapi.com/search.json"] if completed else [],
+                       hits=hits)
 
 
 def _local_index(paths, active):
@@ -234,6 +262,27 @@ def _local_index(paths, active):
         expression = " OR ".join('"' + term + '"' for term in TERMS)
         found = [rows[i-1] for (i,) in db.execute("SELECT rowid FROM idx WHERE idx MATCH ? ORDER BY rank LIMIT ?", (expression, MAX_HITS))]
     return found
+
+
+def _direct_checkpoint(plan, directory):
+    path = directory/"source-checkpoint.json"
+    if not path.exists():
+        return initial_state(plan)
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    if (saved.get("schema")!="source-batch-checkpoint.v1"
+            or saved.get("plan_sha256")!=plan["plan_sha256"]
+            or set(saved.get("tasks",{}))!={t["task_id"] for t in plan["tasks"]}):
+        raise ValueError("Source checkpoint does not match pinned plan")
+    return saved
+
+
+def _direct_result(plan, directory, current, target, reason):
+    direct_report = report(plan,current,target=target)
+    atomic_json(directory/"direct-report.json",direct_report)
+    unfinished = any(not s.get("pagination_complete") for s in direct_report["sources"])
+    urls = list(dict.fromkeys(u for s in direct_report["sources"] for u in s.get("listing_urls_checked",[])))
+    return _result("partial" if unfinished or reason!="bounded_direct_discovery" else "completed",
+                   reason,visited_urls=urls,hits=direct_report["candidate_discovery"])
 
 
 def advance(plan, directory, queries, *, excluded=(), response=None,
@@ -283,6 +332,8 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
     try:
         with os.fdopen(fd, "w") as f:
             f.write(str(os.getpid()))
+        if not path.exists() and (directory/"source-checkpoint.json").exists():
+            raise ValueError("New provider chain cannot reuse an unrelated source checkpoint")
         state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
             "schema": "provider-chain.v1", "signature": signature, "started_at": now(),
             "run_id": initial_state(plan)["run_id"], "stages": [], "candidate_discovery": [], "pending": None}
@@ -316,12 +367,13 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
                     return state
                 else:
                     value = _result("not_reached", "controller_tool_not_available")
-            elif pending:
-                # An interrupted local stage is not blindly replayed.
+            elif pending and (provider!="direct_sources" or not (directory/"source-checkpoint.json").exists()):
+                # An ambiguous non-idempotent/unsaved request is never replayed.
                 value = _result("unavailable", "interrupted_stage_no_automatic_replay")
             else:
-                state["pending"] = {"provider":provider,"started_at":start}
-                atomic_json(path,state)
+                if not pending:
+                    state["pending"] = {"provider":provider,"started_at":start,"batches_started":0}
+                    atomic_json(path,state)
                 try:
                     if provider == "google":
                         value = _google(queries, active)
@@ -329,24 +381,27 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
                         value = (searxng_search(queries, searxng["port"], searxng["engines"], excluded=excluded)
                                  if searxng else _result("not_reached", "approved_local_instance_not_configured"))
                     elif provider == "direct_sources":
-                        checkpoint = directory / "source-checkpoint.json"
-                        current = initial_state(plan)
+                        checkpoint = directory/"source-checkpoint.json"
+                        current = _direct_checkpoint(plan,directory)
                         direct_reader = reader or PublicReader()
-                        for _ in range(direct_batches):
+                        # A reserved batch counts even if interrupted. An old
+                        # checkpoint lacking this counter is recovered read-only.
+                        started = state["pending"].get("batches_started",direct_batches if pending else 0)
+                        if type(started) is not int or not 0<=started<=direct_batches:
+                            raise ValueError("Invalid reserved batch counter")
+                        for index in range(started,direct_batches):
                             before = digest(current["tasks"])
-                            current = run_batch(plan, checkpoint, reader=direct_reader, limit=batch_size,
-                                                page_cap=page_cap, resume_partial=True, retry_transient=True)
-                            if digest(current["tasks"]) == before:
+                            state["pending"]["batches_started"] = index+1
+                            atomic_json(path,state)
+                            current = run_batch(plan,checkpoint,reader=direct_reader,limit=batch_size,
+                                                page_cap=page_cap,resume_partial=True,retry_transient=True,
+                                                recover_interrupted=bool(pending and index==started))
+                            if digest(current["tasks"])==before:
                                 break
-                            if all(s["status"] == "complete_query" for s in current["tasks"].values()):
+                            if all(item["status"]=="complete_query" for item in current["tasks"].values()):
                                 break
-                        direct_report = report(plan, current, target=target)
-                        atomic_json(directory / "direct-report.json", direct_report)
-                        unfinished = [s for s in direct_report["sources"]
-                                      if not s.get("pagination_complete")]
-                        value = _result("partial" if unfinished else "completed", "bounded_direct_discovery",
-                                        visited_urls=[u for s in direct_report["sources"] for u in s.get("listing_urls_checked", [])],
-                                        hits=direct_report["candidate_discovery"])
+                        value = _direct_result(plan,directory,current,target,
+                                  "interrupted_direct_pages_preserved" if pending else "bounded_direct_discovery")
                     elif provider == "local_index":
                         # Current direct observations are already merged. Index
                         # only older public reports to recover overlooked links.
@@ -358,6 +413,12 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
                 except (OSError, ValueError, RuntimeError, sqlite3.Error, ImportError, RecursionError, TypeError, KeyError) as exc:
                     # No credentials, raw response, or exception text in reports.
                     value = _result("unavailable", "stage_failed_" + type(exc).__name__)
+                    if provider=="direct_sources" and (directory/"source-checkpoint.json").exists():
+                        try:
+                            value=_direct_result(plan,directory,_direct_checkpoint(plan,directory),target,
+                                                 "direct_stage_failed_pages_preserved")
+                        except (OSError,ValueError,TypeError,KeyError):
+                            pass
             hits = []
             for raw in value.get("hits", [])[:MAX_HITS]:
                 c = _candidate(raw, provider, active, historical=provider=="local_index")
@@ -373,8 +434,11 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
             state["stages"].append(stage)
             state["pending"] = None
             atomic_json(path, state)
-        direct_path = directory / "direct-report.json"
-        final = json.loads(direct_path.read_text(encoding="utf-8")) if direct_path.exists() else report(plan,initial_state(plan),target=target)
+        direct_attempted = any(stage["provider"]=="direct_sources" and stage["status"]!="not_reached"
+                               for stage in state["stages"])
+        # Derive final coverage from the exact task checkpoint, never an old
+        # report with merely matching registry/config snapshots.
+        final = report(plan,_direct_checkpoint(plan,directory) if direct_attempted else initial_state(plan),target=target)
         if (final.get("registry_snapshot_sha256") != plan["registry_snapshot_sha256"]
                 or final.get("config_snapshot_sha256") != plan["config_snapshot_sha256"]
                 or set(final.get("active_source_ids", [])) != active):

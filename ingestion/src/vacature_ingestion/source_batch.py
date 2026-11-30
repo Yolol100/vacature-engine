@@ -251,6 +251,28 @@ def routes_for(rows, specs, policy):
             endpoint = spec.get("endpoint")
             if endpoint and urlsplit(endpoint).hostname in {"jobs.wordpress.net","weworkremotely.com","careers.servebolt.com"}:
                 add(ids,endpoint,"rss")
+    # Reviewed exact public tenant/listing routes. No inferred tenants or
+    # redirect fallback after a provider denies access.
+    bound_routes = (
+        ("company-netguru", "workable", "https://apply.workable.com/netguru/",
+         "https://apply.workable.com/api/v1/widget/accounts/netguru", "workable", {"details":"true"}, "tenant_listing"),
+        ("company-superside", "lever", "https://api.lever.co/v0/postings/superside?mode=json",
+         "https://api.lever.co/v0/postings/superside", "lever", {"mode":"json","limit":100}, "tenant_listing"),
+        ("company-godaddy", None, "https://careers.godaddy/",
+         "https://careers.godaddy/jobs/search", "html", {}, "bounded_discovery"),
+    )
+    for sid, provider, registered, endpoint, kind, params, scope in bound_routes:
+        row = active.get(sid)
+        if (not row or source_tasks[sid] or row["base_url"] != registered
+                or row["source_type"] != "employer_direct"
+                or not (row["access_mode"].startswith("public_") or row["access_mode"] == "official_careers")
+                or (provider is not None and (provider not in active
+                    or active[provider]["source_type"] != "ats"
+                    or active[provider]["base_url"].rstrip("/") !=
+                       {"workable":"https://apply.workable.com","lever":"https://jobs.lever.co"}[provider]
+                    or not active[provider]["access_mode"].startswith("public_")))):
+            continue
+        add([sid],endpoint,kind,params,scope)
     for sid,row in active.items():
         if sid == "google-jobs" or source_tasks[sid] or sid in FIXED:
             continue
@@ -541,6 +563,17 @@ def parse_page(task,url,raw,meta,state):
             if kind=="remoteok" and records and isinstance(records[0],dict) and "legal" in records[0]:
                 records=records[1:]
             if kind=="lever":
+                if task["base_url"]=="https://api.lever.co/v0/postings/superside":
+                    ids=set()
+                    for row in records:
+                        if not isinstance(row,dict):
+                            raise ValueError("superside_invalid_record")
+                        rid=row.get("id")
+                        if (not isinstance(rid,str) or not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}",rid)
+                                or rid in ids or not textval(row.get("text"))
+                                or linkval(row.get("hostedUrl"))!=f"https://jobs.lever.co/superside/{rid}"):
+                            raise ValueError("superside_invalid_record_identity")
+                        ids.add(rid)
                 complete=len(records)<100
                 next_cursor=None if complete else state["page"]*100
             elif kind=="wpjson":
@@ -604,7 +637,8 @@ def parse_page(task,url,raw,meta,state):
                 rocket=task["base_url"]=="https://apply.workable.com/api/v1/widget/accounts/587418"
                 human=task["base_url"]=="https://apply.workable.com/api/v1/widget/accounts/humanmade"
                 account="rocket-dot-n-et" if rocket else safe_url(task["base_url"]).path.rsplit("/",1)[-1]
-                expected="Rocket.net" if rocket else "Human Made, makers of Altis DXP" if human else None
+                netguru=task["base_url"]=="https://apply.workable.com/api/v1/widget/accounts/netguru"
+                expected="Rocket.net" if rocket else "Human Made, makers of Altis DXP" if human else "Netguru" if netguru else None
                 if expected is not None and data.get("name")!=expected:
                     raise ValueError("workable_tenant_mismatch")
                 normalized=[]
@@ -674,7 +708,7 @@ def initial_state(plan):
         "tasks":{t["task_id"]:{"status":"not_reached","page":1,"cursor":None,"page_keys":[],"pages":[],"candidates":[]} for t in plan["tasks"]}}
 
 
-def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_partial=False,retry_transient=False):
+def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_partial=False,retry_transient=False,recover_interrupted=False):
     """Explicit synchronous caller, atomic per-page checkpoint, no automatic retries.
 
     Plan is bound to the exact live connector observation by the caller.
@@ -689,6 +723,11 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
     state=json.loads(p.read_text(encoding="utf-8")) if p.exists() else initial_state(plan)
     if state.get("schema")!="source-batch-checkpoint.v1" or state.get("plan_sha256")!=plan["plan_sha256"] or set(state.get("tasks",{}))!={x["task_id"] for x in plan["tasks"]}:
         raise ValueError("Checkpoint plan changed")
+    if recover_interrupted:
+        for item in state["tasks"].values():
+            if item["status"]=="in_progress":
+                item.update(status="unavailable",reason="interrupted_request_not_replayed",finished_at=now())
+        atomic_json(p,state)
     reader=reader or PublicReader()
     if isinstance(reader,PublicReader):
         # Preserve host-wide refusal across controller batches and restarts.
@@ -704,7 +743,15 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                     and item.get("cursor") is not None)
                 or (retry_transient and item["status"]=="unavailable"
                     and item.get("reason") in RETRYABLE and item.get("retry_count",0)<1))
-    queue=[t for t in plan["tasks"] if ready(t)][:limit]
+    queue=[t for t in plan["tasks"] if ready(t)]
+    if "provider_exclusions" in plan:
+        # Give each registered route its first turn before spending additional
+        # budget on earlier paginated or retryable routes.
+        queue.sort(key=lambda t: (
+            state["tasks"][t["task_id"]]["status"] != "not_reached",
+            len(state["tasks"][t["task_id"]]["pages"]) +
+            len(state["tasks"][t["task_id"]].get("attempt_history", []))))
+    queue=queue[:limit]
     lock=threading.Lock()
     def update(key,new):
         with lock:
@@ -775,7 +822,7 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
     return state
 
 
-def run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_partial=False,retry_transient=False):
+def run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_partial=False,retry_transient=False,recover_interrupted=False):
     # The private checkpoint has exactly one writer. An interrupted lock is
     # deliberately not removed automatically; inspect ownership before recovery.
     path=Path(path)
@@ -785,7 +832,7 @@ def run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_parti
     try:
         with os.fdopen(fd,"w",encoding="utf-8") as f:
             f.write(str(os.getpid()))
-        return _run_batch(plan,path,reader=reader,limit=limit,workers=workers,page_cap=page_cap,resume_partial=resume_partial,retry_transient=retry_transient)
+        return _run_batch(plan,path,reader=reader,limit=limit,workers=workers,page_cap=page_cap,resume_partial=resume_partial,retry_transient=retry_transient,recover_interrupted=recover_interrupted)
     finally:
         lock_path.unlink(missing_ok=True)
 

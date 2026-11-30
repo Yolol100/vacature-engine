@@ -30,11 +30,11 @@ Register write, or application submission is needed.
    never verification, and cached results are never evidence of current openings.
 
 Use a new private output directory for a new run. Checkpoint files are
-atomic and single-writer. A terminal stage is not replayed; a locally
-interrupted stage is recorded unavailable rather than blindly retried.
-Inspect any orphaned lock before removal. To continue a partial direct listing
-in a separately authorized run, use the existing direct source-batch resume
-options with its unchanged plan. Do not publish private artifacts.
+atomic and single-writer. A terminal stage is not replayed; an interrupted external search is not blindly retried.
+A direct stage with an exact saved checkpoint keeps completed pages and can
+use the remaining reserved batch budget. An ambiguous in-flight request is
+not replayed. First attempts take priority over extra pages or retries.
+An orphaned writer lock requires inspection, never automatic deletion. Do not publish private artifacts.
 
 ## Local CLI
 
@@ -54,7 +54,13 @@ Optional: an already authorized SearXNG instance on loopback, with its JSON
 search API enabled and explicitly allowed upstream engines. Supply
 --searxng-port 8888 --searxng-engine ENGINE_NAME. No public instances,
 rotation, Google bypass, redirects or retry on access/quota denial.
-At most three result pages per query; stop on empty/repeated results.
+Only explicitly authorized independent upstream engines (mojeek, brave)
+are accepted; engine-selection bangs are rejected. An upstream refusal stops
+that engine, not another permitted independent engine. Local instance refusal
+stops the entire local stage. At most three result pages per query per engine;
+stop on empty/repeated results. Google and Google wrappers are not permitted.
+SerpApi retains successfully returned pages on a later provider error; the
+result remains incomplete and the provider is not retried.
 SearXNG is not installed or started by this repository. See the
 [search API](https://docs.searxng.org/dev/search_api.html).
 Use --historical-report PRIVATE_PUBLIC_DISCOVERY_REPORT.json to derive an

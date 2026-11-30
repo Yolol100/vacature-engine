@@ -188,6 +188,20 @@ class SourceBatchTests(unittest.TestCase):
             out=run_batch(p,path,reader=f,workers=1,limit=1,page_cap=1,resume_partial=True)
             self.assertEqual(f.urls,[first,second])
             self.assertEqual(out["tasks"][t["task_id"]]["status"],"complete_query")
+    def test_provider_chain_attempts_fresh_tasks_before_extra_pages(self):
+        p=routes_for([row("himalayas","https://himalayas.app/jobs"),row("site","https://example.com/jobs")],[],
+                     {**POLICY,"provider_chain":True,"excluded_providers":["google"]})
+        tasks=p["tasks"]
+        with tempfile.TemporaryDirectory() as td:
+            state=initial_state(p)
+            responses={task_url(t,state["tasks"][t["task_id"]]):{"jobs":[record()]} if t["kind"]=="himalayas" else b"<h1>Careers</h1>" for t in tasks}
+            f=FixtureReader(responses)
+            for _ in tasks:
+                state=run_batch(p,Path(td)/"state.json",reader=f,workers=1,limit=1,page_cap=1,resume_partial=True)
+            self.assertEqual(len(f.urls),len(tasks))
+            self.assertEqual(set(f.urls),set(responses))
+            self.assertTrue(all(x["status"]!="not_reached" for x in state["tasks"].values()))
+
     def test_exclusive_checkpoint_lock(self):
         p=plan_for(row("site","https://example.com/jobs"))
         with tempfile.TemporaryDirectory() as td:
@@ -255,6 +269,41 @@ class TenantBatchFollowupTests(unittest.TestCase):
         self.assertEqual(parsed["candidates"][0]["url"],parsed["candidates"][1]["url"])
         with self.assertRaises(ValueError):parse_page(task,task_url(task,state),encoded({"name":"Other","jobs":[first]}),{},state)
         with self.assertRaises(ValueError):parse_page(task,task_url(task,state),encoded({"name":"Human Made, makers of Altis DXP","jobs":[{**first,"state":"draft"}]}),{},state)
+
+    def test_verified_employer_route_bindings(self):
+        source=row("company-netguru","https://apply.workable.com/netguru/","employer_direct","official_careers")
+        provider=row("workable","https://apply.workable.com/","ats","public_api")
+        p=routes_for([source,provider],[],POLICY)
+        self.assertEqual(len(p["tasks"]),1)
+        self.assertEqual(p["tasks"][0]["source_ids"],["company-netguru"])
+        self.assertEqual(p["tasks"][0]["kind"],"workable")
+        self.assertEqual(p["tasks"][0]["base_url"],"https://apply.workable.com/api/v1/widget/accounts/netguru")
+        self.assertEqual(routes_for([source],[],POLICY)["tasks"][0]["kind"],"html")
+        spoofed={**provider,"base_url":"https://other.example.com/"}
+        self.assertEqual(routes_for([source,spoofed],[],POLICY)["tasks"][0]["kind"],"html")
+        changed={**source,"base_url":"https://example.com/careers"}
+        self.assertEqual(routes_for([changed,provider],[],POLICY)["tasks"][0]["kind"],"html")
+        task=p["tasks"][0]; state=initial_state(p)["tasks"][task["task_id"]]
+        r=record(shortcode="ABC123",url="https://apply.workable.com/j/ABC123")
+        self.assertTrue(parse_page(task,task_url(task,state),encoded({"name":"Netguru","jobs":[r]}),{},state)["complete"])
+        with self.assertRaises(ValueError):parse_page(task,task_url(task,state),encoded({"name":"Other","jobs":[r]}),{},state)
+
+    def test_superside_bound_exact_role_identity(self):
+        p=routes_for([row("company-superside","https://api.lever.co/v0/postings/superside?mode=json","employer_direct","official_careers"),
+                      row("lever","https://jobs.lever.co","ats","public_api")],[],POLICY)
+        task=p["tasks"][0];state=initial_state(p)["tasks"][task["task_id"]]
+        self.assertEqual(task["kind"],"lever");self.assertEqual(task["source_ids"],["company-superside"])
+        rid="12345678-1234-1234-1234-123456789abc"
+        r={"id":rid,"text":"WordPress Developer","hostedUrl":"https://jobs.lever.co/superside/"+rid}
+        self.assertTrue(parse_page(task,task_url(task,state),encoded([r]),{},state)["complete"])
+        for payload in ([{**r,"hostedUrl":"https://jobs.lever.co/other/"+rid}],[r,r]):
+            with self.assertRaises(ValueError):parse_page(task,task_url(task,state),encoded(payload),{},state)
+
+    def test_godaddy_route_exact_and_bounded(self):
+        p=routes_for([row("company-godaddy","https://careers.godaddy/","employer_direct","official_careers")],[],POLICY)
+        task=p["tasks"][0]
+        self.assertEqual(task["base_url"],"https://careers.godaddy/jobs/search")
+        self.assertEqual(task["scope"],"bounded_discovery")
 
     def test_personio_xml_empty_and_unsafe(self):
         p=self.tenant_plan("personio","trusted")
