@@ -1,0 +1,825 @@
+"""Explicit, read-only discovery batches; no application or Register writes.
+
+The caller must obtain the current active rows from the authorized Register
+reader. This module does not grant authorization or accept an untrusted
+snapshot as a substitute for that read. Public observations are discovery,
+not vacancy verification or lifecycle authority.
+"""
+from __future__ import annotations
+
+import copy
+import hashlib
+import http.client
+import ipaddress
+import json
+import os
+import re
+import socket
+import ssl
+import tempfile
+import threading
+import time
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from html.parser import HTMLParser
+from html import unescape
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
+from urllib.robotparser import RobotFileParser
+from xml.etree import ElementTree as ET
+
+from .registry_filter import required_registry_ids
+
+TERMS = ("wordpress", "woocommerce", "elementor", "gutenberg", "acf")
+MATCH = re.compile(r"\b(?:word\s?press|woocommerce|elementor|gutenberg|advanced custom fields|acf|wp[- ]developer|wp[- ]engineer)\b", re.I)
+ROLE = re.compile(r"(developer|engineer|designer|specialist|support|architect|programmer|technician|consultant|entwickler|beheerder)", re.I)
+SOURCE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,99}\Z")
+ACCOUNT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}\Z")
+UA = "WebactueelVacatureReview/1.0"
+MAX_BYTES = 6_000_000
+RETRYABLE = {"transport_failure","timeout_or_reset","dns_temporary_failure"}
+FIXED = {
+    "himalayas": ("https://himalayas.app/jobs/api/search", "himalayas"),
+    "jobicy-api": ("https://jobicy.com/api/jobs", "jobicy"),
+    "remoshift-open-api": ("https://remoshift.com/api/v1/jobs.open", "remoshift"),
+    "devremotely-public-feed": ("https://devremotely.com/feed/jobs.json", "jsonfeed"),
+    "remowork-europe-rss": ("https://remowork.life/feeds/jobs?country=europe", "rss"),
+    "remote-ok": ("https://remoteok.com/api", "remoteok"),
+    "remotive": ("https://remotive.com/api/remote-jobs", "remotive"),
+    "arbeitnow-api": ("https://www.arbeitnow.com/api/job-board-api", "arbeitnow"),
+    "remotejobs-org": ("https://remotejobs.org/api/v1/jobs", "remotejobs"),
+    "working-nomads": ("https://www.workingnomads.com/api/exposed_jobs/", "workingnomads"),
+    "remote-landers-api": ("https://remotelanders.com/api/jobs", "remotelanders"),
+}
+PAGED = {"himalayas", "jobicy", "remoshift", "remotejobs", "arbeitnow", "lever", "wpjson"}
+TERMINAL = {"complete_query", "partial", "blocked", "unavailable", "page_only"}
+FEEDS = {"rss", "jsonfeed", "remoteok", "remotive", "workingnomads", "remotelanders"}
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+class StopScan(Exception):
+    def __init__(self, reason, status="blocked", http_status=None):
+        super().__init__(reason)
+        self.reason, self.status, self.http_status = reason, status, http_status
+
+
+def safe_url(value):
+    if not isinstance(value, str) or len(value) > 8192 or any(ord(c) < 33 for c in value):
+        raise StopScan("unsafe_url")
+    try:
+        u = urlsplit(value)
+        h = u.hostname or ""
+        if (u.scheme != "https" or u.username or u.password or u.port not in (None, 443)
+                or u.fragment or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", h)
+                or "." not in h or h.endswith((".local", ".internal", ".localhost", ".test", ".invalid"))
+                or re.search(r"(?:^|&)(?:token|key|api[_-]?key|secret|password|auth|access_token)=", u.query, re.I)):
+            raise StopScan("unsafe_url")
+        try:
+            ipaddress.ip_address(h)
+        except ValueError:
+            pass
+        else:
+            raise StopScan("literal_ip")
+        return u
+    except ValueError as e:
+        raise StopScan("unsafe_url") from e
+
+
+def safe_public_ipv4(host):
+    # Validate all returned addresses and pin the actual TLS connection.
+    infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    addresses = {str(item[4][0]) for item in infos}
+    parsed = [ipaddress.ip_address(x) for x in addresses]
+    if not parsed or any(not ip.is_global or ip.is_multicast or ip.is_reserved or ip.is_loopback for ip in parsed):
+        raise StopScan("nonpublic_dns")
+    ipv4 = sorted(str(ip) for ip in parsed if ip.version == 4)
+    if not ipv4:
+        raise StopScan("no_public_ipv4", "unavailable")
+    return ipv4[0]
+
+
+def atomic_json(path, value):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".coverage-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(value, f, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+
+
+def query_url(base, params):
+    u = safe_url(base)
+    q = urlencode(params)
+    return urlunsplit((u.scheme, u.netloc, u.path or "/", "&".join(x for x in (u.query, q) if x), ""))
+
+
+def routes_for(rows, specs, policy):
+    """Plan every active source exactly once, and de-duplicate shared routes."""
+    if not isinstance(policy, dict) or int(policy.get("max_posting_age_days", 0)) < 1:
+        raise ValueError("Current Register policy is required")
+    if policy.get("target_role_families") != "wordpress_ecosystem":
+        raise ValueError("Source batch requires the current WordPress policy")
+    active = {}
+    for row in rows:
+        sid = row.get("source_id")
+        if row.get("status") != "active":
+            continue
+        if not isinstance(sid, str) or not SOURCE_ID.fullmatch(sid) or sid in active:
+            raise ValueError("Duplicate or invalid live source")
+        active[sid] = {k: str(row.get(k) or "") for k in ("source_id","source_name","source_type","base_url","access_mode","status")}
+    if not active:
+        raise ValueError("No active sources")
+    tasks = {}
+    source_tasks = defaultdict(list)
+    def add(ids, base, kind, params=None, scope="bounded_discovery"):
+        try:
+            safe_url(base)
+        except StopScan:
+            return
+        entry = {"base_url":base,"kind":kind,"params":params or {},"scope":scope}
+        key = digest(entry)[:24]
+        if key not in tasks:
+            tasks[key] = {**entry,"task_id":key,"source_ids":[]}
+        for sid in sorted(set(ids)):
+            if sid in active and sid != "google-jobs" and key not in source_tasks[sid]:
+                tasks[key]["source_ids"].append(sid)
+                source_tasks[sid].append(key)
+    for sid, row in active.items():
+        if sid == "google-jobs":
+            continue
+        if sid in FIXED:
+            base, kind = FIXED[sid]
+            try:
+                registered_host=safe_url(row["base_url"]).hostname.removeprefix("www.")
+                pinned_host=safe_url(base).hostname.removeprefix("www.")
+            except StopScan:
+                continue
+            if registered_host!=pinned_host:
+                continue
+            # These public, documented sources are specific to exact registered IDs.
+            if kind in {"himalayas","jobicy","remoshift","remotejobs","jsonfeed"}:
+                for term in TERMS:
+                    if kind == "himalayas":
+                        params = {"q":term,"country":"NL","sort":"recent"}
+                    elif kind == "jobicy":
+                        params = {"tag":term,"count":100}
+                    elif kind == "remoshift":
+                        params = {"q":term,"country":"NL","per":25}
+                    elif kind == "remotejobs":
+                        params = {"q":term,"sort":"recent","limit":50}
+                    else:
+                        params = {"q":term,"limit":100}
+                    add([sid],base,kind,params,"keyword_query")
+            else:
+                add([sid],base,kind)
+    # Use the already reviewed deploy manifest, never guess an employer tenant.
+    for spec in specs:
+        ids = required_registry_ids(spec)
+        if not ids or not ids.issubset(active) or "google-jobs" in ids:
+            continue
+        adapter, account = spec.get("adapter"), spec.get("account")
+        if not isinstance(account,str) or not ACCOUNT.fullmatch(account):
+            continue
+        if adapter == "greenhouse":
+            add(ids, f"https://boards-api.greenhouse.io/v1/boards/{account}/jobs","greenhouse",{"content":"true"},"tenant_listing")
+        elif adapter == "ashby":
+            add(ids,f"https://api.ashbyhq.com/posting-api/job-board/{account}","ashby",{"includeCompensation":"true"},"tenant_listing")
+        elif adapter == "lever":
+            region = spec.get("options",{}).get("api_region")
+            host = "api.eu.lever.co" if region == "eu" else "api.lever.co"
+            add(ids,f"https://{host}/v0/postings/{account}","lever",{"mode":"json","limit":100},"tenant_listing")
+        elif adapter in {"wordpressjobs","weworkremotely","teamtailor"}:
+            # Exact static documented RSS endpoints already in the repository.
+            endpoint = spec.get("endpoint")
+            if endpoint and urlsplit(endpoint).hostname in {"jobs.wordpress.net","weworkremotely.com","careers.servebolt.com"}:
+                add(ids,endpoint,"rss")
+    for sid,row in active.items():
+        if sid == "google-jobs" or source_tasks[sid] or sid in FIXED:
+            continue
+        if row["source_type"] == "ats":
+            # Generic ATS marketing site is not an all-employer vacancy catalog.
+            continue
+        base = row["base_url"]
+        if not base or not (row["access_mode"].startswith("public_") or row["access_mode"] == "official_careers"):
+            continue
+        kind = "wpjson" if "/wp-json/wp/v2/" in base else "html"
+        add([sid],base,kind)
+    source_rows = []
+    for sid,row in active.items():
+        route_ids = source_tasks[sid]
+        source_rows.append({**row,"task_ids":route_ids,
+            "reason":None if route_ids else ("user_excluded_google" if sid == "google-jobs" else "exact_listing_or_tenant_search_required")})
+    # Prioritize precise WordPress routes, not a specific employer.
+    order = sorted(tasks, key=lambda k: (0 if tasks[k]["kind"] in {"himalayas","jobicy","remoshift","jsonfeed","remotejobs","rss","wpjson"} else 1 if tasks[k]["kind"] in {"ashby","greenhouse","lever"} else 2,k))
+    plan = {"sources":source_rows,"tasks":[tasks[k] for k in order],
+            "registry_snapshot_sha256":digest(list(active.values())),"config_snapshot_sha256":digest(policy)}
+    plan["plan_sha256"] = digest(plan)
+    return plan
+
+
+class PublicReader:
+    """No cookies, credentials, proxies, redirects, JavaScript or writes."""
+    def __init__(self, timeout=7):
+        self.timeout = timeout
+        self.robots = {}
+        self.denied_hosts = {}
+        self.locks = defaultdict(threading.Lock)
+        self.meta_lock = threading.Lock()
+        self.last = {}
+        self.ips = {}
+        self.context = ssl.create_default_context()
+
+    def _raw(self,url,limit=MAX_BYTES):
+        u = safe_url(url)
+        h = u.hostname
+        ip = self.ips.get(h)
+        if not ip:
+            ip = safe_public_ipv4(h)
+            self.ips[h] = ip
+        con = http.client.HTTPSConnection(h,443,timeout=self.timeout,context=self.context)
+        sock = socket.create_connection((ip,443),timeout=self.timeout)
+        try:
+            con.sock = self.context.wrap_socket(sock,server_hostname=h)
+            path = (u.path or "/") + ("?" + u.query if u.query else "")
+            con.request("GET",path,headers={"User-Agent":UA,"Accept":"application/json, application/rss+xml, application/xml, text/html;q=0.9, */*;q=0.2","Accept-Encoding":"identity","Connection":"close"})
+            r = con.getresponse()
+            meta = {"status":r.status,"content_type":r.getheader("Content-Type",""),"date":r.getheader("Date"),"age":r.getheader("Age"),"retry_after":r.getheader("Retry-After"),"x_wp_total_pages":r.getheader("X-WP-TotalPages"),"location":r.getheader("Location")}
+            if r.status != 200:
+                return meta,b""
+            if r.getheader("Content-Encoding","identity").lower() not in ("","identity"):
+                raise StopScan("unsupported_encoding","unavailable")
+            length = r.getheader("Content-Length")
+            if length and length.isdecimal() and int(length)>limit:
+                raise StopScan("response_cap","unavailable")
+            raw = r.read(limit+1)
+            if len(raw)>limit:
+                raise StopScan("response_cap","unavailable")
+            return meta,raw
+        finally:
+            con.close()
+            sock.close()
+
+    def get(self,url):
+        u = safe_url(url)
+        host = u.hostname
+        with self.meta_lock:
+            lock = self.locks[host]
+        with lock:
+            if host in self.denied_hosts:
+                raise StopScan(self.denied_hosts[host])
+            if host not in self.robots:
+                ru = f"https://{host}/robots.txt"
+                meta,raw = self._raw(ru,512_000)
+                if meta["status"] in (404,410):
+                    self.robots[host] = None
+                elif meta["status"] == 200 and "html" not in meta["content_type"].lower() and not raw.lstrip().startswith(b"<"):
+                    rp = RobotFileParser(ru)
+                    rp.parse(raw.decode("utf-8",errors="replace").splitlines())
+                    self.robots[host] = rp
+                else:
+                    reason = "robots_unavailable_or_denied"
+                    self.denied_hosts[host] = reason
+                    raise StopScan(reason,http_status=meta["status"])
+            rp = self.robots[host]
+            if rp is not None and not rp.can_fetch(UA,url):
+                raise StopScan("robots_disallow")
+            delay = max(0.35,float((rp.crawl_delay(UA) if rp else None) or 0))
+            rate = rp.request_rate(UA) if rp else None
+            if rate and rate.requests:
+                delay = max(delay,rate.seconds/rate.requests)
+            if delay > 8:
+                raise StopScan("provider_crawl_delay_exceeds_round","unavailable")
+            pause = delay-(time.monotonic()-self.last.get(host,0))
+            if pause>0:
+                time.sleep(pause)
+            try:
+                meta,raw = self._raw(url)
+            finally:
+                self.last[host] = time.monotonic()
+            status = meta["status"]
+            if status in (401,403,429):
+                self.denied_hosts[host] = f"http_{status}"
+                raise StopScan(f"http_{status}",http_status=status)
+            if status != 200:
+                raise StopScan(f"http_{status}_no_redirect_or_retry","unavailable",status)
+            return meta,raw
+
+
+class ListingHTML(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.links=[]
+        self.jsonld=[]
+        self.next=[]
+        self.anchor=None
+        self.script=None
+        self.visible=[]
+        self.skip=0
+    def handle_starttag(self,tag,attrs):
+        a=dict(attrs)
+        if tag=="a":
+            self.anchor=[a.get("href") or "",a.get("aria-label") or ""]
+        if tag in ("link","a") and "next" in (a.get("rel") or "").lower().split() and a.get("href"):
+            self.next.append(a["href"])
+        if tag=="script" and (a.get("type") or "").lower()=="application/ld+json":
+            self.script=[]
+        if tag in ("script","style","noscript"):
+            self.skip+=1
+    def handle_data(self,s):
+        if self.script is not None:
+            self.script.append(s)
+        if not self.skip:
+            if self.anchor is not None:
+                self.anchor[1]+=" "+s
+            if len(self.visible)<3000:
+                self.visible.append(s.strip()[:160])
+    def handle_endtag(self,tag):
+        if tag=="a" and self.anchor is not None:
+            self.links.append(self.anchor)
+            self.anchor=None
+        if tag=="script" and self.script is not None:
+            self.jsonld.append("".join(self.script))
+            self.script=None
+        if tag in ("script","style","noscript"):
+            self.skip=max(0,self.skip-1)
+
+
+def textval(v,cap=400):
+    if isinstance(v,dict):
+        v=v.get("name") or v.get("rendered") or v.get("value")
+    if isinstance(v,list):
+        return ", ".join(textval(x,cap) for x in v)[:cap]
+    if not isinstance(v,(str,int,float)) or isinstance(v,bool):
+        return ""
+    return re.sub(r"\s+"," ",re.sub(r"<[^>]{1,500}>"," ",unescape(str(v)))).strip()[:cap]
+
+
+def linkval(value,base=None):
+    if not isinstance(value,str) or not value.strip():
+        return None
+    try:
+        url=urljoin(base,value) if base else value
+        u=urlsplit(url)
+        url=urlunsplit((u.scheme,u.netloc,u.path,u.query,""))
+        safe_url(url)
+        return url
+    except (StopScan,ValueError):
+        return None
+
+
+def candidate(record,task):
+    kind=task["kind"]
+    ext=record.get("_job") if isinstance(record.get("_job"),dict) else {}
+    title=textval(record.get("jobTitle") or record.get("job_title") or record.get("position") or record.get("title") or record.get("text") or record.get("name"),240)
+    body=textval(record.get("jobDescription") or record.get("description") or record.get("descriptionPlain") or record.get("content") or record.get("content_text") or record.get("content_html") or record.get("summary"),12000)
+    if not title or not (MATCH.search(title+" "+body+" "+textval(record.get("tags"),1000))):
+        return None
+    if not ROLE.search(title) and not MATCH.search(title):
+        return None
+    # A provider hint is never first-party publication or compensation proof.
+    company=textval(record.get("companyName") or record.get("company_name") or record.get("company") or record.get("employer") or record.get("hiringOrganization") or ext.get("company"),180)
+    url=next((v for key in ("detail_url","absolute_url","hostedUrl","jobUrl","url","link","redirect_url","guid") if (v:=linkval(record.get(key),task["base_url"] if key=="link" else None))),None)
+    apply=linkval(record.get("applicationLink") or record.get("apply_url") or record.get("applyUrl") or record.get("absolute_url") or record.get("jobUrl"))
+    if not url and not apply:
+        return None
+    rid=textval(record.get("guid") or record.get("id") or record.get("slug") or url or apply,1000)
+    if not rid:
+        return None
+    return {"identity":digest([kind,company,rid,title if kind=="html" else None]),"source_ids":task["source_ids"],"provider":kind,
+        "title":title,"employer":company,"url":url or apply,"apply_url_hint":apply,
+        "provider_date":textval(record.get("datePosted") or record.get("date_published") or record.get("pubDate") or record.get("posted_at") or record.get("published_at") or record.get("publishedAt") or record.get("created_at") or record.get("date"),80),
+        "location_hint":textval(record.get("jobGeo") or record.get("location") or record.get("locationRestrictions") or record.get("region") or ext.get("location"),260),
+        "salary_hint":textval(record.get("salary") or record.get("salary_text") or record.get("annualSalaryMin") or record.get("baseSalary") or record.get("compensation") or ext.get("salary"),200),
+        "wordpress_in_title":bool(MATCH.search(title)),"shopify_mentioned":bool(re.search(r"\bshopify\b",title+" "+body,re.I)),
+        "verification_status":"discovery_only"}
+
+
+def parse_page(task,url,raw,meta,state):
+    kind=task["kind"]
+    records=[]
+    next_cursor=None
+    complete=False
+    listing=True
+    if kind=="html":
+        p=ListingHTML()
+        p.feed(raw.decode("utf-8","replace"))
+        visible=" ".join(p.visible)
+        if re.search(r"verify (?:that )?you are human|checking your browser|attention required|access denied|just a moment",visible,re.I):
+            raise StopScan("challenge_or_access_denied")
+        for chunk in p.jsonld:
+            try:
+                data=json.loads(chunk)
+            except (ValueError,RecursionError):
+                continue
+            items=data if isinstance(data,list) else [data]
+            for index,obj in enumerate(items):
+                if index>=1000:
+                    break
+                if isinstance(obj,dict) and isinstance(obj.get("@graph"),list):
+                    items.extend(obj["@graph"][:200])
+                if isinstance(obj,dict) and "JobPosting" in (obj.get("@type") if isinstance(obj.get("@type"),list) else [obj.get("@type")]):
+                    records.append(obj)
+        for href,label in p.links[:4000]:
+            label=textval(label,240)
+            if ROLE.search(label) and MATCH.search(label):
+                link=linkval(href,url)
+                if link:
+                    records.append({"title":label,"url":link})
+        # Only explicitly marked pagination within the same listing path.
+        nexts={linkval(n,url) for n in p.next}
+        nexts.discard(None)
+        b=safe_url(task["base_url"])
+        valid=[n for n in nexts if safe_url(n).hostname==b.hostname and safe_url(n).path.rstrip("/")==b.path.rstrip("/") and n!=url]
+        next_cursor=valid[0] if len(valid)==1 else None
+        listing=bool(records)
+        complete=False  # generic markup is not an exhaustive listing contract.
+    elif kind=="rss":
+        if re.search(br"<!\s*(?:DOCTYPE|ENTITY)",raw,re.I):
+            raise StopScan("unsafe_xml")
+        root=ET.fromstring(raw)
+        if root.tag.rsplit("}",1)[-1].lower() not in {"rss","feed","rdf"}:
+            raise ValueError("rss_shape")
+        for node in root.iter():
+            if node.tag.rsplit("}",1)[-1] not in ("item","entry"):
+                continue
+            row={}
+            for ch in node:
+                name=ch.tag.rsplit("}",1)[-1]
+                row[name]=ch.attrib.get("href") or "".join(ch.itertext())[:12000]
+            records.append(row)
+    else:
+        data=json.loads(raw)
+        if isinstance(data,dict) and (data.get("success") is False or data.get("error")):
+            raise StopScan("provider_error")
+        if kind in ("lever","remoteok","workingnomads","wpjson"):
+            if not isinstance(data,list):
+                raise ValueError("expected_array")
+            records=data
+            if kind=="remoteok" and records and isinstance(records[0],dict) and "legal" in records[0]:
+                records=records[1:]
+            if kind=="lever":
+                complete=len(records)<100
+                next_cursor=None if complete else state["page"]*100
+            elif kind=="wpjson":
+                total=meta.get("x_wp_total_pages")
+                if isinstance(total,str) and total.isdecimal():
+                    complete=state["page"]>=int(total)
+                    next_cursor=None if complete else state["page"]+1
+        else:
+            if not isinstance(data,dict):
+                raise ValueError("expected_object")
+            key={"greenhouse":"jobs","ashby":"jobs","himalayas":"jobs","jobicy":"jobs","remotive":"jobs","remoshift":"jobs","jsonfeed":"items","arbeitnow":"data","remotejobs":"data","remotelanders":"jobs"}.get(kind)
+            if kind=="remoshift" and not isinstance(data.get("jobs"),list) and isinstance(data.get("data"),list):
+                key="data"
+            records=data.get(key)
+            if not isinstance(records,list):
+                raise ValueError("missing_expected_records")
+            if kind=="jsonfeed" and not str(data.get("version","")).startswith("https://jsonfeed.org/version/"):
+                raise ValueError("jsonfeed_version")
+            if kind=="himalayas":
+                complete=not records
+                next_cursor=None if complete else state["page"]+1
+            elif kind=="jobicy":
+                cursor=data.get("nextCursor")
+                if data.get("hasMore") is False and cursor is not None:
+                    raise ValueError("inconsistent_cursor")
+                if "nextCursor" not in data or (data.get("hasMore") is True and not cursor):
+                    raise ValueError("cursor_contract_missing")
+                if cursor is not None and (not isinstance(cursor,str) or not cursor.strip() or len(cursor)>8192 or not records):
+                    raise ValueError("invalid_cursor")
+                complete=cursor is None
+                next_cursor=cursor
+            elif kind=="remotejobs":
+                pg=data.get("pagination")
+                if not isinstance(pg,dict) or type(pg.get("has_more")) is not bool or type(pg.get("offset")) is not int or pg["offset"]!=(state.get("cursor") or 0):
+                    raise ValueError("pagination_contract")
+                total=pg.get("total")
+                if type(total) is not int or total<0 or pg["offset"]+len(records)>total or pg["has_more"]!=(pg["offset"]+len(records)<total):
+                    raise ValueError("pagination_total_mismatch")
+                complete=not pg["has_more"]
+                if not complete and not records:
+                    raise ValueError("empty_continuation")
+                next_cursor=None if complete else pg["offset"]+len(records)
+            elif kind=="remoshift":
+                pg=data.get("meta")
+                if not isinstance(pg,dict) or type(pg.get("total")) is not int or pg["total"]<0:
+                    raise ValueError("pagination_contract")
+                if not records and (state["page"]-1)*25<pg["total"]:
+                    raise ValueError("empty_continuation")
+                complete=state["page"]*25>=pg["total"]
+                next_cursor=None if complete else state["page"]+1
+            elif kind=="arbeitnow":
+                nxt=(data.get("links") or {}).get("next")
+                if not nxt:
+                    complete=bool(isinstance(data.get("links"),dict) and "next" in data["links"])
+                else:
+                    expected=query_url(task["base_url"],{"page":state["page"]+1})
+                    if nxt!=expected:
+                        raise ValueError("unexpected_arbeitnow_next")
+                    next_cursor=state["page"]+1
+            elif kind in ("greenhouse","ashby"):
+                complete=True
+                if kind=="greenhouse" and isinstance(data.get("meta"),dict) and data["meta"].get("total") not in (None,len(records)):
+                    complete=False
+    if len(records)>20000 or any(not isinstance(x,dict) for x in records):
+        raise ValueError("invalid_record_shape")
+    page_ids=[digest([textval(r.get("guid") or r.get("id") or r.get("slug") or r.get("url") or r.get("absolute_url") or r.get("title"),1000),textval(r.get("title") or r.get("jobTitle") or r.get("text"),300)]) for r in records]
+    page_key=digest(page_ids)
+    if next_cursor is not None and next_cursor==state.get("cursor"):
+        raise StopScan("repeated_cursor","partial")
+    if records and page_key in state["page_keys"]:
+        raise StopScan("repeated_page","partial")
+    found=[c for r in records if (c:=candidate(r,task)) is not None]
+    return {"records":len(records),"listing":listing,"complete":complete,"next":next_cursor,"page_key":page_key,"candidates":found}
+
+
+def task_url(task,state):
+    kind=task["kind"]
+    params=dict(task["params"])
+    cursor=state.get("cursor")
+    if kind in {"himalayas","remoshift","arbeitnow"}:
+        params["page"]=state["page"]
+    elif kind=="jobicy" and cursor:
+        params["cursor"]=cursor
+    elif kind=="remotejobs":
+        params["offset"]=cursor or 0
+    elif kind=="lever":
+        params["skip"]=cursor or 0
+    elif kind=="wpjson":
+        params.update({"per_page":100,"page":state["page"]})
+    elif kind=="html" and cursor:
+        b,c=safe_url(task["base_url"]),safe_url(cursor)
+        if b.hostname!=c.hostname or b.path.rstrip("/")!=c.path.rstrip("/"):
+            raise StopScan("unexpected_listing_scope")
+        return cursor
+    return query_url(task["base_url"],params)
+
+
+def initial_state(plan):
+    return {"schema":"source-batch-checkpoint.v1","run_id":"vacature-"+datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ"),
+        "started_at":now(),"plan_sha256":plan["plan_sha256"],
+        "tasks":{t["task_id"]:{"status":"not_reached","page":1,"cursor":None,"page_keys":[],"pages":[],"candidates":[]} for t in plan["tasks"]}}
+
+
+def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_partial=False,retry_transient=False):
+    """Explicit synchronous caller, atomic per-page checkpoint, no automatic retries.
+
+    Plan is bound to the exact live connector observation by the caller.
+    Resume only an identical plan; read-only discoveries remain provisional.
+    """
+    if type(limit) is not int or not 1<=limit<=256 or type(workers) is not int or not 1<=workers<=4 or type(page_cap) is not int or not 1<=page_cap<=20:
+        raise ValueError("Invalid bounded batch parameters")
+    body={k:v for k,v in plan.items() if k!="plan_sha256"}
+    if digest(body)!=plan.get("plan_sha256"):
+        raise ValueError("Changed plan")
+    p=Path(path)
+    state=json.loads(p.read_text(encoding="utf-8")) if p.exists() else initial_state(plan)
+    if state.get("schema")!="source-batch-checkpoint.v1" or state.get("plan_sha256")!=plan["plan_sha256"] or set(state.get("tasks",{}))!={x["task_id"] for x in plan["tasks"]}:
+        raise ValueError("Checkpoint plan changed")
+    reader=reader or PublicReader()
+    if isinstance(reader,PublicReader):
+        # Preserve host-wide refusal across controller batches and restarts.
+        # A path-specific robots rule does not block unrelated allowed paths.
+        for task in plan["tasks"]:
+            previous=state["tasks"][task["task_id"]]
+            if previous.get("status")=="blocked" and previous.get("reason") in {"http_401","http_403","http_429","robots_unavailable_or_denied"}:
+                reader.denied_hosts[safe_url(task["base_url"]).hostname]=previous["reason"]
+    def ready(task):
+        item=state["tasks"][task["task_id"]]
+        return (item["status"] not in TERMINAL
+                or (resume_partial and item.get("reason")=="page_budget_reached_cursor_preserved"
+                    and item.get("cursor") is not None)
+                or (retry_transient and item["status"]=="unavailable"
+                    and item.get("reason") in RETRYABLE and item.get("retry_count",0)<1))
+    queue=[t for t in plan["tasks"] if ready(t)][:limit]
+    lock=threading.Lock()
+    def update(key,new):
+        with lock:
+            state["tasks"][key]=copy.deepcopy(new)
+            atomic_json(p,state)
+    def worker(task):
+        key=task["task_id"]
+        s=copy.deepcopy(state["tasks"][key])
+        if s["status"] in TERMINAL:
+            s.setdefault("attempt_history",[]).append({k:s.get(k) for k in ("status","reason","http_status","attempted_at","finished_at","cursor")})
+            if s["status"]=="unavailable":
+                s["retry_count"]=s.get("retry_count",0)+1
+        s["status"]="in_progress"
+        s.setdefault("started_at",now())
+        update(key,s)
+        try:
+            page_limit=len(s["pages"])+page_cap
+            while len(s["pages"])<page_limit:
+                url=task_url(task,s)
+                s["attempted_at"]=now()
+                meta,raw=reader.get(url)
+                obs=parse_page(task,url,raw,meta,s)
+                s["page_keys"].append(obs["page_key"])
+                if obs["next"] is not None:
+                    ck=digest(obs["next"])
+                    if ck in s.setdefault("cursor_keys",[]):
+                        raise StopScan("repeated_cursor","partial")
+                    s["cursor_keys"].append(ck)
+                s["pages"].append({"url":url,"checked_at":now(),"status":meta["status"],"body_sha256":hashlib.sha256(raw).hexdigest(),"response_date":meta.get("date"),"cache_age":meta.get("age"),"record_count":obs["records"],"listing_content":obs["listing"]})
+                s["candidates"].extend(obs["candidates"])
+                s["cursor"]=obs["next"]
+                if obs["complete"]:
+                    s["status"]="complete_query"
+                    s["reason"]="documented_end_of_query_or_tenant_listing"
+                elif obs["next"] is None:
+                    s["status"]="partial" if obs["listing"] else "page_only"
+                    s["reason"]="bounded_feed_or_unproven_listing_end" if obs["listing"] else "page_has_no_proven_job_listing"
+                else:
+                    s["page"]+=1
+                    if len(s["pages"])>=page_limit:
+                        s["status"]="partial"
+                        s["reason"]="page_budget_reached_cursor_preserved"
+                update(key,s)
+                if s["status"] in TERMINAL:
+                    break
+            if s["status"]=="in_progress":
+                s["status"]="partial"
+                s["reason"]="page_budget_reached_cursor_preserved"
+        except StopScan as e:
+            s["status"],s["reason"],s["http_status"]=e.status,e.reason,e.http_status
+        except ssl.SSLError:
+            s["status"],s["reason"]="unavailable","tls_failure"
+        except socket.gaierror as e:
+            s["status"],s["reason"]="unavailable",("dns_temporary_failure" if e.errno in {getattr(socket,"EAI_AGAIN",-3),11002} else "dns_unavailable")
+        except (TimeoutError,ConnectionResetError):
+            s["status"],s["reason"]="unavailable","timeout_or_reset"
+        except (OSError,http.client.HTTPException):
+            s["status"],s["reason"]="unavailable","transport_failure"
+        except (ValueError,ET.ParseError,RecursionError):
+            s["status"],s["reason"]="unavailable","invalid_provider_payload_or_pagination"
+        s["finished_at"]=now()
+        update(key,s)
+        return key,s["status"]
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        for key,status in executor.map(worker,queue):
+            print(json.dumps({"task_id":key,"status":status}),flush=True)
+    atomic_json(p,state)
+    return state
+
+
+def run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_partial=False,retry_transient=False):
+    # The private checkpoint has exactly one writer. An interrupted lock is
+    # deliberately not removed automatically; inspect ownership before recovery.
+    path=Path(path)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    lock_path=path.with_name(path.name+".lock")
+    fd=os.open(lock_path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+    try:
+        with os.fdopen(fd,"w",encoding="utf-8") as f:
+            f.write(str(os.getpid()))
+        return _run_batch(plan,path,reader=reader,limit=limit,workers=workers,page_cap=page_cap,resume_partial=resume_partial,retry_transient=retry_transient)
+    finally:
+        lock_path.unlink(missing_ok=True)
+
+
+def job_key(c):
+    # Exact known ATS role keys may unify aliases, but shared careers URLs
+    # must never collapse two different job titles at the same company.
+    url=c["url"]
+    patterns=[
+        ({"boards.greenhouse.io","job-boards.greenhouse.io","boards.eu.greenhouse.io","job-boards.eu.greenhouse.io"},r"^/([A-Za-z0-9_-]+)/jobs/([0-9]+)(?:/apply)?$","greenhouse"),
+        ({"jobs.lever.co","jobs.eu.lever.co"},r"^/([A-Za-z0-9_-]+)/([a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})(?:/apply)?$","lever"),
+        ({"apply.workable.com"},r"^/([A-Za-z0-9_-]+)/j/([A-Z0-9]+)(?:/apply)?$","workable"),
+        ({"jobs.ashbyhq.com"},r"^/([A-Za-z0-9_-]+)/([a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})(?:/application)?$","ashby"),
+        ({"join.com"},r"^/companies/([A-Za-z0-9_-]+)/([0-9]+)-[A-Za-z0-9-]+$","join"),
+    ]
+    for candidate_url in (url,c.get("apply_url_hint")):
+        if not candidate_url:
+            continue
+        u=safe_url(candidate_url)
+        path,host=u.path.rstrip("/"),u.hostname
+        for hosts,pattern,name in patterns:
+            match=re.fullmatch(pattern,path) if host in hosts else None
+            if match:
+                region="eu" if ".eu." in host else "global"
+                return (name,region,*match.groups())
+    return ("url_title",url,re.sub(r"\s+"," ",c["title"]).strip().casefold())
+
+
+def report(plan,state,*,target=7,web_queries=()):
+    if state["plan_sha256"]!=plan["plan_sha256"]:
+        raise ValueError("Report plan changed")
+    task_by_id={x["task_id"]:x for x in plan["tasks"]}
+    sources=[]
+    for row in plan["sources"]:
+        tasks=[state["tasks"][x] for x in row["task_ids"]]
+        pages=[p for s in tasks for p in s["pages"] if p["listing_content"]]
+        if pages:
+            # A generic ATS tenant subset and bounded/filtered board cannot
+            # prove all relevant postings across an entire provider.
+            complete=(row["source_type"]!="ats" and all(task_by_id[k]["scope"]=="tenant_listing" for k in row["task_ids"]) and all(s["status"]=="complete_query" for s in tasks))
+            sources.append({"source_id":row["source_id"],"status":"checked_content","checked_at":max(p["checked_at"] for p in pages),"listing_urls_checked":list(dict.fromkeys(p["url"] for p in pages)),"listing_pages_checked":len(pages),"content_evidence":f"Parsed {len(pages)} listing response(s); {sum(p['record_count'] for p in pages)} provider records, discovery only.","pagination_complete":complete,"next_cursors":[{"task_id":k,"cursor":state["tasks"][k].get("cursor"),"reason":state["tasks"][k].get("reason")} for k in row["task_ids"] if state["tasks"][k]["status"]!="complete_query"]})
+        else:
+            attempted=[s for s in tasks if s.get("attempted_at") or s.get("started_at")]
+            status="blocked" if attempted and all(s["status"]=="blocked" for s in attempted) else "unavailable" if attempted else "not_reached"
+            reasons=sorted(set(s.get("reason","unfinished") for s in attempted))
+            item={"source_id":row["source_id"],"status":status,"reason":"; ".join(reasons) or row.get("reason") or "batch_not_reached"}
+            if attempted:
+                item["checked_at"]=max(s.get("finished_at",s.get("started_at")) for s in attempted)
+            sources.append(item)
+    candidates={}
+    for s in state["tasks"].values():
+        for c in s["candidates"]:
+            # Only exact URLs or provider IDs; never merge distinct employer roles.
+            key=job_key(c)
+            if key in candidates:
+                candidates[key]["source_ids"]=sorted(set(candidates[key]["source_ids"]+c["source_ids"]))
+            else:
+                candidates[key]=copy.deepcopy(c)
+    visited=list(dict.fromkeys(p["url"] for s in state["tasks"].values() for p in s["pages"]))
+    return {"schema_version":"2.1","run_id":state["run_id"],"started_at":state["started_at"],"finished_at":now(),
+        "registry_snapshot_sha256":plan["registry_snapshot_sha256"],"config_snapshot_sha256":plan["config_snapshot_sha256"],
+        "active_source_ids":[x["source_id"] for x in sources],"sources":sources,"coverage_claim":"partial",
+        "target_count":target,"verified_count":0,"shortlist":[],"candidate_discovery":list(candidates.values()),
+        "discovery_stages":[{"provider":"exa","status":"not_reached","reason":"user_excluded_exa"},
+          {"provider":"chatgpt_web_browser","status":"blocked","started_at":state["started_at"],"finished_at":now(),"reason":"Direct public batches plus supplemental web discovery; full listing coverage not established","queries":list(web_queries),"visited_urls":visited},
+          {"provider":"google","status":"not_reached","reason":"user_excluded_google"}],
+        "source_counts":dict(Counter(s["status"] for s in sources)),"task_counts":dict(Counter(s["status"] for s in state["tasks"].values())),
+        "network_pages":sum(len(s["pages"]) for s in state["tasks"].values()),"register_writes":0,"external_submissions":0}
+
+
+def main(argv=None):
+    """Service-account CLI for an explicitly started private run.
+
+    The ChatGPT connector controller may instead call routes_for/run_batch
+    in a trusted invocation immediately after its own live authorized read.
+    There is intentionally no --snapshot live authorization option.
+    """
+    import argparse
+    from urllib.parse import quote
+    from .registry_filter import (
+        _service_account_token, _request_json, active_source_rows_from_values,
+        RegistrySourceError,
+    )
+    parser=argparse.ArgumentParser(description="On-demand read-only registered-source discovery")
+    parser.add_argument("--spreadsheet-id",required=True)
+    parser.add_argument("--out-dir",type=Path,required=True)
+    parser.add_argument("--batch-size",type=int,default=32)
+    parser.add_argument("--batches",type=int,default=1)
+    parser.add_argument("--page-cap",type=int,default=6)
+    parser.add_argument("--target",type=int,default=7)
+    parser.add_argument("--resume-partial",action="store_true")
+    parser.add_argument("--retry-transient",action="store_true")
+    args=parser.parse_args(argv)
+    if not 1<=args.batches<=20 or not 1<=args.target<=50:
+        parser.error("Invalid explicit run budget")
+    credentials=os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON","")
+    if not credentials:
+        raise RegistrySourceError("Current read-only Register access is required; no public sources queried")
+    token=_service_account_token(json.loads(credentials))
+    base="https://sheets.googleapis.com/v4/spreadsheets/"+quote(args.spreadsheet_id,safe="")
+    def values(name):
+        obj=_request_json(base+"/values/"+quote(name,safe="!"),token)
+        return obj.get("values",[])
+    rows=active_source_rows_from_values(values("Bronnen!A1:O2000"))
+    config_rows=values("Config!A1:D2000")
+    if not config_rows or config_rows[0][:2]!=["key","value"]:
+        raise RegistrySourceError("Invalid current Config schema")
+    relevant={"max_posting_age_days","min_monthly_salary_eur","target_role_families","allowed_listing_languages","vacancy_search_mode","vacancy_search_stop_when_target_verified"}
+    policy={}
+    for row in config_rows[1:]:
+        if row and row[0] in relevant:
+            if len(row)<2 or row[0] in policy:
+                raise RegistrySourceError("Invalid current Config entry")
+            policy[row[0]]=row[1]
+    if set(policy)!=relevant or policy["vacancy_search_stop_when_target_verified"]!="FALSE" or policy["vacancy_search_mode"]!="exhaustive_all_active_sources":
+        raise RegistrySourceError("Current exhaustive search Config required")
+    policy.update({"requested_language":"en","excluded_providers":["exa","google"],"target_count":args.target})
+    manifest=Path(__file__).resolve().parents[2]/"source-specs.deploy.json"
+    specs=json.loads(manifest.read_text(encoding="utf-8"))
+    plan=routes_for(rows,specs,policy)
+    args.out_dir.mkdir(parents=True,exist_ok=True)
+    atomic_json(args.out_dir/"route-plan.json",plan)
+    reader=PublicReader()
+    for _ in range(args.batches):
+        state=run_batch(plan,args.out_dir/"checkpoint.json",reader=reader,
+            limit=args.batch_size,page_cap=args.page_cap,resume_partial=args.resume_partial,
+            retry_transient=args.retry_transient)
+        rep=report(plan,state,target=args.target)
+        atomic_json(args.out_dir/"coverage_report.json",rep)
+        print(json.dumps({"source_counts":rep["source_counts"],"task_counts":rep["task_counts"],"candidate_count":len(rep["candidate_discovery"])}))
+    return 0 if rep["coverage_claim"]=="complete" else 2
+
+
+if __name__=="__main__":
+    raise SystemExit(main())
