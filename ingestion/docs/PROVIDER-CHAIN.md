@@ -83,8 +83,10 @@ SearXNG retains result URLs separately from actually visited URLs, including
 bounded partial upstream results. Decoded structured credential keys (including
 OAuth, API-key and signed-URL aliases) are rejected before requests. Public-feed
 job links must match one shared registered-provider host contract; historical
-imports recheck that attribution and any provider-supported apply hint. Generic filter/search
-and dotted pagination links are not source-bound vacancy candidates. The query
+imports recheck that attribution by registered source ID, including serialized
+chain reports, and any provider-supported apply hint. Nested credential keys
+are rejected; generic filter/search and structured job-category or pagination
+links are not source-bound vacancy candidates. The query
 parser is field-bounded and strictly decodes keys, following Python
 [parse_qsl guidance](https://docs.python.org/3/library/urllib.parse.html#urllib.parse.parse_qsl)
 and the [OAuth 2.0 Security BCP](https://www.rfc-editor.org/rfc/rfc9700.html)

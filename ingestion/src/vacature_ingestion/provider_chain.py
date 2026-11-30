@@ -78,23 +78,31 @@ def _candidate(raw, provider, active, *, historical=False):
     raw_provider = raw.get("provider")
     if raw_provider is not None and not isinstance(raw_provider, str):
         return None
-    feed_source = PUBLIC_FEED_PROVIDER_IDS.get(raw_provider)
     apply_hint = _public_url(raw.get("apply_url_hint"))
-    if feed_source:
-        if feed_source not in ids or urlsplit(url).hostname not in PUBLIC_JOB_HOSTS[feed_source]:
-            return None
-        if raw.get("provider") == "workingnomads":
-            try:
-                original = urlsplit(raw.get("url", ""))
-            except ValueError:
-                return None
-            if (original.query or original.fragment
-                    or not re.fullmatch(r"/job/go/[0-9]+/?", original.path)):
-                return None
-        apply_hint = None if raw.get("provider") == "workingnomads" else url
-    # Search hits cannot claim registered-source listing coverage.
+    # External search hints never carry registered source attribution.
     if provider in EXTERNAL or provider == "searxng":
         ids = []
+    else:
+        feed_source = PUBLIC_FEED_PROVIDER_IDS.get(raw_provider)
+        if feed_source and feed_source not in ids:
+            return None
+        # Serialized chain reports carry source_ids and providers, not the
+        # original parser's singular provider field. Revalidate every pinned
+        # source ID before admitting historical or current direct evidence.
+        for sid in set(ids) & PUBLIC_JOB_HOSTS.keys():
+            if urlsplit(url).hostname not in PUBLIC_JOB_HOSTS[sid]:
+                return None
+            if sid == "working-nomads":
+                try:
+                    original = urlsplit(raw.get("url", ""))
+                    if (original.port is not None or original.query or original.fragment
+                            or not re.fullmatch(r"/job/go/[0-9]+/?", original.path)):
+                        return None
+                except ValueError:
+                    return None
+                apply_hint = None
+            else:
+                apply_hint = url
     return {"title": title, "url": url, "employer": textval(raw.get("employer"), 180),
             "source_ids": ids, "providers": [provider],
             "apply_url_hint": apply_hint,

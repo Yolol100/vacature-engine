@@ -74,6 +74,18 @@ class SourceBatchTests(unittest.TestCase):
                 reader.get("https://example.com/jobs?%74oken=secret")
             raw.assert_not_called()
 
+    def test_nested_credentials_never_reach_public_reader(self):
+        reader=PublicReader()
+        for query in ("params%5Bclient_secret%5D=synthetic",
+                      "params%5BapiKey%5D=synthetic",
+                      "params%5Bapi%5D%5Bkey%5D=synthetic",
+                      "request[oauth][refresh_token]=synthetic"):
+            with self.subTest(query=query),patch.object(reader,"_raw") as raw:
+                with self.assertRaises(StopScan):
+                    reader.get("https://example.com/jobs?"+query)
+                raw.assert_not_called()
+        safe_url("https://example.com/jobs?job[id]=123&filter[category]=wordpress")
+
     def test_query_navigation_is_not_source_bound_job_evidence(self):
         p=plan_for(row("site","https://example.com/jobs"))
         t=p["tasks"][0]; s=initial_state(p)["tasks"][t["task_id"]]
@@ -89,6 +101,10 @@ class SourceBatchTests(unittest.TestCase):
         <a href="/jobs?search.term=developer">WordPress Developer</a>
         <a href="/jobs?sort.by=recent">WordPress Engineer</a>
         <a href="/jobs?filter%2Eworkplace=remote">WordPress Developer</a>
+        <a href="/jobs?job_category=wordpress">WordPress Developer</a>
+        <a href="/jobs?job-category=wordpress">WordPress Engineer</a>
+        <a href="/jobs?jobCategory.parent=wordpress">WordPress Developer</a>
+        <a href="/jobs?params%5Bfilter%5D%5Bcategory%5D=wordpress">WordPress Engineer</a>
         <a href="/jobs?job_id=123">WordPress Developer</a>
         <a href="/jobs/456?ref=careers">WordPress Engineer</a>"""
         a=parse_page(t,task_url(t,s),raw,{},s)

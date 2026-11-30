@@ -72,6 +72,40 @@ class ChainTests(unittest.TestCase):
                  "verification_status":"discovery_only"}
             self.assertIsNone(_candidate(raw,"local_index",active,historical=True))
 
+    def test_historical_serialized_chain_records_revalidate_source_ids(self):
+        active={"arbeitnow-api","remotejobs-org","remote-landers-api","working-nomads","site"}
+        cases=(
+            ("arbeitnow-api","https://www.arbeitnow.com/jobs/1"),
+            ("remotejobs-org","https://remotejobs.org/jobs/2"),
+            ("remote-landers-api","https://remotelanders.com/jobs/3"),
+            ("working-nomads","https://www.workingnomads.com/job/go/123/"),
+        )
+        with tempfile.TemporaryDirectory() as td:
+            for sid,url in cases:
+                with self.subTest(source_id=sid):
+                    valid=hit(url,source_ids=[sid],providers=["direct_sources"],
+                              verification_status="discovery_only")
+                    bad={**valid,"url":"https://evil.example/jobs/999",
+                         "apply_url_hint":url}
+                    p=Path(td)/"old.json"
+                    p.write_text(json.dumps({"candidate_discovery":[valid,bad]}))
+                    indexed=_local_index([p],active)
+                    self.assertEqual(len(indexed),1)
+                    self.assertEqual(indexed[0]["url"],url)
+                    self.assertEqual(indexed[0]["source_ids"],[sid])
+                    self.assertEqual(indexed[0]["apply_url_hint"],
+                                     None if sid=="working-nomads" else url)
+        for url in ("https://www.workingnomads.com:443/job/go/123/",
+                    "https://www.workingnomads.com/job/go/123/?utm_source=feed",
+                    "https://www.workingnomads.com/job/go/123/#fragment"):
+            raw=hit(url,source_ids=["working-nomads"],providers=["direct_sources"],
+                    verification_status="discovery_only")
+            self.assertIsNone(_candidate(raw,"local_index",active,historical=True))
+        mixed=hit("https://remotejobs.org/jobs/2",
+                  source_ids=["remotejobs-org","arbeitnow-api"],
+                  providers=["direct_sources"],verification_status="discovery_only")
+        self.assertIsNone(_candidate(mixed,"local_index",active,historical=True))
+
     def test_public_url_rejects_oauth_credential_aliases(self):
         for key in ("client_secret","refresh_token","authorization","oauth_token",
                     "X-Amz-Credential","apiKey","clientSecret","AWSAccessKeyId",

@@ -88,17 +88,21 @@ _NAVIGATION_QUERY_ROOTS = {
 
 
 def query_keys(query):
-    # Decode URL-form fields and normalize structured parameter roots. Keep
-    # values untouched; PHP-style bracket/dot/space/camel keys cannot hide data.
+    # Decode URL-form fields and inspect each bracket component as well as
+    # the complete normalized key. Never inspect or rewrite parameter values.
     fields = parse_qsl(query.replace(";", "&"), keep_blank_values=True,
                        max_num_fields=100, errors="strict")
     if any(any(ord(c)<32 or ord(c)==127 for c in k) for k,_ in fields):
         raise ValueError("Invalid query key")
     keys=set()
     for raw,_ in fields:
-        root=raw.partition("[")[0].strip()
-        root=re.sub(r"([a-z0-9])([A-Z])",r"\1_\2",root)
-        keys.add(re.sub(r"[^A-Za-z0-9]+","_",root).strip("_").casefold())
+        # Individual bracket components catch nested credentials, while the
+        # complete key also catches split aliases such as api[key].
+        for component in [raw, *re.split(r"[\[\]]+",raw)]:
+            component=re.sub(r"([a-z0-9])([A-Z])",r"\1_\2",component.strip())
+            normalized=re.sub(r"[^A-Za-z0-9]+","_",component).strip("_").casefold()
+            if normalized:
+                keys.add(normalized)
     return keys
 
 
@@ -118,7 +122,8 @@ def credential_query_key(key):
 
 
 def navigation_query_key(key):
-    return key.split("_",1)[0] in _NAVIGATION_QUERY_ROOTS
+    return (key.split("_",1)[0] in _NAVIGATION_QUERY_ROOTS
+            or key == "job_category" or key.startswith("job_category_"))
 
 
 def safe_url(value):
