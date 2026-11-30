@@ -73,6 +73,8 @@ function reviewReceipt({role,approvalBatchSha256,attempt,expectedRecipient,allow
   sender_authentication_required:true,original_connector_read_required:true,register_write_allowed:false};
 }
 function confirmReceipt({review,attestation,trustPublicKey,mode}){
+ // A review build cannot attest production receipts using a caller-supplied key.
+ if(mode==='production')fail('PRODUCTION_RECEIPT_DISABLED');
  if(!review||review.status!=='receipt_candidate'||review.register_write_allowed!==false||!sha(review.message_sha256)||
    !sha(review.package_sha256)||!sha(review.role_sha256)||!sha(review.attempt_payload_sha256)||!sha(review.batch_sha256)||!['synthetic_fixture','production'].includes(mode))fail('MAIL_REVIEW_NOT_READY');
  const key=crypto.createPublicKey(trustPublicKey);
