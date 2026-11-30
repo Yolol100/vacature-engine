@@ -3,7 +3,8 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
-from .registry_filter import required_registry_ids
+from .registry_filter import filter_source_specs, required_registry_ids
+from .source_contract import RETIRED_SOURCE_IDS
 
 _WEB_DISCOVERY_TYPES = {
     "ats",
@@ -27,14 +28,8 @@ def _clean(value: Any) -> str:
 
 
 def _adapter_registry_ids(specs: list[dict[str, Any]], active_ids: set[str]) -> set[str]:
-    supported: set[str] = set()
-    for spec in specs:
-        if not isinstance(spec, dict):
-            continue
-        required = required_registry_ids(spec)
-        if required and required.issubset(active_ids):
-            supported.update(required)
-    return supported
+    accepted, _ = filter_source_specs(specs, active_ids)
+    return {sid for spec in accepted for sid in required_registry_ids(spec)}
 
 
 def build_source_coverage(
@@ -50,7 +45,10 @@ def build_source_coverage(
         source_id = _clean(row.get("source_id"))
         source_type = _clean(row.get("source_type"))
         base_url = _clean(row.get("base_url"))
-        if source_id in adapter_ids:
+        if source_id in RETIRED_SOURCE_IDS:
+            mode = "retired_provider"
+            reason = "retired from the search chain; history retained"
+        elif source_id in adapter_ids:
             mode = "on_demand_adapter"
             reason = "active source has an optional public adapter for an explicit on-demand run"
         elif source_type in _MAILBOX_TYPES:

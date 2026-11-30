@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 _INACTIVE = {"retired", "consolidated"}
 _NOT_VACANCY = {"application_evidence"}
-_RETIRED_PROVIDER_IDS = {"google-jobs", "serpapi", "searxng"}
+from vacature_ingestion.source_contract import RETIRED_SOURCE_IDS, RETIRED_ADAPTERS
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z", re.I)
 _UNSAFE_SUFFIXES = (".local", ".internal", ".localhost", ".test", ".invalid")
 
@@ -62,7 +62,7 @@ def build_source_coverage(
         if not isinstance(spec, dict):
             raise ValueError("Malformed deploy specification")
         adapter = spec.get("adapter")
-        if not adapter or adapter in {"serpapi_google"}:
+        if not adapter or adapter in RETIRED_ADAPTERS:
             continue
         sid = str(spec.get("source_id") or "").strip()
         if not sid:
@@ -78,7 +78,7 @@ def build_source_coverage(
             if any(not isinstance(x, str) or not x.strip() for x in extra):
                 raise ValueError("Malformed employer source IDs")
             required.update(x.strip() for x in extra)
-        if required.issubset(active_ids):
+        if required.issubset(active_ids) and not required & RETIRED_SOURCE_IDS:
             adapter_ids.update(required)
 
     seen: set[str] = set()
@@ -103,7 +103,7 @@ def build_source_coverage(
             item.update(coverage_route="excluded_unrecognized_status", execution="excluded")
         elif kind in _NOT_VACANCY:
             item.update(coverage_route="non_vacancy_evidence", execution="not_applicable")
-        elif sid in _RETIRED_PROVIDER_IDS:
+        elif sid in RETIRED_SOURCE_IDS:
             item.update(coverage_route="retired_provider", execution="not_reached_retired_by_user")
         elif sid in adapter_ids:
             item["coverage_route"] = "public_adapter"

@@ -11,6 +11,9 @@ from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 
+from .source_contract import RETIRED_ADAPTERS, RETIRED_SOURCE_IDS
+
+
 SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 
@@ -168,6 +171,13 @@ def filter_source_specs(
             })
             continue
         required = required_registry_ids(spec)
+        if required & RETIRED_SOURCE_IDS or spec.get("adapter") in RETIRED_ADAPTERS:
+            blocked.append({
+                "source_instance": f"{source_id}:{spec.get('account')}",
+                "missing_active_registry_ids": [],
+                "reason": "retired_provider",
+            })
+            continue
         missing = sorted(required - active_source_ids)
         if missing:
             blocked.append({

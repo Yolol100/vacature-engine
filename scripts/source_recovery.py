@@ -11,6 +11,8 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
+from vacature_ingestion.source_contract import RETIRED_SOURCE_IDS
+
 _HOST_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z", re.I)
 _ACCESS_LIMITS = {"blocked_or_login_required", "rate_limited", "unsafe_or_unresolvable_url"}
 
@@ -78,7 +80,8 @@ def build_source_recovery_handoff(
     unresolved = []
     excluded_non_vacancy = 0
     for source_id, row in by_id.items():
-        if str(row.get("status") or "").casefold() != "active":
+        if (str(row.get("status") or "").casefold() != "active"
+                or source_id in RETIRED_SOURCE_IDS):
             continue
         if str(row.get("source_type") or "").casefold() == "application_evidence":
             excluded_non_vacancy += 1
@@ -88,8 +91,6 @@ def build_source_recovery_handoff(
             missing_coverage_ids.append(source_id)
             entry = {"source_id": source_id, "execution": "not_attempted"}
         state = str(entry.get("execution") or entry.get("status") or "not_attempted")
-        if entry.get("coverage_route") == "retired_provider" or state == "not_reached_retired_by_user":
-            continue
         # An independently reviewed content check is complete only if the
         # exact listing, timestamp, substantive observation and pagination
         # completeness are all explicitly recorded. A successful HTTP/ATS
@@ -111,7 +112,7 @@ def build_source_recovery_handoff(
             route = "targeted_listing_or_official_ats_then_public_search"
         queries = ([
             f"site:{domain} (WordPress OR WooCommerce OR Elementor) remote",
-            f"site:{domain} (Shopify OR ecommerce OR webdesign OR frontend) remote",
+            f"site:{domain} (ACF OR Gutenberg OR WordPress plugin OR WordPress theme) remote",
         ] if domain else [])
         priority = (0 if state == "public_job_links_discovered_unverified" else
                     1 if state in {"public_landing_probe_failed", "public_landing_reachable_listing_unverified"}

@@ -1,4 +1,7 @@
-"""Shared stdlib-only public feed source identity and URL contracts."""
+"""Shared source identity and execution policy."""
+
+RETIRED_SOURCE_IDS = frozenset({"google-jobs", "serpapi", "searxng"})
+RETIRED_ADAPTERS = ("serpapi_google",)
 
 PUBLIC_JOB_HOSTS = {
     "arbeitnow-api": frozenset({"www.arbeitnow.com", "arbeitnow.com", "www.arbeitnow.co.uk"}),

@@ -60,6 +60,17 @@ class DeepSearchHandoffTests(unittest.TestCase):
                          [i["source_id"] for i in x["next_source_queue"]])
         self.assertFalse(x["chatgpt_web_fallback_required"])
 
+    def test_retired_providers_never_enter_deep_search_queue(self):
+        x = audit_deep_coverage(
+            [source("company-one"), source("google-jobs"), source("searxng")],
+            [complete("company-one"), complete("google-jobs")], verified_count=0)
+        self.assertEqual(x["searchable_active"], 1)
+        self.assertEqual(x["retired_provider_source_ids"], ["google-jobs","searxng"])
+        self.assertEqual(x["next_source_queue"], [])
+        self.assertEqual(x["listing_scanned_completely"], 1)
+        self.assertFalse(x["all_registered_attempted"])
+        self.assertTrue(x["all_searchable_attempted"])
+
     def test_incomplete_listing_not_a_success(self):
         l = complete("example")
         l["pagination_complete"] = False

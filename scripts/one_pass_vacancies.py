@@ -22,6 +22,7 @@ from vacature_engine.observations import canonicalize_observations, is_role_spec
 from vacature_engine.simple import VacancyPolicy, policy_from_config
 from vacature_ingestion.url_safety import safe_candidate_url as _safe_candidate_url
 from vacature_ingestion.models import SourceSpec
+from vacature_ingestion.source_contract import RETIRED_ADAPTERS, RETIRED_SOURCE_IDS
 from vacature_ingestion.ats_resolver import resolve_ats_url
 from vacature_ingestion.registry_filter import (
     _request_json, _service_account_token, active_source_rows_from_values,
@@ -46,13 +47,13 @@ if __package__:
     from .source_coverage import build_source_coverage, complete_source_coverage
     from .source_health_handoff import source_health_handoff
     from .specialist_handoff import public_specialist_handoff
-    from .exhaustive_source_scan import probe_unadapted_active_sources, scan_unadapted_public_job_links
+    from .exhaustive_source_scan import scan_unadapted_public_job_links
 else:
     from source_recovery import build_source_recovery_handoff
     from source_coverage import build_source_coverage, complete_source_coverage
     from source_health_handoff import source_health_handoff
     from specialist_handoff import public_specialist_handoff
-    from exhaustive_source_scan import probe_unadapted_active_sources, scan_unadapted_public_job_links
+    from exhaustive_source_scan import scan_unadapted_public_job_links
 
 
 REGISTER_ID = "1Owg3s5ZzPuCYTucp6ArgUNoWijKDr2TwvgbAUsJWdz0"
@@ -196,8 +197,6 @@ def select_free_specs(raw: list[dict[str, Any]], tables: dict[str, list[dict[str
             instance_order.setdefault(f"{item['source_id']}:{item['account']}", i)
     unique: dict[str, dict[str, Any]] = {}
     for item in approved:
-        if item.get("adapter") == "serpapi_google":
-            continue
         if item.get("source_type") not in _ATS | _FREE_DISCOVERY:
             continue
         spec = SourceSpec.from_dict(item)
@@ -317,7 +316,8 @@ def run_free_discovery_batches(runner: IngestionRunner,
     if (len(planned) > (300 if exhaustive else 20)
             or any(len(batch) > 8 for batch in batches)):
         raise ValueError("Free source plan exceeds the bounded run budget")
-    if any(spec.adapter == "serpapi_google" or spec.source_type not in _ATS | _FREE_DISCOVERY
+    if any(spec.adapter in RETIRED_ADAPTERS or spec.source_id in RETIRED_SOURCE_IDS
+           or spec.source_type not in _ATS | _FREE_DISCOVERY
            for batch in batches for spec in batch):
         raise ValueError("Free source plan contains a non-public discovery route")
 
@@ -634,8 +634,7 @@ def _review_sort_key(row: dict[str, Any], tables: dict[str, list[dict[str, str]]
     config = {r.get("key"): r.get("value", "") for r in tables["Config"]}
     order = [value.strip() for value in
              config.get("direct_discovery_order", "").split(",")]
-    source_kind = ("google" if row.get("source_id") == "google-jobs"
-                   else row.get("source_type"))
+    source_kind = row.get("source_type")
     priority = next((r.get("priority", "").casefold() for r in tables["Bronnen"]
                      if r.get("source_id") == row.get("source_id")
                      and r.get("status", "").casefold() == "active"), "")

@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from vacature_ingestion.source_contract import RETIRED_SOURCE_IDS
+
 _STATES = {"checked_content", "unavailable", "blocked", "not_reached"}
 _RANK = {"high": 0, "medium": 1, "low": 2}
 
@@ -42,7 +44,7 @@ def audit_deep_coverage(
 ) -> dict:
     """Audit actual listing/pagination evidence; never infer it from homepages.
 
-    An adapted source, successful HTTP call, index hit or completed Google query
+    An adapted source, successful HTTP call or search-index hit
     is NOT proof that the source's relevant vacancy listings were exhausted.
     """
     if not isinstance(active_sources, list) or not active_sources:
@@ -84,7 +86,11 @@ def audit_deep_coverage(
     counts = {"fully_scanned": 0, "incomplete_listing": 0,
               "unavailable": 0, "blocked": 0, "not_reached": 0}
     attempted = 0
+    retired = sorted(RETIRED_SOURCE_IDS.intersection(sources))
+    searchable = len(sources) - len(retired)
     for sid, source in sources.items():
+        if sid in RETIRED_SOURCE_IDS:
+            continue
         item = proof.get(sid, {})
         status = item.get("status", "not_reached")
         if status != "not_reached":
@@ -128,11 +134,14 @@ def audit_deep_coverage(
     return {
         "schema_version": "1.0",
         "registered_active": len(sources),
+        "searchable_active": searchable,
+        "retired_provider_source_ids": retired,
+        "all_searchable_attempted": bool(searchable) and attempted == searchable,
         "attempted_sources": attempted,
         "all_registered_attempted": attempted == len(sources),
         "listing_scanned_completely": counts["fully_scanned"],
         "source_status_counts": counts,
-        "coverage_claim": "complete" if not queue else "partial",
+        "coverage_claim": "complete" if searchable and not queue else "partial",
         "verified_count": verified_count,
         "target_count": target_count,
         "exa_fallback_status": ("attempted" if exa_attempted else

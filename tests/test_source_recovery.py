@@ -34,6 +34,13 @@ class RecoveryTests(unittest.TestCase):
                          "verify_listing_pagination_and_exact_official_roles")
         self.assertEqual(by_id["active-a"]["status"], "followup_not_executed")
 
+    def test_retired_source_excluded_even_if_coverage_record_missing(self):
+        rows = [{"source_id":sid,"status":"active","base_url":"https://example.org/jobs"}
+                for sid in ("google-jobs","serpapi","searxng")]
+        report = build_source_recovery_handoff(rows, {"sources":[]}, [])
+        self.assertEqual(report["queued_source_ids"], [])
+        self.assertEqual(report["missing_coverage_source_ids"], [])
+
     def test_retired_provider_is_not_queued_or_recovered(self):
         report = build_source_recovery_handoff(
             [{"source_id":"google-jobs","status":"active",
