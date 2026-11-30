@@ -66,10 +66,17 @@ SerpApi retains successfully returned pages on a later provider error; the
 result remains incomplete and the provider is not retried.
 
 RemoteJobs is capped at two pages (at most 100 records) per query, independent
-of the controller batch budget. With page_cap=1, the first page remains
-resumable once so the second permitted page can be fetched; after page two the
-provider cap is terminal. A legacy checkpoint with a RemoteJobs cursor but no
-pinned first-page total is terminalized as unavailable and is never resumed.
+of the controller batch budget. Each response is capped at its requested
+50-record page size, the first-page total is pinned, and record IDs must remain
+unique across both pages. With page_cap=1, the first page remains resumable
+once so the second permitted page can be fetched; after page two the provider
+cap is terminal. A legacy one-page checkpoint with a pinned total but no saved
+record-ID ledger is re-read once within the selected task's request budget
+and resumed only when its body hash, page key, record count, cursor and total
+exactly match the saved page. A one-request batch may therefore need a separate
+migration batch. Missing totals,
+changed pages, or unverifiable legacy checkpoints are terminalized without
+continuing the query.
 SearXNG is not installed or started by this repository. See the
 [search API](https://docs.searxng.org/dev/search_api.html).
 Use --historical-report PRIVATE_PUBLIC_DISCOVERY_REPORT.json to derive an

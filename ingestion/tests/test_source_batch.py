@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import json
 import ssl
 import tempfile
@@ -527,6 +528,7 @@ class TenantBatchFollowupTests(unittest.TestCase):
             state=initial_state(p)
             item=state["tasks"][task["task_id"]]
             item.update(status="partial",page=2,cursor=1,
+                        reason="page_budget_reached_cursor_preserved",
                         pages=[{"url":task_url(task,{"cursor":None}),"record_count":50}])
             for key,other in state["tasks"].items():
                 if key != task["task_id"]:
@@ -540,5 +542,140 @@ class TenantBatchFollowupTests(unittest.TestCase):
             self.assertEqual(item["status"],"unavailable")
             self.assertEqual(item["reason"],"legacy_remotejobs_checkpoint_missing_total")
             self.assertEqual(item["cursor"],1)
+
+
+    def test_remotejobs_legacy_one_page_checkpoint_is_hash_migrated_before_resume(self):
+        p=plan_for(row("remotejobs-org","https://remotejobs.org/api/v1/jobs","discovery_api","public_api"))
+        task=next(t for t in p["tasks"] if t["kind"]=="remotejobs")
+        first=task_url(task,{"cursor":None})
+        second=task_url(task,{"cursor":1})
+        first_raw=encoded({"data":[{"id":"1","title":"WordPress Developer",
+            "url":"https://remotejobs.org/jobs/1"}],
+            "pagination":{"has_more":True,"offset":0,"total":2}})
+        second_raw=encoded({"data":[{"id":"2","title":"WooCommerce Developer",
+            "url":"https://remotejobs.org/jobs/2"}],
+            "pagination":{"has_more":False,"offset":1,"total":2}})
+        first_state=initial_state(p)["tasks"][task["task_id"]]
+        first_page=parse_page(task,first,first_raw,{},first_state)
+        with tempfile.TemporaryDirectory() as td:
+            path=Path(td)/"state.json"
+            state=initial_state(p)
+            item=state["tasks"][task["task_id"]]
+            item.update(status="partial",page=2,cursor=1,remotejobs_total=2,
+                pages=[{"url":first,"body_sha256":hashlib.sha256(first_raw).hexdigest(),
+                        "record_count":1,"listing_content":True}],
+                page_keys=[first_page["page_key"]],
+                reason="provider_page_cap_reached_cursor_preserved")
+            for key,other in state["tasks"].items():
+                if key != task["task_id"]:
+                    other["status"]="complete_query"
+            path.write_text(json.dumps(state),encoding="utf-8")
+            reader=FixtureReader({first:first_raw,second:second_raw})
+            migrated=run_batch(p,path,reader=reader,limit=1,workers=1,
+                               page_cap=1,resume_partial=True)
+            item=migrated["tasks"][task["task_id"]]
+            self.assertEqual(reader.urls,[first])
+            self.assertEqual(item["status"],"partial")
+            self.assertEqual(item["remotejobs_ids"],["1"])
+            self.assertEqual(item["remotejobs_migration"]["status"],"validated")
+            resumed=run_batch(p,path,reader=reader,limit=1,workers=1,
+                              page_cap=1,resume_partial=True)
+            item=resumed["tasks"][task["task_id"]]
+            self.assertEqual(reader.urls,[first,second])
+            self.assertEqual(item["status"],"complete_query")
+            self.assertEqual(item["remotejobs_ids"],["1","2"])
+            self.assertEqual(len(item["pages"]),2)
+
+    def test_remotejobs_rejects_page_above_requested_limit(self):
+        p=plan_for(row("remotejobs-org","https://remotejobs.org/api/v1/jobs","discovery_api","public_api"))
+        task=next(t for t in p["tasks"] if t["kind"]=="remotejobs")
+        state=initial_state(p)["tasks"][task["task_id"]]
+        records=[{"id":str(i),"title":"WordPress Developer",
+                  "url":f"https://remotejobs.org/jobs/{i}"} for i in range(51)]
+        payload={"data":records,"pagination":{"has_more":False,"offset":0,"total":51}}
+        with self.assertRaisesRegex(ValueError,"remotejobs_page_limit"):
+            parse_page(task,task_url(task,state),encoded(payload),{},state)
+
+    def test_remotejobs_rejects_duplicate_ids_across_pages(self):
+        p=plan_for(row("remotejobs-org","https://remotejobs.org/api/v1/jobs","discovery_api","public_api"))
+        task=next(t for t in p["tasks"] if t["kind"]=="remotejobs")
+        first=task_url(task,{"cursor":None})
+        second=task_url(task,{"cursor":2})
+        reader=FixtureReader({
+            first:{"data":[
+                {"id":"1","title":"WordPress Developer","url":"https://remotejobs.org/jobs/1"},
+                {"id":"2","title":"WooCommerce Developer","url":"https://remotejobs.org/jobs/2"}],
+                "pagination":{"has_more":True,"offset":0,"total":4}},
+            second:{"data":[
+                {"id":"2","title":"WooCommerce Developer","url":"https://remotejobs.org/jobs/2"},
+                {"id":"3","title":"WordPress Developer","url":"https://remotejobs.org/jobs/3"}],
+                "pagination":{"has_more":False,"offset":2,"total":4}},
+        })
+        with tempfile.TemporaryDirectory() as td:
+            state=run_batch(p,Path(td)/"state.json",reader=reader,limit=1,workers=1,page_cap=2)
+            item=state["tasks"][task["task_id"]]
+            self.assertEqual(reader.urls,[first,second])
+            self.assertEqual(item["status"],"unavailable")
+            self.assertEqual(item["reason"],"invalid_provider_payload_or_pagination")
+            self.assertEqual(item["remotejobs_ids"],["1","2"])
+            self.assertEqual(len(item["pages"]),1)
+
+    def test_remotejobs_legacy_checkpoint_changed_page_is_not_resumed(self):
+        p=plan_for(row("remotejobs-org","https://remotejobs.org/api/v1/jobs","discovery_api","public_api"))
+        task=next(t for t in p["tasks"] if t["kind"]=="remotejobs")
+        first=task_url(task,{"cursor":None})
+        second=task_url(task,{"cursor":1})
+        saved_raw=encoded({"data":[{"id":"1","title":"WordPress Developer",
+            "url":"https://remotejobs.org/jobs/1"}],
+            "pagination":{"has_more":True,"offset":0,"total":2}})
+        changed_raw=encoded({"data":[{"id":"9","title":"WordPress Developer",
+            "url":"https://remotejobs.org/jobs/9"}],
+            "pagination":{"has_more":True,"offset":0,"total":2}})
+        saved=parse_page(task,first,saved_raw,{},initial_state(p)["tasks"][task["task_id"]])
+        with tempfile.TemporaryDirectory() as td:
+            path=Path(td)/"state.json"
+            state=initial_state(p)
+            item=state["tasks"][task["task_id"]]
+            item.update(status="partial",page=2,cursor=1,remotejobs_total=2,
+                pages=[{"url":first,"body_sha256":hashlib.sha256(saved_raw).hexdigest(),
+                        "record_count":1,"listing_content":True}],
+                page_keys=[saved["page_key"]],reason="provider_page_cap_reached_cursor_preserved")
+            for key,other in state["tasks"].items():
+                if key != task["task_id"]:
+                    other["status"]="complete_query"
+            path.write_text(json.dumps(state),encoding="utf-8")
+            reader=FixtureReader({first:changed_raw,second:encoded({"data":[{"id":"2"}],
+                "pagination":{"has_more":False,"offset":1,"total":2}})})
+            resumed=run_batch(p,path,reader=reader,limit=1,workers=1,
+                              page_cap=1,resume_partial=True)
+            item=resumed["tasks"][task["task_id"]]
+            self.assertEqual(reader.urls,[first])
+            self.assertEqual(item["status"],"unavailable")
+            self.assertEqual(item["reason"],"legacy_remotejobs_checkpoint_unverifiable")
+            self.assertEqual(item["cursor"],1)
+
+    def test_arbeitnow_malformed_links_do_not_abort_batch(self):
+        p=plan_for(row("arbeitnow-api","https://www.arbeitnow.com/api/job-board-api","discovery_api","public_api"),
+                   row("site","https://example.com/jobs"))
+        tasks={t["kind"]:t for t in p["tasks"]}
+        arbeitnow=tasks["arbeitnow"]
+        html=tasks["html"]
+        state=initial_state(p)
+        arbeitnow_url=task_url(arbeitnow,state["tasks"][arbeitnow["task_id"]])
+        html_url=task_url(html,state["tasks"][html["task_id"]])
+        reader=FixtureReader({
+            arbeitnow_url:{"data":[],"links":"malformed"},
+            html_url:b'<a href="/jobs/1">WordPress Developer</a>'
+        })
+        with tempfile.TemporaryDirectory() as td:
+            out=run_batch(p,Path(td)/"state.json",reader=reader,limit=2,workers=1)
+            bad=out["tasks"][arbeitnow["task_id"]]
+            good=out["tasks"][html["task_id"]]
+            self.assertEqual(set(reader.urls),{arbeitnow_url,html_url})
+            self.assertEqual(bad["status"],"unavailable")
+            self.assertEqual(bad["reason"],"invalid_provider_payload_or_pagination")
+            self.assertEqual(bad["pages"],[])
+            self.assertEqual(good["status"],"partial")
+            self.assertEqual(len(good["pages"]),1)
 
 if __name__=="__main__":unittest.main()

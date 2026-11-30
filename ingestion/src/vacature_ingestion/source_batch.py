@@ -578,6 +578,7 @@ def candidate(record,task):
 def parse_page(task,url,raw,meta,state):
     kind=task["kind"]
     records=[]
+    remotejobs_ids=[]
     next_cursor=None
     complete=False
     listing=True
@@ -707,6 +708,26 @@ def parse_page(task,url,raw,meta,state):
                 complete=cursor is None
                 next_cursor=cursor
             elif kind=="remotejobs":
+                requested_limit=task.get("params",{}).get("limit")
+                if (type(requested_limit) is not int or not 1<=requested_limit<=50
+                        or len(records)>requested_limit):
+                    raise ValueError("remotejobs_page_limit")
+                prior_ids=state.get("remotejobs_ids",[])
+                if (not isinstance(prior_ids,list)
+                        or any(not isinstance(value,str) or not value for value in prior_ids)
+                        or len(prior_ids)!=len(set(prior_ids))):
+                    raise ValueError("remotejobs_checkpoint_ids")
+                for row in records:
+                    if not isinstance(row,dict):
+                        raise ValueError("invalid_record_shape")
+                    record_id=row.get("id")
+                    if (isinstance(record_id,bool) or not isinstance(record_id,(str,int))
+                            or not str(record_id).strip()):
+                        raise ValueError("remotejobs_record_id")
+                    record_id=str(record_id)
+                    if record_id in prior_ids or record_id in remotejobs_ids:
+                        raise ValueError("repeated_remotejobs_job_id")
+                    remotejobs_ids.append(record_id)
                 pg=data.get("pagination")
                 if not isinstance(pg,dict) or type(pg.get("has_more")) is not bool or type(pg.get("offset")) is not int or pg["offset"]!=(state.get("cursor") or 0):
                     raise ValueError("pagination_contract")
@@ -730,9 +751,14 @@ def parse_page(task,url,raw,meta,state):
                 complete=state["page"]*25>=pg["total"]
                 next_cursor=None if complete else state["page"]+1
             elif kind=="arbeitnow":
-                nxt=(data.get("links") or {}).get("next")
-                if not nxt:
-                    complete=bool(isinstance(data.get("links"),dict) and "next" in data["links"])
+                links=data.get("links")
+                if links is None:
+                    links={}
+                elif not isinstance(links,dict):
+                    raise ValueError("arbeitnow_links_contract")
+                nxt=links.get("next")
+                if nxt is None:
+                    complete="next" in links
                 else:
                     expected=query_url(task["base_url"],{"page":state["page"]+1})
                     if nxt!=expected:
@@ -784,7 +810,8 @@ def parse_page(task,url,raw,meta,state):
     found=[c for r in records if (c:=candidate(r,task)) is not None]
     return {"records":len(records),"listing":listing,"complete":complete,"next":next_cursor,
             "page_key":page_key,"candidates":found,
-            "remotejobs_total": (data["pagination"]["total"] if kind=="remotejobs" else None)}
+            "remotejobs_total": (data["pagination"]["total"] if kind=="remotejobs" else None),
+            "remotejobs_ids": remotejobs_ids}
 
 
 def task_url(task,state):
@@ -820,6 +847,8 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
 
     Plan is bound to the exact live connector observation by the caller.
     Resume only an identical plan; read-only discoveries remain provisional.
+    A legacy RemoteJobs page is re-read only for exact-hash checkpoint migration;
+    ambiguous in-flight requests are never replayed.
     """
     if type(limit) is not int or not 1<=limit<=256 or type(workers) is not int or not 1<=workers<=4 or type(page_cap) is not int or not 1<=page_cap<=20:
         raise ValueError("Invalid bounded batch parameters")
@@ -830,21 +859,6 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
     state=json.loads(p.read_text(encoding="utf-8")) if p.exists() else initial_state(plan)
     if state.get("schema")!="source-batch-checkpoint.v1" or state.get("plan_sha256")!=plan["plan_sha256"] or set(state.get("tasks",{}))!={x["task_id"] for x in plan["tasks"]}:
         raise ValueError("Checkpoint plan changed")
-    # A legacy RemoteJobs cursor without its page-one total cannot be
-    # resumed safely: offset pagination may have shifted since that snapshot.
-    for task in plan["tasks"]:
-        if task["kind"] == "remotejobs":
-            item = state["tasks"][task["task_id"]]
-            if (item.get("pages") and item.get("cursor") is not None
-                    and type(item.get("remotejobs_total")) is not int):
-                item.update(status="unavailable",
-                            reason="legacy_remotejobs_checkpoint_missing_total",
-                            finished_at=now())
-    if recover_interrupted:
-        for item in state["tasks"].values():
-            if item["status"]=="in_progress":
-                item.update(status="unavailable",reason="interrupted_request_not_replayed",finished_at=now())
-        atomic_json(p,state)
     reader=reader or PublicReader()
     if isinstance(reader,PublicReader):
         # Preserve host-wide refusal across controller batches and restarts.
@@ -853,6 +867,60 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
             previous=state["tasks"][task["task_id"]]
             if previous.get("status")=="blocked" and previous.get("reason") in {"http_401","http_403","http_429","robots_unavailable_or_denied"}:
                 reader.denied_hosts[safe_url(task["base_url"]).hostname]=previous["reason"]
+    # Migrate metadata only before queue selection; no network here. Old pages
+    # without IDs must be revalidated inside the selected worker's budget.
+    for task in plan["tasks"]:
+        if task["kind"]!="remotejobs":
+            continue
+        item=state["tasks"][task["task_id"]]
+        pages=item.get("pages",[])
+        if not pages or item.get("cursor") is None:
+            continue
+        status=item.get("status")
+        reason=item.get("reason")
+        resumable=(status=="partial" and reason in {
+            "page_budget_reached_cursor_preserved","provider_page_cap_reached_cursor_preserved"})
+        retryable=(status=="unavailable" and reason in RETRYABLE)
+        if not (resumable or retryable):
+            continue
+        total=item.get("remotejobs_total")
+        cursor=item["cursor"]
+        counts=[page.get("record_count") for page in pages if isinstance(page,dict)]
+        failure=None
+        if type(total) is not int or total<0:
+            failure="legacy_remotejobs_checkpoint_missing_total"
+        elif (type(cursor) is not int or not 0<cursor<total
+                or len(counts)!=len(pages)
+                or any(type(n) is not int or not 1<=n<=50 for n in counts)
+                or sum(counts)!=cursor):
+            failure="legacy_remotejobs_checkpoint_unverifiable"
+        elif len(pages)>=2:
+            item.update(status="partial",reason="provider_page_cap_reached_cursor_preserved")
+            continue
+        else:
+            ids=item.get("remotejobs_ids")
+            if ids is None:
+                # Only explicit resume of a known completed first page permits
+                # one hash-bound revalidation; never replay a failed request.
+                page=pages[0]
+                if (not resumable or item.get("remotejobs_migration_attempted")
+                        or page.get("url")!=task_url(task,{"cursor":None})
+                        or not isinstance(page.get("body_sha256"),str)
+                        or re.fullmatch(r"[0-9a-f]{64}",page["body_sha256"]) is None
+                        or len(item.get("page_keys",[]))!=1):
+                    failure="legacy_remotejobs_checkpoint_unverifiable"
+            elif (not isinstance(ids,list) or any(not isinstance(v,str) or not v for v in ids)
+                    or len(ids)!=len(set(ids)) or len(ids)!=cursor):
+                failure="legacy_remotejobs_checkpoint_invalid_record_ids"
+        if failure:
+            item.update(status="unavailable",reason=failure,finished_at=now())
+        elif resumable:
+            item["reason"]="page_budget_reached_cursor_preserved"
+    if recover_interrupted:
+        for item in state["tasks"].values():
+            if item["status"]=="in_progress":
+                item.update(status="unavailable",reason="interrupted_request_not_replayed",finished_at=now())
+    atomic_json(p,state)
     def ready(task):
         item=state["tasks"][task["task_id"]]
         return (item["status"] not in TERMINAL
@@ -877,6 +945,10 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
     def worker(task):
         key=task["task_id"]
         s=copy.deepcopy(state["tasks"][key])
+        migrating=(task["kind"]=="remotejobs" and bool(s["pages"])
+                   and "remotejobs_ids" not in s)
+        if task["kind"]=="remotejobs" and not migrating:
+            s.setdefault("remotejobs_ids",[])
         if s["status"] in TERMINAL:
             s.setdefault("attempt_history",[]).append({k:s.get(k) for k in ("status","reason","http_status","attempted_at","finished_at","cursor")})
             if s["status"]=="unavailable":
@@ -885,8 +957,37 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
         s.setdefault("started_at",now())
         update(key,s)
         try:
-            page_limit=(min(2, len(s["pages"])+page_cap)
-                        if task["kind"]=="remotejobs" else len(s["pages"])+page_cap)
+            remaining=page_cap
+            if migrating:
+                # The read consumes one of the selected task's requests. The
+                # durable in-progress marker prevents ambiguous replay.
+                page=s["pages"][0]
+                s["remotejobs_migration_attempted"]=True
+                s["attempted_at"]=now()
+                update(key,s)
+                try:
+                    meta,raw=reader.get(page["url"])
+                    if hashlib.sha256(raw).hexdigest()!=page["body_sha256"]:
+                        raise ValueError("legacy_remotejobs_checkpoint_changed")
+                    previous=copy.deepcopy(s)
+                    previous.update(cursor=None,page_keys=[],remotejobs_ids=[])
+                    parsed=parse_page(task,page["url"],raw,meta,previous)
+                    if (parsed["records"]!=page["record_count"]
+                            or parsed["next"]!=s["cursor"]
+                            or parsed["remotejobs_total"]!=s["remotejobs_total"]
+                            or parsed["page_key"]!=s["page_keys"][0]):
+                        raise ValueError("legacy_remotejobs_checkpoint_mismatch")
+                    s["remotejobs_ids"]=parsed["remotejobs_ids"]
+                    s["remotejobs_migration"]={"checked_at":now(),"url":page["url"],
+                        "body_sha256":page["body_sha256"],"status":"validated"}
+                    remaining-=1
+                    update(key,s)
+                except StopScan:
+                    raise
+                except (OSError,http.client.HTTPException,ValueError,RecursionError):
+                    raise StopScan("legacy_remotejobs_checkpoint_unverifiable","unavailable")
+            page_limit=(min(2, len(s["pages"])+remaining)
+                        if task["kind"]=="remotejobs" else len(s["pages"])+remaining)
             while len(s["pages"])<page_limit:
                 url=task_url(task,s)
                 s["attempted_at"]=now()
@@ -899,6 +1000,7 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                     if pinned is not None and current != pinned:
                         raise ValueError("pagination_total_mismatch")
                     s["remotejobs_total"]=current
+                    s["remotejobs_ids"].extend(obs["remotejobs_ids"])
                 if obs["next"] is not None:
                     ck=digest(obs["next"])
                     if ck in s.setdefault("cursor_keys",[]):
