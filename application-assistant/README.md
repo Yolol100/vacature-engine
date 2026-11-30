@@ -40,3 +40,27 @@ node .\acceptance.cjs "C:\path\to\existing\package.json"
 node .\production-review-tests.cjs "C:\path\to\existing\package.json"
 ```
 The second suite uses representative synthetic HTML for each provider and simulated atomic register writes, not the real employers' forms. Test file bytes are synthetic fixtures, not CV render-quality evidence. Keep `production-review-result.json` private. Live production ATS form submit, mailbox receipt normalization and actual native write/readback with real receipt are NOT enabled or accepted. No schedule or second Register.
+
+## V2.2 secure execution and mailbox receipt review
+Status: production-candidate code only; no external submission or production register write is activated.
+
+- `secure-executor.cjs` requires an owner-controlled Ed25519 trust key, explicit production enablement and an expiring signed permit for the exact payload and approved batch. No key, signer, production CLI, or enablement configuration is shipped. A signed assertion is not a substitute for the owner's actual verification of the user authorization and preflight gates.
+- The deliberately narrow live transport candidate supports an independently reviewed native same-URL HTTPS multipart form only: one form, no hidden fields, JavaScript disabled, no session cookie, no cross-origin request, no redirects, no unsupported declarations or controls. It validates public IPv4 resolution and pins the destination with normal TLS validation. It rechecks the form digest, every field and attachment byte, validates the actual multipart POST against the approved plan, and exclusively reserves the ATS role identity in a fixed local journal before one network attempt. Any uncertain outcome stays unknown; it never retries automatically. Dynamic ATS forms, upload endpoints, CAPTCHA, mandatory personal declarations, session-dependent forms, and cross-URL actions require a separately approved adapter or manual action. Do not weaken these gates for coverage.
+- A browser receipt requires an independently established exact JSON response contract, approved success marker, job identity and receipt identifier. No real ATS receipt format has been accepted by this release. A response with an error or an ambiguous outcome remains unknown. The receipt never invents an occurrence timestamp.
+- `mailbox-verifier.cjs` normalizes full Gmail/Outlook connector responses, checks exact allowed sender and candidate recipient, receipt wording, role identity and the recorded attempt window. It returns a review-only candidate; original connector message and genuine sender authentication require independent adjudication before a separately signed exact receipt attestation. Sender text alone is not authentication. No automatic promotion of generic thank-you emails, old receipts or sent messages. The mailbox receipt time is not the submission time.
+- The resulting evidence can be consumed by the existing register planner. That planner is not write authority. The owner must reconcile current Config, history, original proof and exact batch, establish exclusive access to the canonical register, verify the fresh proposed request, and read back any separately authorized real write. No fixture may update production.
+
+### Live pilot gates (not yet satisfied)
+1. Independent security/implementation review; select one exact currently verified eligible role with an explicit employer-permitted automation route.
+2. Verify the actual public form and native transport/receipt contract (including all required fields). If unsupported, do not submit via this executor.
+3. Verify live connector mailbox coverage and original authentication evidence for that exact role, actual CandidateEvidence, Config and prior applications; prepare/render the exact CV and answers.
+4. Obtain explicit user approval of the exact role and package. Provision the private owner-controlled trust/signing process and protected persistent journal separately. No synthetic signing key may be used in production.
+5. Perform one authorized attempt only, reconcile verified receipt or unknown status, and independently review the result before further roles.
+
+### Reproduce local acceptance
+```powershell
+node .\acceptance.cjs "C:\path\to\existing\package.json"
+node .\production-review-tests.cjs "C:\path\to\existing\package.json"
+node .\secure-execution-tests.cjs "C:\path\to\existing\package.json"
+```
+The V2.2 suite generates an ephemeral synthetic signing key and exercises actual local browser POSTs, duplicate prevention, negative/missing receipts, permit expiry/tampering, forbidden form controls, mailbox normalization and register handoff. It uses representative fixtures, not real employer forms or actual authenticated receipts. Keep result files and journals private. No scheduling.
