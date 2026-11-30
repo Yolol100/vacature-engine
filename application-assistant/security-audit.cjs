@@ -5,7 +5,7 @@ const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=requ
 const {digest,hash,canonical}=require('./runner.cjs');
 const {exactRoute}=require('./ats-adapters.cjs');
 const {createExecutor,fields,verifyPermit,publicIPv4}=require('./secure-executor.cjs');
-const {normalize,reviewReceipt}=require('./mailbox-verifier.cjs');
+const {normalize,reviewReceipt,confirmReceipt}=require('./mailbox-verifier.cjs');
 const {planRegistration,verifyRegistrationReadback}=require('./register-reconciliation.cjs');
 const {prepareNativeBatch}=require('./native-register-connector.cjs');
 const clone=x=>JSON.parse(JSON.stringify(x)),now=Date.now(),sha=c=>c.repeat(64);
@@ -45,5 +45,6 @@ check('A13','A different role at the same employer remains eligible for a propos
 check('A14','Readback must reject changed application identity even if statuses match',()=>{const s=snapshot(),p=planRegistration(s,input),after=apply(s,p.requests);after.tables.Vacatures.values[1][4]='https://example.invalid/other';assert.throws(()=>verifyRegistrationReadback(p,after),/READBACK/);});
 check('A15','Missing feedback_text column must not permit reconciliation',()=>{const s=snapshot();s.tables.Feedback.values[0]=s.tables.Feedback.values[0].filter(k=>k!=='feedback_text');assert.throws(()=>planRegistration(s,input),/SCHEMA/);});
 check('A16','Exact original package and role still yield review-only candidate',()=>{assert.equal(mailReview().status,'receipt_candidate');assert.equal(mailReview().register_write_allowed,false);});
+check('A17','Review build must also reject production receipt attestation',()=>{assert.throws(()=>confirmReceipt({mode:'production'}),/PRODUCTION_RECEIPT_DISABLED/);});
 const report={schema:'application-assistant.adversarial-audit.v1',mode:'synthetic_only',independent_reviewer:false,passed:cases.filter(c=>c.result==='PASS').length,failed:cases.filter(c=>c.result==='FAIL').length,checks:cases,external_submissions:0,register_writes:0};
 fs.writeFileSync(path.join(__dirname,'security-audit-result.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));if(report.failed)process.exitCode=1;
