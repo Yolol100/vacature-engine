@@ -203,6 +203,32 @@ def routes_for(rows, specs, policy):
             region = spec.get("options",{}).get("api_region")
             host = "api.eu.lever.co" if region == "eu" else "api.lever.co"
             add(ids,f"https://{host}/v0/postings/{account}","lever",{"mode":"json","limit":100},"tenant_listing")
+        elif adapter == "workable":
+            # Use only already reviewed, active Register-bound public tenants.
+            endpoint = spec.get("endpoint")
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,80}", account):
+                continue
+            if endpoint:
+                if (endpoint != "https://apply.workable.com/api/v1/widget/accounts/587418"
+                        or account != "rocket-dot-n-et" or spec.get("employer") != "Rocket.net"):
+                    continue
+                add(ids, endpoint, "workable", scope="tenant_listing")
+            elif account == "humanmade" and spec.get("employer") == "Human Made":
+                # Verified official public widget; legacy documented URL returns 302.
+                add(ids, "https://apply.workable.com/api/v1/widget/accounts/humanmade",
+                    "workable", {"details":"true"}, "tenant_listing")
+            else:
+                add(ids, f"https://www.workable.com/api/accounts/{account}", "workable",
+                    {"details":"true"}, "tenant_listing")
+        elif adapter == "personio":
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]{0,62}", account):
+                continue
+            language = spec.get("options",{}).get("language",spec.get("listing_language","en"))
+            if language not in {"en","nl"} or spec.get("endpoint"):
+                continue
+            # One enabled language does not prove all possible language variants.
+            add(ids, f"https://{account}.jobs.personio.com/xml", "personio",
+                {"language":language}, "tenant_language_listing")
         elif adapter in {"wordpressjobs","weworkremotely","teamtailor"}:
             # Exact static documented RSS endpoints already in the repository.
             endpoint = spec.get("endpoint")
@@ -225,7 +251,7 @@ def routes_for(rows, specs, policy):
         source_rows.append({**row,"task_ids":route_ids,
             "reason":None if route_ids else ("user_excluded_google" if sid == "google-jobs" else "exact_listing_or_tenant_search_required")})
     # Prioritize precise WordPress routes, not a specific employer.
-    order = sorted(tasks, key=lambda k: (0 if tasks[k]["kind"] in {"himalayas","jobicy","remoshift","jsonfeed","remotejobs","rss","wpjson"} else 1 if tasks[k]["kind"] in {"ashby","greenhouse","lever"} else 2,k))
+    order = sorted(tasks, key=lambda k: (0 if tasks[k]["kind"] in {"himalayas","jobicy","remoshift","jsonfeed","remotejobs","rss","wpjson"} else 1 if tasks[k]["kind"] in {"ashby","greenhouse","lever","workable","personio"} else 2,k))
     plan = {"sources":source_rows,"tasks":[tasks[k] for k in order],
             "registry_snapshot_sha256":digest(list(active.values())),"config_snapshot_sha256":digest(policy)}
     plan["plan_sha256"] = digest(plan)
@@ -448,6 +474,26 @@ def parse_page(task,url,raw,meta,state):
         next_cursor=valid[0] if len(valid)==1 else None
         listing=bool(records)
         complete=False  # generic markup is not an exhaustive listing contract.
+    elif kind=="personio":
+        if re.search(br"<!\s*(?:DOCTYPE|ENTITY)", raw, re.I):
+            raise StopScan("unsafe_xml")
+        root=ET.fromstring(raw)
+        if root.tag != "workzag-jobs" or any(node.tag != "position" for node in root):
+            raise ValueError("personio_xml_shape")
+        seen=set()
+        host=safe_url(task["base_url"]).hostname
+        for position in root:
+            rid=(position.findtext("id") or "").strip()
+            title=(position.findtext("name") or "").strip()
+            if not re.fullmatch(r"[0-9]+",rid) or not title or rid in seen:
+                raise ValueError("personio_invalid_position")
+            seen.add(rid)
+            descriptions=" ".join("".join(node.itertext()) for node in position.findall("./jobDescriptions/jobDescription/value"))
+            records.append({"id":rid,"title":title,"description":descriptions,
+                "url":f"https://{host}/job/{rid}","company":position.findtext("subcompany") or host.split(".")[0],
+                "location":position.findtext("office"),"datePosted":position.findtext("createdAt")})
+        # An empty language-specific feed may conflict with the employer board.
+        complete=bool(records)
     elif kind=="rss":
         if re.search(br"<!\s*(?:DOCTYPE|ENTITY)",raw,re.I):
             raise StopScan("unsafe_xml")
@@ -483,7 +529,7 @@ def parse_page(task,url,raw,meta,state):
         else:
             if not isinstance(data,dict):
                 raise ValueError("expected_object")
-            key={"greenhouse":"jobs","ashby":"jobs","himalayas":"jobs","jobicy":"jobs","remotive":"jobs","remoshift":"jobs","jsonfeed":"items","arbeitnow":"data","remotejobs":"data","remotelanders":"jobs"}.get(kind)
+            key={"workable":"jobs","greenhouse":"jobs","ashby":"jobs","himalayas":"jobs","jobicy":"jobs","remotive":"jobs","remoshift":"jobs","jsonfeed":"items","arbeitnow":"data","remotejobs":"data","remotelanders":"jobs"}.get(kind)
             if kind=="remoshift" and not isinstance(data.get("jobs"),list) and isinstance(data.get("data"),list):
                 key="data"
             records=data.get(key)
@@ -532,6 +578,36 @@ def parse_page(task,url,raw,meta,state):
                     if nxt!=expected:
                         raise ValueError("unexpected_arbeitnow_next")
                     next_cursor=state["page"]+1
+            elif kind=="workable":
+                rocket=task["base_url"]=="https://apply.workable.com/api/v1/widget/accounts/587418"
+                human=task["base_url"]=="https://apply.workable.com/api/v1/widget/accounts/humanmade"
+                account="rocket-dot-n-et" if rocket else safe_url(task["base_url"]).path.rsplit("/",1)[-1]
+                expected="Rocket.net" if rocket else "Human Made, makers of Altis DXP" if human else None
+                if expected is not None and data.get("name")!=expected:
+                    raise ValueError("workable_tenant_mismatch")
+                normalized=[]
+                seen=set()
+                for r in records:
+                    if not isinstance(r,dict):
+                        raise ValueError("workable_invalid_job")
+                    code=r.get("shortcode")
+                    if (not isinstance(code,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,120}",code)
+                            or not textval(r.get("title"))
+                            # Public widget state is a region, not a lifecycle state.
+                            or str(r.get("state","")).casefold() in {"draft","closed","archived","internal","confidential"}
+                            or str(r.get("status","")).casefold() in {"draft","closed","archived","internal","confidential"}):
+                        raise ValueError("workable_invalid_job")
+                    allowed={f"https://apply.workable.com/j/{code}",f"https://apply.workable.com/{account}/j/{code}"}
+                    link=next((v for v in (r.get("shortlink"),r.get("url")) if isinstance(v,str) and v in allowed),None)
+                    if not link or (rocket and code in seen):
+                        raise ValueError("workable_invalid_job_link")
+                    seen.add(code)
+                    normalized.append({**r,"id":code,"url":f"https://apply.workable.com/j/{code}",
+                        "company":data.get("name") or r.get("company") or account,
+                        "description":r.get("full_description") or r.get("description"),
+                        "datePosted":r.get("published_on") or r.get("created_at")})
+                records=normalized
+                complete=not any(data.get(k) for k in ("next","next_page","nextPage","cursor","pagination","has_more","hasMore"))
             elif kind in ("greenhouse","ashby"):
                 complete=True
                 if kind=="greenhouse" and isinstance(data.get("meta"),dict) and data["meta"].get("total") not in (None,len(records)):
@@ -699,7 +775,7 @@ def job_key(c):
     patterns=[
         ({"boards.greenhouse.io","job-boards.greenhouse.io","boards.eu.greenhouse.io","job-boards.eu.greenhouse.io"},r"^/([A-Za-z0-9_-]+)/jobs/([0-9]+)(?:/apply)?$","greenhouse"),
         ({"jobs.lever.co","jobs.eu.lever.co"},r"^/([A-Za-z0-9_-]+)/([a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})(?:/apply)?$","lever"),
-        ({"apply.workable.com"},r"^/([A-Za-z0-9_-]+)/j/([A-Z0-9]+)(?:/apply)?$","workable"),
+        ({"apply.workable.com"},r"^/(?:[A-Za-z0-9_-]+/)?j/([A-Za-z0-9_-]+)(?:/apply)?$","workable"),
         ({"jobs.ashbyhq.com"},r"^/([A-Za-z0-9_-]+)/([a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})(?:/application)?$","ashby"),
         ({"join.com"},r"^/companies/([A-Za-z0-9_-]+)/([0-9]+)-[A-Za-z0-9-]+$","join"),
     ]

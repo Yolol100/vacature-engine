@@ -194,4 +194,79 @@ class SourceBatchTests(unittest.TestCase):
             with self.assertRaises(RegistrySourceError):
                 main(["--spreadsheet-id","fixture","--out-dir",td])
 
+
+class TenantBatchFollowupTests(unittest.TestCase):
+    def tenant_plan(self, adapter, account, **kwargs):
+        provider=row(adapter,"https://ats.example.com","ats","official_ats")
+        employer=row("company-test","https://www.example.com/jobs","employer_direct","official_careers")
+        spec={"source_id":adapter,"adapter":adapter,"account":account,
+              "options":{"registry_source_id":"company-test"},**kwargs}
+        return routes_for([provider,employer],[spec],POLICY)
+
+    def test_tenant_routes_active_and_bound(self):
+        for kind, account in (("workable","trusted"),("personio","trusted")):
+            with self.subTest(kind=kind):
+                p=self.tenant_plan(kind,account)
+                self.assertEqual(len(p["tasks"]),1)
+                self.assertEqual(p["tasks"][0]["kind"],kind)
+                self.assertEqual(set(p["tasks"][0]["source_ids"]),{kind,"company-test"})
+        p=self.tenant_plan("workable","trusted",endpoint="https://evil.example.com/jobs")
+        self.assertFalse(any(t["kind"]=="workable" for t in p["tasks"]))
+
+    def test_workable_published_collection(self):
+        p=self.tenant_plan("workable","trusted")
+        t=p["tasks"][0]; s=initial_state(p)["tasks"][t["task_id"]]
+        r=record(shortcode="ABC123",shortlink="https://apply.workable.com/j/ABC123",published_on="2026-11-25")
+        a=parse_page(t,task_url(t,s),encoded({"jobs":[r]}),{},s)
+        self.assertTrue(a["complete"])
+        self.assertEqual(a["candidates"][0]["url"],r["shortlink"])
+        self.assertEqual(a["candidates"][0]["provider_date"],"2026-11-25")
+        self.assertFalse(parse_page(t,task_url(t,s),encoded({"jobs":[r],"hasMore":True}),{},s)["complete"])
+        for bad in ({},{"jobs":[{}]},{"jobs":[{**r,"shortlink":"https://evil.com/job","state":"draft"}]}):
+            with self.assertRaises(ValueError):parse_page(t,task_url(t,s),encoded(bad),{},s)
+
+    def test_workable_widget_tenant_bound(self):
+        p=self.tenant_plan("workable","rocket-dot-n-et",employer="Rocket.net",endpoint="https://apply.workable.com/api/v1/widget/accounts/587418")
+        t=p["tasks"][0]; s=initial_state(p)["tasks"][t["task_id"]]
+        r=record(shortcode="ABC123",url="https://apply.workable.com/j/ABC123",state="Florida")
+        self.assertTrue(parse_page(t,task_url(t,s),encoded({"name":"Rocket.net","jobs":[r]}),{},s)["complete"])
+        for bad in ({"name":"Other","jobs":[r]},{"name":"Rocket.net","jobs":[r,r]}):
+            with self.assertRaises(ValueError):parse_page(t,task_url(t,s),encoded(bad),{},s)
+
+    def test_humanmade_widget_and_location_duplicates(self):
+        p=self.tenant_plan("workable","humanmade",employer="Human Made")
+        task=p["tasks"][0]; state=initial_state(p)["tasks"][task["task_id"]]
+        self.assertEqual(task_url(task,state),"https://apply.workable.com/api/v1/widget/accounts/humanmade?details=true")
+        first=record(shortcode="ABC123",url="https://apply.workable.com/j/ABC123",state="")
+        second={**first,"url":"https://apply.workable.com/humanmade/j/ABC123","state":"London"}
+        raw=encoded({"name":"Human Made, makers of Altis DXP","jobs":[first,second]})
+        parsed=parse_page(task,task_url(task,state),raw,{},state)
+        self.assertTrue(parsed["complete"])
+        self.assertEqual(parsed["records"],2)
+        self.assertEqual(parsed["candidates"][0]["url"],parsed["candidates"][1]["url"])
+        with self.assertRaises(ValueError):parse_page(task,task_url(task,state),encoded({"name":"Other","jobs":[first]}),{},state)
+        with self.assertRaises(ValueError):parse_page(task,task_url(task,state),encoded({"name":"Human Made, makers of Altis DXP","jobs":[{**first,"state":"draft"}]}),{},state)
+
+    def test_personio_xml_empty_and_unsafe(self):
+        p=self.tenant_plan("personio","trusted")
+        t=p["tasks"][0]; s=initial_state(p)["tasks"][t["task_id"]]
+        xml=b"<workzag-jobs><position><id>123</id><name>WordPress Developer</name><office>Remote</office><createdAt>2026-11-25</createdAt></position></workzag-jobs>"
+        a=parse_page(t,task_url(t,s),xml,{},s)
+        self.assertTrue(a["complete"])
+        self.assertEqual(a["candidates"][0]["url"],"https://trusted.jobs.personio.com/job/123")
+        self.assertEqual(a["candidates"][0]["provider_date"],"2026-11-25")
+        self.assertFalse(parse_page(t,task_url(t,s),b"<workzag-jobs/>",{},s)["complete"])
+        with self.assertRaises(ValueError):parse_page(t,task_url(t,s),b"<html/>",{},s)
+        with self.assertRaises(StopScan):parse_page(t,task_url(t,s),b"<!DOCTYPE workzag-jobs><workzag-jobs/>",{},s)
+
+    def test_ats_subset_not_global_and_language_not_full(self):
+        for kind in ("personio","workable"):
+            p=self.tenant_plan(kind,"trusted")
+            t=p["tasks"][0]; state=initial_state(p); item=state["tasks"][t["task_id"]]
+            item.update(status="complete_query",pages=[{"url":t["base_url"],"checked_at":"2026-11-30T00:00:00Z","listing_content":True,"record_count":1}])
+            r=report(p,state)
+            self.assertFalse(next(x for x in r["sources"] if x["source_id"]==kind)["pagination_complete"])
+            if kind=="personio":self.assertFalse(next(x for x in r["sources"] if x["source_id"]=="company-test")["pagination_complete"])
+
+
 if __name__=="__main__":unittest.main()
