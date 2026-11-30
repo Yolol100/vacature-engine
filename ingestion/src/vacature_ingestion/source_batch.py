@@ -464,7 +464,8 @@ def parse_page(task,url,raw,meta,state):
             label=textval(label,240)
             if ROLE.search(label) and MATCH.search(label):
                 link=linkval(href,url)
-                if link:
+                # Category/filter navigation is not an exact job observation.
+                if link and not any(part.casefold() in {"category","categories","job_category","job-category","tag","tags","search","filter","filters"} for part in safe_url(link).path.split("/")):
                     records.append({"title":label,"url":link})
         # Only explicitly marked pagination within the same listing path.
         nexts={linkval(n,url) for n in p.next}

@@ -97,6 +97,15 @@ class SourceBatchTests(unittest.TestCase):
         p=plan_for(row("site","https://example.com/jobs"));t=p["tasks"][0];s=initial_state(p)["tasks"][t["task_id"]]
         a=parse_page(t,t["base_url"],b"<html><h1>Careers</h1><a href='/privacy'>Privacy</a></html>",{},s)
         self.assertFalse(a["listing"]);self.assertFalse(a["complete"])
+    def test_category_navigation_is_not_job_listing(self):
+        p=plan_for(row("site","https://example.com/jobs"));t=p["tasks"][0];s=initial_state(p)["tasks"][t["task_id"]]
+        h=b'<a href="/categories/wordpress-developer">Freelance WordPress Developer</a><a href="/categories/wordpress-specialist">WordPress Specialist</a>'
+        a=parse_page(t,t["base_url"],h,{},s)
+        self.assertFalse(a["listing"]);self.assertEqual(a["records"],0);self.assertEqual(a["candidates"],[])
+        a=parse_page(t,t["base_url"],h+b'<a href="/jobs/123">WordPress Developer</a>',{},s)
+        self.assertTrue(a["listing"]);self.assertEqual(a["records"],1)
+        self.assertEqual(a["candidates"][0]["url"],"https://example.com/jobs/123")
+
     def test_html_next_scope_and_discovery(self):
         p=plan_for(row("site","https://example.com/jobs"));t=p["tasks"][0];s=initial_state(p)["tasks"][t["task_id"]]
         h=b'<a href="/jobs/123">WordPress Developer</a><link rel="next" href="https://evil.com/jobs?page=2">'
