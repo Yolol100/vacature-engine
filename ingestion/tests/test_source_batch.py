@@ -1,5 +1,6 @@
 import copy
 import json
+import ssl
 import tempfile
 import unittest
 from pathlib import Path
@@ -58,6 +59,12 @@ class SourceBatchTests(unittest.TestCase):
     def test_mixed_public_private_dns_rejected(self):
         with patch("vacature_ingestion.source_batch.socket.getaddrinfo",return_value=[(2,1,6,"",("8.8.8.8",443)),(2,1,6,"",("127.0.0.1",443))]):
             with self.assertRaises(StopScan):safe_public_ipv4("example.com")
+    def test_public_reader_requires_modern_tls_and_certificate_validation(self):
+        context=PublicReader().context
+        self.assertGreaterEqual(context.minimum_version,ssl.TLSVersion.TLSv1_2)
+        self.assertEqual(context.verify_mode,ssl.CERT_REQUIRED)
+        self.assertTrue(context.check_hostname)
+
     def test_robots_denial_stops_before_page(self):
         reader=PublicReader()
         with patch.object(reader,"_raw",return_value=({"status":200,"content_type":"text/plain"},b"User-agent: *\nDisallow: /jobs\n")) as raw:

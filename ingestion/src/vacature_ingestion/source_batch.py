@@ -317,6 +317,7 @@ class PublicReader:
         self.last = {}
         self.ips = {}
         self.context = ssl.create_default_context()
+        self.context.minimum_version = ssl.TLSVersion.TLSv1_2
 
     def _raw(self,url,limit=MAX_BYTES):
         u = safe_url(url)
