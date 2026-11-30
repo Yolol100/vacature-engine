@@ -60,7 +60,14 @@ class SourceBatchTests(unittest.TestCase):
         for query in ("%74oken=secret","api%5Fkey=secret","%41UTH=secret","access%5ftoken=secret","token","ok=1&%73ecret=x","token%5B%5D=secret","api%5Fkey%5Bnested%5D=secret","%61uth%5B0%5D=x","token%00=secret","ok=1;api_key%5B%5D=x","access-token=x","api.key=x"):
             with self.subTest(query=query),self.assertRaises(StopScan):
                 safe_url("https://example.com/jobs?"+query)
-        safe_url("https://example.com/jobs?job_id=123&keyword=api%5Fkey")
+        for query in ("client_secret=x","refresh_token=x","authorization=Bearer+x",
+                      "oauth_token=x","X-Amz-Credential=x","apiKey=x","clientSecret=x",
+                      "AWSAccessKeyId=x","signature=x","access_key=x","private_key=x",
+                      "id_token=x","x-api-key=x","oauth_code=x","code_verifier=x",
+                      "x-functions-key=x","webhook_secret=x","cookie=x"):
+            with self.subTest(query=query),self.assertRaises(StopScan):
+                safe_url("https://example.com/jobs?"+query)
+        safe_url("https://example.com/jobs?job_id=123&keyword=api%5Fkey&job_key=public-id")
         reader=PublicReader()
         with patch.object(reader,"_raw") as raw:
             with self.assertRaises(StopScan):
@@ -76,6 +83,12 @@ class SourceBatchTests(unittest.TestCase):
         <a href="/jobs?q=wordpress">WordPress Developer</a>
         <a href="/jobs?page=2">WordPress Engineer</a>
         <a href="/jobs/%63ategory/wordpress">WordPress Engineer</a>
+        <a href="/jobs?filter.category=wordpress">WordPress Developer</a>
+        <a href="/jobs?page.number=2">WordPress Engineer</a>
+        <a href="/jobs?category.parent=web">WordPress Engineer</a>
+        <a href="/jobs?search.term=developer">WordPress Developer</a>
+        <a href="/jobs?sort.by=recent">WordPress Engineer</a>
+        <a href="/jobs?filter%2Eworkplace=remote">WordPress Developer</a>
         <a href="/jobs?job_id=123">WordPress Developer</a>
         <a href="/jobs/456?ref=careers">WordPress Engineer</a>"""
         a=parse_page(t,task_url(t,s),raw,{},s)
@@ -100,6 +113,7 @@ class SourceBatchTests(unittest.TestCase):
         self.assertEqual(len(a["candidates"]),1)
         self.assertEqual(a["candidates"][0]["provider_date"],"2026-11-29")
         self.assertEqual(a["candidates"][0]["url"],good["url"])
+        self.assertIsNone(a["candidates"][0]["apply_url_hint"])
 
     def test_remotive_provider_date_and_geography_are_hints(self):
         p=plan_for(row("remotive","https://remotive.com/api/remote-jobs"))
@@ -108,6 +122,35 @@ class SourceBatchTests(unittest.TestCase):
         self.assertEqual(a["candidates"][0]["provider_date"],"2026-11-29")
         self.assertEqual(a["candidates"][0]["location_hint"],"Europe")
         self.assertEqual(a["candidates"][0]["verification_status"],"discovery_only")
+
+    def test_public_feed_candidate_urls_match_registered_provider_host(self):
+        cases=(
+            ("arbeitnow-api","https://www.arbeitnow.com/api/job-board-api","arbeitnow",
+             {"id":"1","title":"WordPress Developer","url":"https://www.arbeitnow.com/jobs/1"}),
+            ("remotejobs-org","https://remotejobs.org/api/v1/jobs","remotejobs",
+             {"id":"2","title":"WordPress Engineer","url":"https://remotejobs.org/jobs/2"}),
+            ("remote-landers-api","https://remotelanders.com/api/jobs","remotelanders",
+             {"id":"3","title":"WooCommerce Developer","url":"https://remotelanders.com/jobs/3"}),
+        )
+        for sid,base,kind,job in cases:
+            with self.subTest(provider=sid):
+                p=plan_for(row(sid,base,"discovery_api","public_api"))
+                task=next(t for t in p["tasks"] if t["kind"]==kind)
+                state=initial_state(p)["tasks"][task["task_id"]]
+                if kind=="arbeitnow":
+                    wrap=lambda jobs:{"data":jobs,"links":{"next":None}}
+                elif kind=="remotejobs":
+                    wrap=lambda jobs:{"data":jobs,"pagination":{"has_more":False,"offset":0,"total":len(jobs)}}
+                else:
+                    wrap=lambda jobs:{"jobs":jobs}
+                accepted=parse_page(task,task_url(task,state),encoded(wrap([job])),{},state)
+                self.assertEqual(len(accepted["candidates"]),1)
+                evil={**job,"url":"https://evil.example/jobs/123","apply_url":job["url"]}
+                rejected=parse_page(task,task_url(task,state),encoded(wrap([evil])),{},state)
+                self.assertEqual(rejected["candidates"],[])
+                polluted={**job,"apply_url":"https://evil.example/collect"}
+                safe=parse_page(task,task_url(task,state),encoded(wrap([polluted])),{},state)
+                self.assertNotIn("evil.example",json.dumps(safe["candidates"]))
 
     def test_mixed_public_private_dns_rejected(self):
         with patch("vacature_ingestion.source_batch.socket.getaddrinfo",return_value=[(2,1,6,"",("8.8.8.8",443)),(2,1,6,"",("127.0.0.1",443))]):

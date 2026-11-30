@@ -18,6 +18,22 @@ _HOSTS = {
 }
 
 
+# Exact public job-detail hosts shared with the direct-discovery parser.
+# Keep source attribution on the same allowlist in both ingestion paths.
+PUBLIC_JOB_HOSTS = {
+    "arbeitnow-api": frozenset({"www.arbeitnow.com", "arbeitnow.com", "www.arbeitnow.co.uk"}),
+    "remote-landers-api": frozenset({"remotelanders.com"}),
+    "remotejobs-org": frozenset({"remotejobs.org"}),
+    "working-nomads": frozenset({"www.workingnomads.com"}),
+}
+PUBLIC_FEED_PROVIDER_IDS = {
+    "arbeitnow": "arbeitnow-api",
+    "remotejobs": "remotejobs-org",
+    "remotelanders": "remote-landers-api",
+    "workingnomads": "working-nomads",
+}
+
+
 _REMOTEJOBS_QUERIES = {
     "wordpress", "woocommerce", "elementor", "shopify",
     "web designer", "web developer", "frontend developer", "webflow",
@@ -195,7 +211,7 @@ class PublicFeedsAdapter(Adapter):
             # A malformed authority must be quarantinable without leaking its URL.
             raise ValueError("Unexpected public feed job URL: malformed") from error
         # The official .com feed also links to Arbeitnow's documented UK site.
-        allowed_hosts = {base_host, "arbeitnow.com", "www.arbeitnow.co.uk"} if source == "arbeitnow-api" else {base_host}
+        allowed_hosts = PUBLIC_JOB_HOSTS[source]
         # Keep the strict host gate. Distinguish a small, fixed family of
         # failures without echoing provider-controlled URLs to public CI logs.
         if target.scheme != "https" or target.username or target.password:

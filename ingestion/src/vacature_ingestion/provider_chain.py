@@ -14,8 +14,10 @@ import sqlite3
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from .source_batch import (TERMS, MATCH, PublicReader, atomic_json, digest, initial_state,
-                           job_key, linkval, now, report, run_batch, textval, is_marketplace)
+from .adapters.publicfeeds import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS
+from .source_batch import (TERMS, MATCH, PublicReader, atomic_json, credential_query_key,
+                           digest, initial_state, job_key, linkval,
+                           now, query_keys, report, run_batch, textval, is_marketplace)
 
 ORDER = ("exa", "chatgpt_web_browser", "google", "searxng", "direct_sources", "local_index")
 EXTERNAL = ORDER[:3]
@@ -37,10 +39,10 @@ def _public_url(value):
     parts = urlsplit(url)
     # Drop only known tracking parameters, never a role-identifying query.
     try:
-        fields = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=100)
+        fields = parse_qsl(parts.query, keep_blank_values=True, max_num_fields=100, errors="strict")
     except ValueError:
         return None
-    if any(re.fullmatch(r"token|key|api[_-]?key|secret|password|auth|access_token", k, re.I) for k,_ in fields):
+    if any(credential_query_key(k) for k in query_keys(parts.query)):
         return None
     query = urlencode([(k,v) for k,v in fields
                        if not k.casefold().startswith("utm_") and k.casefold() not in {"fbclid","gclid","msclkid"}])
@@ -71,12 +73,31 @@ def _candidate(raw, provider, active, *, historical=False):
     ids = sorted(set(ids) & active) if isinstance(ids, list) and all(isinstance(i, str) for i in ids) else []
     if historical and not ids:
         return None
+    # Recheck historical public-feed evidence against the same pinned source
+    # host contract as current direct parsing; old reports are not trusted.
+    raw_provider = raw.get("provider")
+    if raw_provider is not None and not isinstance(raw_provider, str):
+        return None
+    feed_source = PUBLIC_FEED_PROVIDER_IDS.get(raw_provider)
+    apply_hint = _public_url(raw.get("apply_url_hint"))
+    if feed_source:
+        if feed_source not in ids or urlsplit(url).hostname not in PUBLIC_JOB_HOSTS[feed_source]:
+            return None
+        if raw.get("provider") == "workingnomads":
+            try:
+                original = urlsplit(raw.get("url", ""))
+            except ValueError:
+                return None
+            if (original.query or original.fragment
+                    or not re.fullmatch(r"/job/go/[0-9]+/?", original.path)):
+                return None
+        apply_hint = None if raw.get("provider") == "workingnomads" else url
     # Search hits cannot claim registered-source listing coverage.
     if provider in EXTERNAL or provider == "searxng":
         ids = []
     return {"title": title, "url": url, "employer": textval(raw.get("employer"), 180),
             "source_ids": ids, "providers": [provider],
-            "apply_url_hint": _public_url(raw.get("apply_url_hint")),
+            "apply_url_hint": apply_hint,
             "provider_date": textval(raw.get("provider_date"), 80) if provider == "direct_sources" else "",
             "location_hint": textval(raw.get("location_hint"), 260) if provider == "direct_sources" else "",
             "salary_hint": textval(raw.get("salary_hint"), 200) if provider == "direct_sources" else "",

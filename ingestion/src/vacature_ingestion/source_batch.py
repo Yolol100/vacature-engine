@@ -31,6 +31,7 @@ from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree as ET
 
 from .registry_filter import required_registry_ids
+from .adapters.publicfeeds import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS
 
 TERMS = ("wordpress", "woocommerce", "elementor", "gutenberg", "acf")
 MATCH = re.compile(r"\b(?:word\s?press|woocommerce|elementor|gutenberg|advanced custom fields|acf|wp[- ]developer|wp[- ]engineer)\b", re.I)
@@ -72,15 +73,52 @@ class StopScan(Exception):
         self.reason, self.status, self.http_status = reason, status, http_status
 
 
+_CREDENTIAL_COMPONENTS = {
+    "token", "secret", "password", "passwd", "authorization", "auth",
+    "bearer", "signature", "sig", "credential", "credentials", "session",
+    "sessionid", "csrf", "nonce", "jwt", "assertion", "cookie",
+}
+_KEY_PREFIXES = {"api", "access", "private", "client", "consumer", "signing", "subscription", "aws", "functions", "webhook", "encryption", "master"}
+_NAVIGATION_QUERY_ROOTS = {
+    "category", "categories", "tag", "tags", "search", "filter", "filters",
+    "q", "query", "keyword", "keywords", "page", "pageno", "offset",
+    "cursor", "sort", "order", "orderby", "limit", "per", "perpage",
+    "start", "from", "after", "before", "count", "size",
+}
+
+
 def query_keys(query):
     # Decode URL-form fields and normalize structured parameter roots. Keep
-    # values untouched; PHP-style bracket/dot/space keys must not hide secrets.
+    # values untouched; PHP-style bracket/dot/space/camel keys cannot hide data.
     fields = parse_qsl(query.replace(";", "&"), keep_blank_values=True,
                        max_num_fields=100, errors="strict")
     if any(any(ord(c)<32 or ord(c)==127 for c in k) for k,_ in fields):
         raise ValueError("Invalid query key")
-    return {re.sub(r"[. ]", "_", k.partition("[")[0].strip()).casefold()
-            for k,_ in fields}
+    keys=set()
+    for raw,_ in fields:
+        root=raw.partition("[")[0].strip()
+        root=re.sub(r"([a-z0-9])([A-Z])",r"\1_\2",root)
+        keys.add(re.sub(r"[^A-Za-z0-9]+","_",root).strip("_").casefold())
+    return keys
+
+
+def credential_query_key(key):
+    if key in {"oauth_code", "auth_code", "code_verifier", "oauth_verifier"}:
+        return True
+    parts=set(key.split("_"))
+    if parts & _CREDENTIAL_COMPONENTS:
+        return True
+    compact=key.replace("_","")
+    if key=="key" or key.startswith("key_") or ("key" in parts and parts & _KEY_PREFIXES):
+        return True
+    return any(token in compact for token in (
+        "apikey", "accesskey", "privatekey", "clientkey", "consumerkey",
+        "signingkey", "secretkey", "keypairid",
+    ))
+
+
+def navigation_query_key(key):
+    return key.split("_",1)[0] in _NAVIGATION_QUERY_ROOTS
 
 
 def safe_url(value):
@@ -92,8 +130,7 @@ def safe_url(value):
         if (u.scheme != "https" or u.username is not None or u.password is not None or u.port not in (None, 443)
                 or u.fragment or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", h)
                 or "." not in h or h.endswith((".local", ".internal", ".localhost", ".test", ".invalid"))
-                or any(re.fullmatch(r"token|key|api[_-]?key|secret|password|auth|access[_-]?token", k)
-                       for k in query_keys(u.query))):
+                or any(credential_query_key(k) for k in query_keys(u.query))):
             raise StopScan("unsafe_url")
         try:
             ipaddress.ip_address(h)
@@ -477,7 +514,7 @@ def candidate(record,task):
         # Match the existing publicfeeds contract before any URL normalization.
         try:
             u=safe_url(record.get("url"))
-            if (u.hostname!="www.workingnomads.com" or u.port is not None
+            if (u.hostname not in PUBLIC_JOB_HOSTS["working-nomads"] or u.port is not None
                     or u.query or u.fragment or not re.fullmatch(r"/job/go/[0-9]+/?",u.path)):
                 return None
         except StopScan:
@@ -495,6 +532,24 @@ def candidate(record,task):
     apply=linkval(record.get("applicationLink") or record.get("apply_url") or record.get("applyUrl") or record.get("absolute_url") or record.get("jobUrl"))
     if kind=="workingnomads":
         url,apply=record["url"],None
+    if kind in PUBLIC_FEED_PROVIDER_IDS:
+        # Match the existing PublicFeedsAdapter contract: only its pinned
+        # official provider host can attribute a job URL to this source.
+        source_id=PUBLIC_FEED_PROVIDER_IDS[kind]
+        if source_id not in task["source_ids"]:
+            return None
+        url=linkval(record.get("url"))
+        if not url:
+            return None
+        try:
+            u=safe_url(url)
+        except StopScan:
+            return None
+        if u.hostname not in PUBLIC_JOB_HOSTS[source_id]:
+            return None
+        # Other public feeds use the canonical role URL as their apply hint.
+        # Working Nomads explicitly has no verified apply URL.
+        apply=None if kind=="workingnomads" else url
     if not url and not apply:
         return None
     rid=textval(record.get("guid") or record.get("id") or record.get("slug") or url or apply,1000)
@@ -542,9 +597,8 @@ def parse_page(task,url,raw,meta,state):
                 if link:
                     u=safe_url(link)
                     nav={"category","categories","job_category","job-category","tag","tags","search","filter","filters"}
-                    query_nav=nav | {"q","query","keyword","keywords","page","pageno","offset","cursor","sort"}
                     if not (nav.intersection(part.casefold() for part in unquote(u.path).split("/"))
-                            or query_nav.intersection(query_keys(u.query))):
+                            or any(navigation_query_key(k) for k in query_keys(u.query))):
                         records.append({"title":label,"url":link})
         # Only explicitly marked pagination within the same listing path.
         nexts={linkval(n,url) for n in p.next}

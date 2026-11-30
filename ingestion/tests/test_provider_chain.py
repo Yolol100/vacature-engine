@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from vacature_ingestion.provider_chain import advance, searxng_search, ORDER, _local_index, _google
+from vacature_ingestion.provider_chain import advance, searxng_search, ORDER, _local_index, _google, _candidate, _public_url
 from vacature_ingestion.source_batch import routes_for, StopScan, run_batch
 
 POLICY = {"max_posting_age_days":"7","min_monthly_salary_eur":"3000",
@@ -48,6 +48,39 @@ class Reader:
 
 
 class ChainTests(unittest.TestCase):
+    def test_historical_public_feed_host_contract_is_revalidated(self):
+        active={"arbeitnow-api","remotejobs-org","remote-landers-api","working-nomads"}
+        cases=(
+            ("arbeitnow","arbeitnow-api","https://www.arbeitnow.com/jobs/1"),
+            ("remotejobs","remotejobs-org","https://remotejobs.org/jobs/2"),
+            ("remotelanders","remote-landers-api","https://remotelanders.com/jobs/3"),
+            ("workingnomads","working-nomads","https://www.workingnomads.com/job/go/123/"),
+        )
+        for provider,sid,url in cases:
+            with self.subTest(provider=provider):
+                raw={"title":"WordPress Developer","url":url,"source_ids":[sid],
+                     "provider":provider,"verification_status":"discovery_only"}
+                found=_candidate(raw,"local_index",active,historical=True)
+                self.assertIsNotNone(found)
+                self.assertEqual(found["apply_url_hint"],None if provider=="workingnomads" else url)
+                evil={**raw,"url":"https://evil.example/jobs/123",
+                      "apply_url_hint":"https://"+url.split("/")[2]+"/apply"}
+                self.assertIsNone(_candidate(evil,"local_index",active,historical=True))
+        for suffix in ("?utm_source=feed","#fragment","?job_id=123"):
+            raw={"title":"WordPress Developer","url":"https://www.workingnomads.com/job/go/123/"+suffix,
+                 "source_ids":["working-nomads"],"provider":"workingnomads",
+                 "verification_status":"discovery_only"}
+            self.assertIsNone(_candidate(raw,"local_index",active,historical=True))
+
+    def test_public_url_rejects_oauth_credential_aliases(self):
+        for key in ("client_secret","refresh_token","authorization","oauth_token",
+                    "X-Amz-Credential","apiKey","clientSecret","AWSAccessKeyId",
+                    "signature","access_key","private_key","id_token","x-api-key"):
+            with self.subTest(key=key):
+                self.assertIsNone(_public_url("https://example.com/jobs?"+key+"=secret"))
+        self.assertIsNotNone(_public_url("https://example.com/jobs?job_id=123&job_key=public-id"))
+
+
     def test_order_pause_resume_exhausted_provider_and_no_early_stop(self):
         with tempfile.TemporaryDirectory() as td:
             p=plan()

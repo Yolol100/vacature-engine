@@ -80,9 +80,15 @@ and retains the schema 2.1 three-stage compatibility projection. Its full
 provider_chain array records all six stages. Direct-only reports leave
 connector stages not reached; direct-source reads are not browser evidence.
 SearXNG retains result URLs separately from actually visited URLs, including
-bounded partial upstream results. Decoded structured credential keys are
-rejected before requests, and generic filter/search/pagination links are not
-source-bound vacancy candidates. All hits are discovery-only;
+bounded partial upstream results. Decoded structured credential keys (including
+OAuth, API-key and signed-URL aliases) are rejected before requests. Public-feed
+job links must match one shared registered-provider host contract; historical
+imports recheck that attribution and any provider-supported apply hint. Generic filter/search
+and dotted pagination links are not source-bound vacancy candidates. The query
+parser is field-bounded and strictly decodes keys, following Python
+[parse_qsl guidance](https://docs.python.org/3/library/urllib.parse.html#urllib.parse.parse_qsl)
+and the [OAuth 2.0 Security BCP](https://www.rfc-editor.org/rfc/rfc9700.html)
+on credentials in URI query parameters. All hits are discovery-only;
 provider/source failures, capped pagination and skipped sources are explicit.
 No claim of full internet coverage, paid provider availability or verified
 vacancy count is made. The existing one_pass_vacancies/deep_search_handoff
