@@ -1,6 +1,6 @@
 # Application Assistant V2 — review handoff
 
-Status: synthetic pilot only. No production application route is enabled. This document specifies the integration boundary; it is not deployment or test evidence.
+Status: synthetic pilot implementation available under `application-assistant/`. No production application route is enabled. This document specifies the integration boundary; it is not production deployment or independent review evidence.
 
 ## Authority and data flow
 - The Vacature Register remains authoritative for vacancies, application history, evidence and explicit batch approval. The existing search, ranking and CV pipelines are unchanged.
@@ -12,7 +12,7 @@ Status: synthetic pilot only. No production application route is enabled. This d
 - Keep candidate data, CVs, credentials, private logs and approval material outside this repository.
 
 ## Production acceptance gates (not met)
-1. Review and test the loopback-only pilot on the authorized Windows runtime; complete the HTTP integration suite with real local server receipts and duplicate protection.
+1. Independently review the loopback-only pilot and reproduce its HTTP integration suite, including real local fixture receipts, transport-level no-retry behavior and duplicate protection.
 2. Design and review live adapters only for explicitly permitted employers/ATS endpoints; do not bypass CAPTCHA, access restrictions, platform terms or human-only declarations.
 3. Independently validate the register bridge, actual batch approval provenance, exact identity mapping, evidence and receipt semantics, privacy, recovery, concurrency and rollback. Do not create real records during fixture tests.
 4. Obtain explicit approval of an exact live batch, verify every role immediately before submission, and preserve confirmation evidence. Only then may a separately reviewed production implementation update Applications and ApplicationEvents.
