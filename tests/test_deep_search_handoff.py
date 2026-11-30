@@ -32,22 +32,24 @@ class DeepSearchHandoffTests(unittest.TestCase):
         ]
         out = audit_deep_coverage(
             sources, ledger, verified_count=0, target_count=5,
-            google_attempted=True, browser_attempted=False,
+            exa_attempted=True, chatgpt_web_attempted=False,
         )
         self.assertTrue(out["all_registered_attempted"])
         self.assertEqual(195, out["registered_active"])
         self.assertEqual(0, out["listing_scanned_completely"])
         self.assertEqual("partial", out["coverage_claim"])
         self.assertEqual(195, len(out["next_source_queue"]))
-        self.assertTrue(out["browser_fallback_required"])
+        self.assertTrue(out["chatgpt_web_fallback_required"])
+        self.assertFalse(out["browser_fallback_required"])
 
-    def test_google_but_no_browser_still_requires_browser(self):
+    def test_exa_but_no_chatgpt_web_requires_chatgpt_web(self):
         s = [source("company-one")]
         x = audit_deep_coverage(s, [complete("company-one")],
-                                verified_count=0, google_attempted=True)
+                                verified_count=0, exa_attempted=True)
         self.assertEqual("complete", x["coverage_claim"])
-        self.assertTrue(x["browser_fallback_required"])
-        self.assertEqual("not_run", x["browser_fallback_status"])
+        self.assertTrue(x["chatgpt_web_fallback_required"])
+        self.assertFalse(x["browser_fallback_required"])
+        self.assertEqual("not_run", x["chatgpt_web_fallback_status"])
 
     def test_no_early_exit_after_five_verified_roles(self):
         s = [source("company-one"), source("company-two")]
@@ -56,7 +58,7 @@ class DeepSearchHandoffTests(unittest.TestCase):
         self.assertEqual("partial", x["coverage_claim"])
         self.assertEqual(["company-two"],
                          [i["source_id"] for i in x["next_source_queue"]])
-        self.assertFalse(x["google_search_required"])
+        self.assertFalse(x["chatgpt_web_fallback_required"])
 
     def test_incomplete_listing_not_a_success(self):
         l = complete("example")
@@ -86,11 +88,17 @@ class DeepSearchHandoffTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     audit_deep_coverage(sources, ledger, verified_count=0)
 
-    def test_google_unavailable_triggers_allowed_browser_alternative(self):
+    def test_exa_unavailable_triggers_chatgpt_web_alternative(self):
         x = audit_deep_coverage([source("one")], [],
-                                verified_count=0, google_unavailable=True)
+                                verified_count=0, exa_unavailable=True)
+        self.assertTrue(x["chatgpt_web_fallback_required"])
+        self.assertEqual("unavailable", x["exa_fallback_status"])
+
+    def test_chatgpt_web_attempt_without_browser_requires_browser(self):
+        x = audit_deep_coverage([source("one")], [], verified_count=0,
+                                exa_unavailable=True, chatgpt_web_attempted=True)
         self.assertTrue(x["browser_fallback_required"])
-        self.assertEqual("unavailable", x["google_fallback_status"])
+        self.assertEqual(x["browser_fallback_status"], "not_run")
 
     def test_invalid_count_and_bool_inputs_rejected(self):
         for count in (-1, True, 1.5):
@@ -99,7 +107,7 @@ class DeepSearchHandoffTests(unittest.TestCase):
                                     verified_count=count)
         with self.assertRaises(ValueError):
             audit_deep_coverage([source("one")], [],
-                                verified_count=0, google_attempted="yes")
+                                verified_count=0, exa_attempted="yes")
 
 
 if __name__ == "__main__":

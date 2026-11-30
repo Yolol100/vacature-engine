@@ -38,7 +38,7 @@ class SourceBatchTests(unittest.TestCase):
         self.assertEqual(len(p["tasks"]),5)
         self.assertFalse(any("shopify" in json.dumps(t) for t in p["tasks"]))
         self.assertEqual({x["source_id"] for x in p["sources"]},{"himalayas","google-jobs","generic-ats"})
-        self.assertEqual(p["sources"][1]["reason"],"user_excluded_google")
+        self.assertEqual(p["sources"][1]["reason"],"retired_provider")
     def test_duplicate_live_source_fails(self):
         r=row("test","https://www.example.com/jobs")
         with self.assertRaises(ValueError):plan_for(r,r)
@@ -271,6 +271,8 @@ class SourceBatchTests(unittest.TestCase):
     def test_empty_plan_is_not_success(self):
         p=plan_for(row("google-jobs","https://www.google.com/search"))
         r=report(p,initial_state(p));self.assertEqual(r["coverage_claim"],"partial");self.assertEqual(r["source_counts"],{"not_reached":1})
+        self.assertEqual([x["provider"] for x in r["discovery_stages"]],
+                         ["exa","chatgpt_web_browser"])
 
     def test_role_key_not_shared_careers_page(self):
         from vacature_ingestion.source_batch import job_key

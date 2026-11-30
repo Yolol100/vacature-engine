@@ -50,7 +50,7 @@ provider-/werkgeverparen een directe technische route. Andere actieve
 discoverybronnen lopen via openbare zoek-/X-ray-controle, niet via de adapter.
 
 - `registry_active_sources_without_success_provider_routable` telt alleen
-  bronnen in `public_adapter` of `free_google_optional` met nog ontbrekend
+  bronnen in `public_adapter` of `public_adapter` met nog ontbrekend
   bewijs. Verifieer vóór uitvoering altijd live `Bronnen.status`.
 - `registry_active_sources_without_success_by_route` laat de onderverdeling
   van alle actief-onbemeten bronnen zien. Routes zonder bewezen dekking blijven

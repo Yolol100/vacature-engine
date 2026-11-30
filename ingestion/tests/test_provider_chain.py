@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from vacature_ingestion.provider_chain import advance, searxng_search, ORDER, _local_index, _google, _candidate, _public_url
+from vacature_ingestion.provider_chain import advance, ORDER, _local_index, _candidate, _public_url
 from vacature_ingestion.source_batch import routes_for, StopScan, run_batch
 
 POLICY = {"max_posting_age_days":"7","min_monthly_salary_eur":"3000",
@@ -126,11 +126,9 @@ class ChainTests(unittest.TestCase):
             s=advance(p,td,QUERIES,response=response("exa","blocked"),**args)
             self.assertEqual(s["pending"]["provider"],"chatgpt_web_browser")
             s=advance(p,td,QUERIES,response=response("chatgpt_web_browser",hits=[hit(),hit(URL+"?utm_source=a"),hit("https://apply.workable.com/j/ABC123/apply")]),**args)
-            self.assertEqual(s["pending"]["provider"],"google")
-            s=advance(p,td,QUERIES,response=response("google","unavailable"),**args)
             self.assertIsNone(s["pending"])
             self.assertEqual(tuple(x["provider"] for x in s["stages"]),ORDER)
-            self.assertEqual([x["status"] for x in s["stages"][:3]],["blocked","completed","unavailable"])
+            self.assertEqual([x["status"] for x in s["stages"][:2]],["blocked","completed"])
             self.assertEqual(len(reader.urls),1)
             self.assertEqual(len(s["candidate_discovery"]),2)
             r=json.loads((Path(td)/"coverage_report.json").read_text())
@@ -161,7 +159,7 @@ class ChainTests(unittest.TestCase):
             root=Path(td)
             path=root/"old.json"
             path.write_text(json.dumps({"candidate_discovery":[]}))
-            args=dict(historical_reports=[path],excluded=list(ORDER[1:5]))
+            args=dict(historical_reports=[path],excluded=list(ORDER[1:3]))
             p=plan()
             advance(p,root/"run",QUERIES,**args)
             path.write_text(json.dumps({"candidate_discovery":[hit(source_ids=["site"])]}))
@@ -173,21 +171,21 @@ class ChainTests(unittest.TestCase):
             root=Path(td)
             path=root/"old.json"
             path.write_text(json.dumps({"candidate_discovery":[]}))
-            args=dict(historical_reports=[path],excluded=["exa","chatgpt_web_browser","searxng","direct_sources"],allow_free_google=True)
-            def changed(*args):
+            args=dict(historical_reports=[path],excluded=["exa","chatgpt_web_browser"],reader=Reader(),direct_batches=1)
+            def changed(*args, **kwargs):
                 path.write_text(json.dumps({"candidate_discovery":[hit(source_ids=["site"])]}))
-                return {"status":"unavailable","reason":"fixture","queries":[],"visited_urls":[],"hits":[]}
-            with patch("vacature_ingestion.provider_chain._google",side_effect=changed):
+                return run_batch(*args, **kwargs)
+            with patch("vacature_ingestion.provider_chain.run_batch",side_effect=changed):
                 s=advance(plan(),root/"run",QUERIES,**args)
             self.assertEqual(s["stages"][-1]["status"],"unavailable")
-            self.assertEqual(s["candidate_discovery"],[])
+            self.assertFalse(any(c["historical_only"] for c in s["candidate_discovery"]))
 
     def test_no_paid_providers_without_explicit_approval(self):
-        with tempfile.TemporaryDirectory() as td, patch("vacature_ingestion.provider_chain._google") as google, patch("vacature_ingestion.provider_chain.searxng_search") as sx:
+        with tempfile.TemporaryDirectory() as td:
             s=advance(plan(),td,QUERIES,wait_external=False,reader=Reader(),direct_batches=1)
-            self.assertEqual([x["status"] for x in s["stages"][:4]],["not_reached"]*4)
-            google.assert_not_called()
-            sx.assert_not_called()
+            self.assertEqual([x["status"] for x in s["stages"][:2]],["not_reached"]*2)
+            self.assertEqual(tuple(x["provider"] for x in s["stages"]),ORDER)
+            self.assertFalse({"google","searxng"} & set(ORDER))
 
     def test_source_and_exclusion_policy_change_requires_new_run(self):
         with tempfile.TemporaryDirectory() as td:
@@ -253,7 +251,7 @@ class ChainTests(unittest.TestCase):
             with patch("vacature_ingestion.provider_chain.run_batch") as run:
                 s=advance(p,td,QUERIES,**args)
                 run.assert_not_called()
-                self.assertEqual(s["stages"][4]["reason"],"interrupted_stage_no_automatic_replay")
+                self.assertEqual(s["stages"][2]["reason"],"interrupted_stage_no_automatic_replay")
 
     def test_local_historical_index_scope_and_staleness(self):
         with tempfile.TemporaryDirectory() as td:
@@ -271,46 +269,10 @@ class ChainTests(unittest.TestCase):
             r=Reader(StopScan("http_429",http_status=429))
             s=advance(plan(),td,QUERIES,excluded=["exa","chatgpt_web_browser","google","searxng","local_index"],reader=r,direct_batches=4)
             self.assertEqual(len(r.urls),1)
-            self.assertEqual(s["stages"][4]["status"],"partial")
+            self.assertEqual(s["stages"][2]["status"],"partial")
 
-    def test_google_free_gate_optional_and_registry_bound(self):
-        with tempfile.TemporaryDirectory() as td,patch("vacature_ingestion.provider_chain._google",return_value={"status":"blocked","reason":"free_quota_blocked","queries":[],"visited_urls":[],"hits":[]}) as g:
-            s=advance(plan(),td,QUERIES,excluded=["exa","chatgpt_web_browser","searxng","direct_sources","local_index"],allow_free_google=True)
-            g.assert_called_once()
-            self.assertEqual(s["stages"][2]["status"],"blocked")
-        with tempfile.TemporaryDirectory() as td,patch("vacature_ingestion.provider_chain._google") as g:
-            p=routes_for([row("site","https://example.com/jobs")],[],POLICY)
-            advance(p,td,QUERIES,excluded=["exa","chatgpt_web_browser","searxng","direct_sources","local_index"],allow_free_google=True)
-            g.assert_not_called()
 
-    def test_searxng_refuses_excluded_google_and_stops_on_http_429(self):
-        for engines in (["google"],["startpage"]):
-            with self.assertRaises(ValueError):
-                searxng_search(QUERIES,8888,engines,excluded=["google"])
-        with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
-            conn=cls.return_value
-            conn.getresponse.return_value.status=429
-            res=searxng_search(QUERIES,8888,["mojeek"])
-            self.assertEqual(res["status"],"blocked")
-            cls.assert_called_once_with("127.0.0.1",8888,timeout=8)
-            conn.request.assert_called_once()
 
-    def test_searxng_schema_unresponsive_upstream_and_no_redirect(self):
-        with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
-            conn=cls.return_value
-            r=conn.getresponse.return_value
-            r.status=200
-            r.read.return_value=json.dumps({"results":[{"url":URL,"title":"WordPress Developer","engines":["mojeek"]}],"unresponsive_engines":[["mojeek","rate limit"]]}).encode()
-            out=searxng_search(QUERIES,8888,["mojeek"])
-            self.assertEqual(out["status"],"blocked")
-            self.assertEqual(len(out["hits"]),1)
-            self.assertEqual(out["visited_urls"],[])
-            self.assertEqual(out["result_urls"],[URL])
-            cls.assert_called_once()
-        with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
-            cls.return_value.getresponse.return_value.status=302
-            self.assertEqual(searxng_search(QUERIES,8888,["mojeek"])["status"],"unavailable")
-            cls.assert_called_once()
 
     def test_skipped_provider_cannot_inject_fake_hits(self):
         with tempfile.TemporaryDirectory() as td:
@@ -322,14 +284,16 @@ class ChainTests(unittest.TestCase):
             self.assertEqual(s["pending"]["provider"],"chatgpt_web_browser")
 
     def test_bound_exclusions_cannot_be_reenabled(self):
-        with tempfile.TemporaryDirectory() as td, patch("vacature_ingestion.provider_chain._google") as g:
+        with tempfile.TemporaryDirectory() as td:
             p=routes_for([row("google-jobs","https://www.google.com/search","discovery")],[],
                          {**POLICY,"provider_chain":True,"excluded_providers":["exa","google"]})
-            s=advance(p,td,QUERIES,excluded=["chatgpt_web_browser","searxng","direct_sources","local_index"],allow_free_google=True,target=9)
-            g.assert_not_called()
+            s=advance(p,td,QUERIES,excluded=["chatgpt_web_browser","direct_sources","local_index"],target=9)
             self.assertEqual(s["stages"][0]["status"],"not_reached")
-            self.assertEqual(s["stages"][2]["status"],"not_reached")
-            self.assertEqual(json.loads((Path(td)/"coverage_report.json").read_text())["target_count"],9)
+            report=json.loads((Path(td)/"coverage_report.json").read_text())
+            self.assertEqual(report["target_count"],9)
+            self.assertEqual([x["provider"] for x in report["discovery_stages"]],
+                             ["exa","chatgpt_web_browser"])
+            self.assertNotIn("google", [x["provider"] for x in report["discovery_stages"]])
 
     def test_marketplace_is_not_requested_and_remains_in_ledger(self):
         rows = [row("site","https://example.com/jobs"),
@@ -340,7 +304,7 @@ class ChainTests(unittest.TestCase):
         self.assertEqual(market["reason"],"excluded_marketplace")
         with tempfile.TemporaryDirectory() as td:
             r=Reader()
-            s=advance(p,td,QUERIES,excluded=list(ORDER[:4])+["local_index"],reader=r,direct_batches=1)
+            s=advance(p,td,QUERIES,excluded=list(ORDER[:2])+["local_index"],reader=r,direct_batches=1)
             self.assertEqual(r.urls,["https://example.com/jobs"])
             out=json.loads((Path(td)/"coverage_report.json").read_text())
             self.assertEqual(next(x for x in out["sources"] if x["source_id"]=="market")["status"],"not_reached")
@@ -364,79 +328,10 @@ class ChainTests(unittest.TestCase):
         self.assertEqual(len(p["tasks"]),1)
         self.assertEqual(p["tasks"][0]["base_url"],"https://freelancer.example.com/jobs")
 
-    def test_searxng_pages_end_on_duplicate_without_retry(self):
-        with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
-            conn=cls.return_value
-            response=conn.getresponse.return_value
-            response.status=200
-            response.read.return_value=json.dumps({"results":[{"url":URL,"title":"WordPress Developer","engines":["mojeek"]}]}).encode()
-            out=searxng_search(QUERIES[:1],8888,["mojeek"])
-            self.assertEqual(out["status"],"completed")
-            self.assertEqual(len(out["hits"]),1)
-            self.assertEqual(conn.request.call_count,2)
-            self.assertIn("pageno=2",conn.request.call_args.args[1])
 
-    def test_google_mid_batch_failure_retains_first_query_hits(self):
-        from vacature_ingestion.http import FetchError
-        from test_free_google_discovery import free_account
-        first={"organic_results":[{"title":"WordPress Developer","link":URL}]}
-        with patch.dict("os.environ",{"SERPAPI_API_KEY":"fixture"},clear=True), patch(
-            "vacature_ingestion.adapters.serpapi_google._get_json",
-            side_effect=[free_account(),first,FetchError("provider_http_error","fixture",status=429)]) as get:
-            result=_google(QUERIES,{"google-jobs"})
-        self.assertEqual(result["status"],"blocked")
-        self.assertEqual(result["queries"],QUERIES[:1])
-        self.assertEqual([x["url"] for x in result["hits"]],[URL])
-        self.assertEqual(get.call_count,3)
 
-    def test_independent_upstream_continues_after_upstream_refusal(self):
-        with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
-            conn=cls.return_value
-            r=conn.getresponse.return_value
-            r.status=200
-            r.read.side_effect=[
-                json.dumps({"results":[],"unresponsive_engines":[["mojeek","rate limit"]]}).encode(),
-                json.dumps({"results":[{"url":URL,"title":"WordPress Developer","engines":["brave"]}]}).encode(),
-                json.dumps({"results":[]}).encode()]
-            out=searxng_search(QUERIES[:1],8888,["mojeek","brave"])
-            self.assertEqual(out["status"],"partial")
-            self.assertEqual(len(out["hits"]),1)
-            self.assertEqual([x["status"] for x in out["engine_outcomes"]],["blocked","completed"])
-            self.assertEqual(out["result_urls"],[URL])
-            self.assertEqual(out["visited_urls"],[])
-            self.assertEqual(conn.request.call_count,3)
-            self.assertIn("engines=mojeek",conn.request.call_args_list[0].args[1])
-            self.assertIn("engines=brave",conn.request.call_args_list[1].args[1])
 
-    def test_searxng_keeps_non_candidate_urls_and_partial_evidence(self):
-        with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
-            conn=cls.return_value
-            r=conn.getresponse.return_value
-            r.status=200
-            other="https://example.com/about"
-            r.read.side_effect=[
-                json.dumps({"results":[{"url":other,"title":"About","engines":["mojeek"]}]}).encode(),
-                json.dumps({"results":[]}).encode(),
-                json.dumps({"results":[{"url":URL,"title":"WordPress Developer","engines":["brave"]}],"unresponsive_engines":[["brave","rate limit"]]}).encode()]
-            with tempfile.TemporaryDirectory() as td:
-                s=advance(plan(),td,QUERIES[:1],excluded=["exa","chatgpt_web_browser","google","direct_sources","local_index"],searxng={"port":8888,"engines":["mojeek","brave"]})
-                stage=s["stages"][3]
-                self.assertEqual(stage["status"],"partial")
-                self.assertEqual(stage["result_urls"],[other,URL])
-                self.assertEqual(stage["visited_urls"],[])
-                self.assertEqual(stage["candidate_count"],1)
 
-    def test_local_refusal_does_not_rotate_upstream_and_bang_is_rejected(self):
-        with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
-            cls.return_value.getresponse.return_value.status=403
-            out=searxng_search(QUERIES,8888,["mojeek","brave"])
-            self.assertEqual(out["status"],"blocked")
-            cls.assert_called_once()
-        with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
-            for engines,queries in ((["google"],QUERIES),(["mojeek"],["!google WordPress"])):
-                with self.assertRaises(ValueError):
-                    searxng_search(queries,8888,engines)
-            cls.assert_not_called()
 
     def test_interruption_preserves_direct_checkpoint_candidates(self):
         with tempfile.TemporaryDirectory() as td:
@@ -452,7 +347,7 @@ class ChainTests(unittest.TestCase):
             with patch("vacature_ingestion.provider_chain.run_batch") as again:
                 out=advance(p,td,QUERIES,**args)
             again.assert_not_called()
-            self.assertEqual(out["stages"][4]["reason"],"interrupted_direct_pages_preserved")
+            self.assertEqual(out["stages"][2]["reason"],"interrupted_direct_pages_preserved")
             self.assertEqual(len(out["candidate_discovery"]),1)
             final=json.loads((root/"coverage_report.json").read_text())
             self.assertEqual(final["network_pages"],1)
@@ -475,7 +370,7 @@ class ChainTests(unittest.TestCase):
             self.assertEqual(len(reader.urls),2)
             self.assertEqual(set(reader.urls),{t["base_url"] for t in p["tasks"]})
             self.assertEqual(len(out["candidate_discovery"]),2)
-            self.assertEqual(out["stages"][4]["reason"],"interrupted_direct_pages_preserved")
+            self.assertEqual(out["stages"][2]["reason"],"interrupted_direct_pages_preserved")
 
     def test_interrupted_inflight_request_is_not_replayed(self):
         with tempfile.TemporaryDirectory() as td:
@@ -507,7 +402,7 @@ class ChainTests(unittest.TestCase):
                 raise OSError("fixture")
             with patch("vacature_ingestion.provider_chain.run_batch",side_effect=interrupted):
                 out=advance(p,td,QUERIES,excluded=["exa","chatgpt_web_browser","google","searxng","local_index"],direct_batches=1)
-            self.assertEqual(out["stages"][4]["reason"],"direct_stage_failed_pages_preserved")
+            self.assertEqual(out["stages"][2]["reason"],"direct_stage_failed_pages_preserved")
             self.assertEqual(len(out["candidate_discovery"]),1)
 
     def test_new_chain_refuses_unrelated_direct_checkpoint(self):

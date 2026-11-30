@@ -353,7 +353,7 @@ def routes_for(rows, specs, policy):
     for sid,row in active.items():
         route_ids = source_tasks[sid]
         source_rows.append({**row,"task_ids":route_ids,
-            "reason":"excluded_marketplace" if sid in marketplace_ids else None if route_ids else (("user_excluded_google" if "google" in policy.get("excluded_providers",["google"]) else "external_google_discovery_only") if sid == "google-jobs" else "exact_listing_or_tenant_search_required")})
+            "reason":"excluded_marketplace" if sid in marketplace_ids else None if route_ids else ("retired_provider" if sid == "google-jobs" else "exact_listing_or_tenant_search_required")})
     # Prioritize precise WordPress routes, not a specific employer.
     order = sorted(tasks, key=lambda k: (0 if tasks[k]["kind"] in {"himalayas","jobicy","remoshift","jsonfeed","remotejobs","rss","wpjson"} else 1 if tasks[k]["kind"] in {"ashby","greenhouse","lever","workable","personio"} else 2,k))
     plan = {"sources":source_rows,"tasks":[tasks[k] for k in order],
@@ -1130,7 +1130,7 @@ def report(plan,state,*,target=7,web_queries=()):
         "target_count":target,"verified_count":0,"shortlist":[],"candidate_discovery":list(candidates.values()),
         "discovery_stages":[{"provider":provider,"status":"not_reached",
             "reason":"excluded_by_caller" if provider in excluded else "direct_only_no_connector"}
-            for provider in ("exa","chatgpt_web_browser","google")],
+            for provider in ("exa","chatgpt_web_browser")],
         "source_counts":dict(Counter(s["status"] for s in sources)),"task_counts":dict(Counter(s["status"] for s in state["tasks"].values())),
         "network_pages":sum(len(s["pages"]) for s in state["tasks"].values()),"register_writes":0,"external_submissions":0}
 
@@ -1159,12 +1159,8 @@ def main(argv=None):
     parser.add_argument("--retry-transient",action="store_true")
     parser.add_argument("--provider-chain",action="store_true",
                         help="Use the on-demand fallback chain; local CLI cannot call ChatGPT tools")
-    parser.add_argument("--allow-free-google",action="store_true",
-                        help="Explicitly allow the existing verified free SerpApi gate")
     parser.add_argument("--public-query",action="append",default=[],
                         help="Current public search query; never include private candidate data")
-    parser.add_argument("--searxng-port",type=int)
-    parser.add_argument("--searxng-engine",action="append",default=[])
     parser.add_argument("--historical-report",type=Path,action="append",default=[])
     args=parser.parse_args(argv)
     if args.batches is None:
@@ -1193,15 +1189,8 @@ def main(argv=None):
     if set(policy)!=relevant or policy["vacancy_search_stop_when_target_verified"]!="FALSE" or policy["vacancy_search_mode"]!="exhaustive_all_active_sources":
         raise RegistrySourceError("Current exhaustive search Config required")
     excluded=["exa","chatgpt_web_browser"]
-    if not args.allow_free_google:
-        excluded.append("google")
-    if not args.provider_chain:
-        excluded=["exa","google"]
-    if args.allow_free_google and not args.provider_chain:
-        parser.error("--allow-free-google requires --provider-chain")
-    if args.provider_chain and (not args.public_query or
-            bool(args.searxng_port) != bool(args.searxng_engine)):
-        parser.error("Supply public queries and both local SearXNG options when used")
+    if args.provider_chain and not args.public_query:
+        parser.error("Supply public queries")
     policy.update({"requested_language":"en","excluded_providers":excluded,"target_count":args.target})
     if args.provider_chain:
         policy["provider_chain"]=True
@@ -1212,10 +1201,7 @@ def main(argv=None):
     atomic_json(args.out_dir/"route-plan.json",plan)
     if args.provider_chain:
         from .provider_chain import advance
-        config=({"port":args.searxng_port,"engines":args.searxng_engine}
-                if args.searxng_port else None)
         state=advance(plan,args.out_dir,args.public_query,excluded=excluded,wait_external=False,
-                      allow_free_google=args.allow_free_google,searxng=config,
                       historical_reports=args.historical_report,direct_batches=args.batches,
                       batch_size=args.batch_size,page_cap=args.page_cap,target=args.target)
         print(json.dumps({"stages":state["stages"],"candidate_count":len(state["candidate_discovery"])}))

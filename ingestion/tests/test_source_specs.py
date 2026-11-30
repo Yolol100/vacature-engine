@@ -197,9 +197,9 @@ def _validate_deploy_spec_contract(specs: object) -> None:
 
 
 class SourceSpecTests(unittest.TestCase):
-    def test_only_two_technical_source_configurations_remain(self):
+    def test_only_deploy_adapter_configuration_remains(self):
         files = sorted(p.name for p in ROOT.glob("source-specs.*.json"))
-        self.assertEqual(["source-specs.deploy.json", "source-specs.google-optional.json"], files)
+        self.assertEqual(["source-specs.deploy.json"], files)
 
     def test_deploy_source_instances_are_unique(self):
         specs = _load("source-specs.deploy.json")
@@ -307,29 +307,7 @@ class SourceSpecTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unapproved WordPress Jobs category"):
             _validate_deploy_spec_contract([spec])
 
-    def test_google_requires_explicit_registered_source(self):
-        google = _load("source-specs.google-optional.json")
-        self.assertEqual(1, len(google))
-        self.assertEqual("google-jobs", google[0].get("source_id"))
 
-    def test_google_queries_cover_current_wordpress_scope_and_remote(self):
-        google = _load("source-specs.google-optional.json")
-        options = google[0].get("options", {})
-        queries = options.get("queries", [])
-        self.assertEqual(6, len(queries))
-        self.assertLessEqual(len(queries), options["max_requests_per_run"])
-        self.assertGreaterEqual(options["free_quota_reserve"], 10)
-        combined = "\n".join(queries).casefold()
-        for keyword in (
-            "woocommerce", "elementor", "wordpress support",
-            "gutenberg", "acf", "web designer", "front-end developer",
-            "site:apply.bruntworkcareers.co/jobs/", "site:storejobs.dev",
-            "site:careers.thatworks.agency/jobs/", "part-time",
-        ):
-            with self.subTest(keyword=keyword):
-                self.assertIn(keyword, combined)
-        self.assertNotIn("ai workflow automation", combined)
-        self.assertNotIn("shopify", combined)
 
 
     def test_deploy_config_has_safe_hosts_schema_and_register_bindings(self):

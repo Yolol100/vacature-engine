@@ -34,6 +34,20 @@ class RecoveryTests(unittest.TestCase):
                          "verify_listing_pagination_and_exact_official_roles")
         self.assertEqual(by_id["active-a"]["status"], "followup_not_executed")
 
+    def test_retired_provider_is_not_queued_or_recovered(self):
+        report = build_source_recovery_handoff(
+            [{"source_id":"google-jobs","status":"active",
+              "base_url":"https://www.google.com/search"}],
+            {"sources":[{"source_id":"google-jobs",
+                         "coverage_route":"retired_provider",
+                         "execution":"not_reached_retired_by_user"}]},
+            [],
+        )
+        self.assertEqual(report["unresolved_active_sources"],0)
+        self.assertEqual(report["queued_source_ids"],[])
+        self.assertEqual(report["first_batch"],[])
+        self.assertEqual(report["status"],"no_followup_required")
+
     def test_known_recheck_is_only_suggested_for_exact_permitted_route(self):
         source = {"source_id": "the-hub", "status": "active", "base_url": "https://thehub.io/jobs"}
         coverage = {"sources": [{"source_id": "the-hub", "execution": "not_attempted"}]}

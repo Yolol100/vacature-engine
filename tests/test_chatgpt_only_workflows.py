@@ -21,7 +21,7 @@ class ManualOnlyWorkflowTests(unittest.TestCase):
 
     def test_manual_source_specs_retained(self):
         self.assertTrue((ROOT / "ingestion/source-specs.deploy.json").exists())
-        self.assertTrue((ROOT / "ingestion/source-specs.google-optional.json").exists())
+        self.assertFalse((ROOT / "ingestion/source-specs.google-optional.json").exists())
         self.assertIn("Vacature Register", (ROOT / "README.md").read_text(encoding="utf-8"))
 
 if __name__ == "__main__":

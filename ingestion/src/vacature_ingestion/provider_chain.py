@@ -6,7 +6,6 @@ actual connector results when requested. Local stages reuse existing readers.
 from __future__ import annotations
 
 import hashlib
-import http.client
 import json
 import os
 import re
@@ -19,8 +18,11 @@ from .source_batch import (TERMS, MATCH, PublicReader, atomic_json, credential_q
                            digest, initial_state, job_key, linkval,
                            now, query_keys, report, run_batch, textval, is_marketplace)
 
-ORDER = ("exa", "chatgpt_web_browser", "google", "searxng", "direct_sources", "local_index")
-EXTERNAL = ORDER[:3]
+ORDER = ("exa", "chatgpt_web_browser", "direct_sources", "local_index")
+EXTERNAL = ORDER[:2]
+# Legacy exclusion names are accepted only to normalize older callers.
+# None is a runnable provider or appears in ORDER.
+LEGACY_EXCLUSIONS = frozenset({"google", "searxng", "serpapi_google"})
 STATUSES = {"completed", "blocked", "unavailable", "not_reached"}
 MAX_HITS = 2000
 
@@ -80,7 +82,7 @@ def _candidate(raw, provider, active, *, historical=False):
         return None
     apply_hint = _public_url(raw.get("apply_url_hint"))
     # External search hints never carry registered source attribution.
-    if provider in EXTERNAL or provider == "searxng":
+    if provider in EXTERNAL:
         ids = []
     else:
         feed_source = PUBLIC_FEED_PROVIDER_IDS.get(raw_provider)
@@ -166,116 +168,6 @@ def _checked_result(value, planned):
                    visited_urls=urls, hits=hits)
 
 
-def searxng_search(queries, port, engines, *, excluded=(), timeout=8):
-    """Only an operator-approved local instance; no public instance rotation."""
-    if type(port) is not int or not 1024 <= port <= 65535:
-        raise ValueError("Invalid local SearXNG port")
-    if (not isinstance(engines, (list, tuple)) or not 1 <= len(engines) <= 8
-            or any(not isinstance(e, str) or not re.fullmatch(r"[a-z0-9][a-z0-9 _-]{0,39}", e) for e in engines)
-            or len(set(engines)) != len(engines)):
-        raise ValueError("Explicit approved upstream engines required")
-    # Never route a blocked Google provider through a metasearch wrapper.
-    # Known independent web-index choices only; operator still confirms terms.
-    if any(e not in {"mojeek", "brave"} for e in engines):
-        raise ValueError("Only explicitly authorized independent search engines are supported")
-    if any("!" in q for q in queries):
-        raise ValueError("SearXNG engine-selection query syntax is not allowed")
-    hits, attempted, urls = [], [], []
-    if len(engines)>1:
-        outcomes = []
-        for engine in engines:
-            part = searxng_search(queries, port, [engine], excluded=excluded, timeout=timeout)
-            hits.extend(part["hits"])
-            attempted.extend(part["queries"])
-            urls.extend(part.get("result_urls", []))
-            outcomes.append({"engine":engine,"status":part["status"],"reason":part["reason"]})
-            if len(hits)>=MAX_HITS or part["reason"].startswith("searxng_http_") or part["reason"]=="local_searxng_unavailable_or_invalid":
-                break  # Local server refusal/unavailability is not an upstream failure.
-        completed = len(outcomes)==len(engines) and all(x["status"]=="completed" for x in outcomes)
-        status = "completed" if completed else "partial" if hits or any(x["status"]=="completed" for x in outcomes) else outcomes[-1]["status"]
-        return {**_result(status, "bounded_upstream_search" if completed else "upstream_chain_incomplete",
-                          queries=list(dict.fromkeys(attempted)), hits=hits[:MAX_HITS],
-                          result_urls=urls),
-                "engine_outcomes":outcomes}
-    for query in queries:
-        attempted.append(query)
-        seen = set()
-        for page in range(1, 4):
-            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
-            try:
-                conn.request("GET", "/search?" + urlencode({"q": query, "format": "json",
-                             "engines": ",".join(engines), "language": "en-US", "pageno": page}),
-                             headers={"Accept": "application/json", "Connection": "close"})
-                res = conn.getresponse()
-                if res.status != 200:
-                    return _result("blocked" if res.status in (401, 403, 429) else "unavailable",
-                                   f"searxng_http_{res.status}", queries=attempted, hits=hits, result_urls=urls)
-                raw = res.read(2_000_001)
-                if len(raw) > 2_000_000:
-                    raise ValueError("response cap")
-                payload = json.loads(raw)
-                if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
-                    raise ValueError("invalid response")
-                new = set()
-                for item in payload["results"][:100]:
-                    if not isinstance(item, dict):
-                        continue
-                    origins = item.get("engines") or [item.get("engine")]
-                    if not isinstance(origins, list) or not origins or any(e not in engines for e in origins):
-                        raise ValueError("unapproved upstream result")
-                    url = _public_url(item.get("url"))
-                    if url and url not in seen and url not in new:
-                        new.add(url)
-                        urls.append(url)
-                        hits.append({"url": url, "title": item.get("title"), "snippet": item.get("content")})
-                if payload.get("unresponsive_engines"):
-                    return _result("blocked", "upstream_unresponsive_or_denied_no_retry",
-                                   queries=attempted, hits=hits, result_urls=urls)
-                if len(hits) >= MAX_HITS:
-                    return _result("unavailable", "candidate_limit_reached",
-                                   queries=attempted, hits=hits[:MAX_HITS], result_urls=urls)
-                if not new:
-                    break
-                seen.update(new)
-            except (OSError, http.client.HTTPException, ValueError, RecursionError):
-                return _result("unavailable", "local_searxng_unavailable_or_invalid",
-                               queries=attempted, hits=hits, result_urls=urls)
-            finally:
-                conn.close()
-    return _result("completed", "bounded_search_only", queries=attempted, hits=hits, result_urls=urls)
-
-
-def _google(queries, active):
-    if "google-jobs" not in active:
-        return _result("not_reached", "google_source_not_active")
-    # Reuse the existing fail-closed free-plan preflight, never an alternative
-    # Google scraper or a new paid API.
-    from .adapters.serpapi_google import SerpApiGoogleAdapter
-    from .models import SourceSpec
-    from .http import FetchError
-    spec = SourceSpec("google-jobs", "discovery", "serpapi_google", "worldwide",
-                      max_jobs=200, timeout_seconds=10, retries=0,
-                      options={"queries": queries, "max_pages": 1,
-                               "max_requests_per_run": len(queries), "free_quota_reserve": 10})
-    hits, completed = [], []
-    def on_page(query, rows):
-        hits[:] = rows
-        if query not in completed:
-            completed.append(query)
-    try:
-        hits = SerpApiGoogleAdapter().fetch(None, spec, on_page=on_page)
-        complete = set(completed)==set(queries)
-        return _result("completed" if complete else "unavailable",
-                       "bounded_free_google_search" if complete else "incomplete_provider_query_batch",
-                       queries=completed, visited_urls=["https://serpapi.com/search.json"] if completed else [],
-                       hits=hits)
-    except FetchError as exc:
-        blocked = exc.category in {"free_quota_blocked", "provider_error"} or exc.status in {401, 403, 429}
-        return _result("blocked" if blocked else "unavailable", exc.category,
-                       queries=completed, visited_urls=["https://serpapi.com/search.json"] if completed else [],
-                       hits=hits)
-
-
 def _historical_bytes(path):
     with Path(path).open("rb") as f:
         raw = f.read(20_000_001)
@@ -329,7 +221,7 @@ def _direct_result(plan, directory, current, target, reason):
 
 
 def advance(plan, directory, queries, *, excluded=(), response=None,
-            wait_external=True, allow_free_google=False, searxng=None,
+            wait_external=True,
             historical_reports=(), direct_batches=20, batch_size=32, page_cap=6,
             target=7, reader=None):
     """Run all available stages; pause only for an actual controller tool call.
@@ -347,30 +239,26 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
             or type(target) is not int or not 1 <= target <= 50):
         raise ValueError("Invalid direct batch budget")
     excluded = sorted(set(excluded) | set(plan.get("provider_exclusions", [])))
-    if any(p not in ORDER for p in excluded):
+    if any(p not in ORDER and p not in LEGACY_EXCLUSIONS for p in excluded):
         raise ValueError("Unknown excluded provider")
+    excluded = sorted(set(excluded) - LEGACY_EXCLUSIONS)
     rows = plan["sources"]
     active = {s["source_id"] for s in rows}
     if len(rows) != len(active) or any(s.get("status") != "active" for s in rows):
         raise ValueError("Invalid active source snapshot")
     if not active:
         raise ValueError("Current active Register required")
-    if any(s["source_id"]=="google-jobs" and s.get("reason")=="user_excluded_google" for s in rows):
-        excluded=sorted(set(excluded)|{"google"})
     if any(is_marketplace(t["base_url"]) or any(
             is_marketplace(row["base_url"]) for row in rows if row["source_id"] in t["source_ids"])
             for t in plan["tasks"]):
         raise ValueError("Rebuild provider-chain plan with marketplace exclusions")
-    # Snapshot only public paths. No arbitrary provider endpoints or secrets.
-    if searxng is not None and (not isinstance(searxng,dict) or set(searxng)!={"port","engines"}):
-        raise ValueError("Invalid local SearXNG configuration")
     historical_reports=tuple(Path(p).resolve() for p in historical_reports)
     historical_digests=[hashlib.sha256(_historical_bytes(p)).hexdigest() for p in historical_reports]
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "provider-chain.json"
     lock = directory / "provider-chain.lock"
-    signature = digest([plan["plan_sha256"], queries, excluded, allow_free_google, searxng,
+    signature = digest([plan["plan_sha256"], queries, excluded,
                         [[str(p), h] for p,h in zip(historical_reports,historical_digests)], direct_batches, batch_size, page_cap, target])
     fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
@@ -379,9 +267,9 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
         if not path.exists() and (directory/"source-checkpoint.json").exists():
             raise ValueError("New provider chain cannot reuse an unrelated source checkpoint")
         state = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
-            "schema": "provider-chain.v1", "signature": signature, "started_at": now(),
+            "schema": "provider-chain.v2", "signature": signature, "started_at": now(),
             "run_id": initial_state(plan)["run_id"], "stages": [], "candidate_discovery": [], "pending": None}
-        if state.get("signature") != signature or state.get("schema") != "provider-chain.v1":
+        if state.get("signature") != signature or state.get("schema") != "provider-chain.v2":
             raise ValueError("Provider chain inputs changed; use a new run directory")
         if [s["provider"] for s in state["stages"]] != list(ORDER[:len(state["stages"])]):
             raise ValueError("Invalid checkpoint stage order")
@@ -395,9 +283,7 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
             start = pending["started_at"] if pending else now()
             if provider in excluded:
                 value = _result("not_reached", "excluded_by_caller")
-            elif provider == "google" and "google-jobs" not in active:
-                value = _result("not_reached", "google_source_not_active")
-            elif provider in EXTERNAL and not (provider == "google" and allow_free_google):
+            elif provider in EXTERNAL:
                 if response is not None:
                     try:
                         value = _checked_result(response, queries)
@@ -421,12 +307,7 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
                     state["pending"] = {"provider":provider,"started_at":start,"batches_started":0}
                     atomic_json(path,state)
                 try:
-                    if provider == "google":
-                        value = _google(queries, active)
-                    elif provider == "searxng":
-                        value = (searxng_search(queries, searxng["port"], searxng["engines"], excluded=excluded)
-                                 if searxng else _result("not_reached", "approved_local_instance_not_configured"))
-                    elif provider == "direct_sources":
+                    if provider == "direct_sources":
                         checkpoint = directory/"source-checkpoint.json"
                         current = _direct_checkpoint(plan,directory)
                         direct_reader = reader or PublicReader()
@@ -440,7 +321,7 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
                             state["pending"]["batches_started"] = index+1
                             atomic_json(path,state)
                             current = run_batch(plan,checkpoint,reader=direct_reader,limit=batch_size,
-                                                page_cap=page_cap,resume_partial=True,retry_transient=True,
+                                                page_cap=page_cap,resume_partial=True,retry_transient=False,
                                                 recover_interrupted=bool(pending and index==started))
                             if digest(current["tasks"])==before:
                                 break
@@ -501,7 +382,7 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
         final.update(run_id=state["run_id"], started_at=state["started_at"], finished_at=now(),
                      candidate_discovery=state["candidate_discovery"], provider_chain=state["stages"],
                      discovery_stages=[{k:v for k,v in s.items() if k!="candidate_count"}
-                                       for s in state["stages"][:3]],
+                                       for s in state["stages"][:len(EXTERNAL)]],
                      coverage_claim="partial", provider_chain_finished=True)
         atomic_json(directory / "coverage_report.json", final)
         return state

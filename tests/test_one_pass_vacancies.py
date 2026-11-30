@@ -16,7 +16,7 @@ from vacature_ingestion.runner import SourceRunResult
 from scripts.one_pass_vacancies import (
     _official_page_exclusion, _missing_ranking_evidence,
     _previous_index, _history_url_keys,
-    RegisterPreflightError, google_free_gate, live_policy, load_register, parse_table,
+    RegisterPreflightError, DiscoveryUnavailableError, live_policy, load_register, parse_table,
     evaluate_observations, plan_free_source_batches, run_once, screen_review_candidates,
     select_free_specs,
 )
@@ -781,16 +781,6 @@ class OnePassTests(unittest.TestCase):
         self.assertFalse(result["final_recommendations"])
         self.assertEqual(result["review_candidates"][0]["europe_official_scope"], "unknown")
 
-    def test_missing_key_and_quota_fallback(self):
-        s = SourceSpec("google-jobs", "discovery", "serpapi_google", "worldwide",
-                       options={"queries": ["WordPress remote"]})
-        with patch.dict(os.environ, {}, clear=True):
-            self.assertEqual(google_free_gate(s, 1), "not_configured")
-        with patch.dict(os.environ, {"SERPAPI_API_KEY": "test"}), patch(
-            "scripts.one_pass_vacancies._get_json",
-            return_value={"plan_id": "paid"}
-        ):
-            self.assertEqual(google_free_gate(s, 1), "not_verified_free_or_insufficient_quota")
 
     def test_free_source_order_follows_live_priority_and_curated_tenants(self):
         t = tables()
@@ -846,7 +836,7 @@ class OnePassTests(unittest.TestCase):
         self.assertTrue(any(s.source_type in {"discovery_api", "job_board"} for s in selected))
         self.assertTrue(all(s.adapter != "serpapi_google" for s in selected))
 
-    def test_fallback_when_google_blocked_and_no_final_claims(self):
+    def test_registered_source_scan_does_not_claim_final_without_verified_evidence(self):
         t = tables()
         class FakeRunner:
             def __init__(self, path): pass
@@ -856,26 +846,24 @@ class OnePassTests(unittest.TestCase):
                     success=True, fetched=1, normalized=1,
                     observations=[observation("https://jobs.ashbyhq.com/acme/unique",
                                               title="AI Automation Engineer")])
-        with patch("scripts.one_pass_vacancies.google_free_gate", return_value="not_verified_free_or_insufficient_quota"), \
-             patch("scripts.one_pass_vacancies.IngestionRunner", FakeRunner):
-            result = run_once(t, ROOT, "page-1", today=date(2026, 10, 19),
+        with patch("scripts.one_pass_vacancies.IngestionRunner", FakeRunner):
+            result = run_once(t, ROOT, "scan", today=date(2026, 10, 19),
                               max_free_sources=3)
-        self.assertEqual(result["google"], "not_verified_free_or_insufficient_quota")
         self.assertGreater(result["fallback_sources_successful"], 0)
         self.assertEqual(result["final_recommendations"], [])
-        self.assertEqual(result["review_count"], 1)
+        self.assertEqual(result["coverage"]["mode"], "scan")
+        self.assertNotIn("google", result)
 
-    def test_all_providers_fail_without_empty_success_claim(self):
+    def test_all_registered_sources_fail_without_empty_success_claim(self):
         class FailedRunner:
             def __init__(self, path): pass
             def close(self): pass
             def run_source(self, source):
                 return SourceRunResult(source_instance=source.instance_id,
                                        success=False, fetched=0, normalized=0)
-        with patch("scripts.one_pass_vacancies.google_free_gate", return_value="not_configured"), \
-             patch("scripts.one_pass_vacancies.IngestionRunner", FailedRunner):
-            with self.assertRaises(RuntimeError):
-                run_once(tables(), ROOT, "page-1", max_free_sources=3)
+        with patch("scripts.one_pass_vacancies.IngestionRunner", FailedRunner):
+            with self.assertRaises(DiscoveryUnavailableError):
+                run_once(tables(), ROOT, "scan", max_free_sources=3)
 
     def test_rotating_deploy_instances_reaches_sources_after_twenty(self):
         specs = json.loads((ROOT / "ingestion/source-specs.deploy.json").read_text())
@@ -905,56 +893,6 @@ class OnePassTests(unittest.TestCase):
         self.assertEqual(sum(map(len, exhaustive)), len(specs))
         self.assertTrue(all(len(batch) <= 8 for batch in exhaustive))
 
-    def test_generated_google_plan_is_bounded_and_reports_discovery_not_scans(self):
-        t = tables()
-        t["Bronnen"].append({
-            "source_id": "company-special", "status": "active",
-            "source_type": "employer_direct", "priority": "high",
-            "base_url": "https://careers.example.org/openings",
-        })
-        t["Config"].extend([
-            {"key": "target_role_search_terms", "value": "wordpress,woocommerce"},
-            {"key": "google_xray_domains",
-             "value": "jobs.ashbyhq.com,job-boards.greenhouse.io"},
-        ])
-        observed = []
-
-        class FakeRunner:
-            def __init__(self, path): pass
-            def close(self): pass
-            def run_source(self, spec):
-                observed.append(spec)
-                return SourceRunResult(
-                    source_instance=spec.instance_id, success=True,
-                    fetched=0, normalized=0, observations=[],
-                    registry_source_ids=[spec.source_id],
-                )
-
-        with patch("scripts.one_pass_vacancies.google_free_gate",
-                   return_value="ready"), \
-             patch("scripts.one_pass_vacancies.IngestionRunner", FakeRunner), \
-             patch("scripts.one_pass_vacancies.evaluate_observations",
-                   return_value={"final_recommendations": [], "review_count": 0}):
-            result = run_once(
-                t, ROOT, "page-1", today=date(2026, 10, 20),
-                max_free_sources=3, discovery_round=0, google_queries_per_run=8)
-        google = [spec for spec in observed if spec.adapter == "serpapi_google"]
-        self.assertEqual(len(google), 1)
-        queries = google[0].options["queries"]
-        self.assertTrue(any("site:careers.example.org" in q for q in queries))
-        self.assertTrue(any("site:jobs.ashbyhq.com" in q for q in queries))
-        self.assertLessEqual(len(queries), 8)
-        self.assertEqual(google[0].options["max_requests_per_run"], len(queries))
-        coverage = result["coverage"]
-        self.assertEqual(coverage["google_query_count"], len(queries))
-        byid = {item["source_id"]: item for item in coverage["sources"]}
-        self.assertEqual(byid["company-special"]["coverage_route"],
-                         "google_site_discovery_only")
-        self.assertEqual(byid["company-special"]["execution"],
-                         "google_batch_succeeded_query_unconfirmed")
-        self.assertEqual(byid["google-jobs"]["execution"],
-                         "google_provider_batch_succeeded")
-        self.assertEqual(result["final_recommendations"], [])
 
     def test_manual_script_entrypoint_imports_without_network(self):
         result = subprocess.run(
@@ -962,11 +900,11 @@ class OnePassTests(unittest.TestCase):
             cwd=ROOT, capture_output=True, text=True, timeout=10, check=False)
         self.assertEqual(result.returncode, 0, result.stderr[-1500:])
         self.assertIn("--discovery-round", result.stdout)
-        self.assertIn("--google-queries-per-run", result.stdout)
+        self.assertNotIn("--google-queries-per-run", result.stdout)
+        self.assertIn("--mode {check,scan}", result.stdout)
 
     def test_check_never_fetches_vacancies(self):
-        with patch("scripts.one_pass_vacancies.google_free_gate", return_value="ready"), \
-             patch("scripts.one_pass_vacancies.IngestionRunner") as runner:
+        with patch("scripts.one_pass_vacancies.IngestionRunner") as runner:
             result = run_once(tables(), ROOT, "check")
         runner.assert_not_called()
         self.assertEqual(result["search_requests"], 0)

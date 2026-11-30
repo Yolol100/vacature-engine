@@ -22,7 +22,7 @@ from vacature_engine.simple import (
 )
 from .official_page import verified_source_account
 from .requirement_match import has_positive_requirement_claim, valid_library_cv_source
-from .adapters.serpapi_google import _safe_candidate_url
+from .url_safety import safe_candidate_url as _safe_candidate_url
 from .official_review import _ValidatedRankingInput, geography_signal
 
 REVIEW_DIMENSIONS = frozenset({

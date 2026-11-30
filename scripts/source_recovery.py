@@ -88,6 +88,8 @@ def build_source_recovery_handoff(
             missing_coverage_ids.append(source_id)
             entry = {"source_id": source_id, "execution": "not_attempted"}
         state = str(entry.get("execution") or entry.get("status") or "not_attempted")
+        if entry.get("coverage_route") == "retired_provider" or state == "not_reached_retired_by_user":
+            continue
         # An independently reviewed content check is complete only if the
         # exact listing, timestamp, substantive observation and pagination
         # completeness are all explicitly recorded. A successful HTTP/ATS

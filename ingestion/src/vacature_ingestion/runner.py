@@ -193,10 +193,6 @@ class IngestionRunner:
             raise ValueError(f"unknown adapter: {spec.adapter}")
         started_at = now or datetime.now(timezone.utc).isoformat()
         t0 = time.perf_counter()
-        # Validate the Google source even for empty input. Per-record validation
-        # would otherwise be skipped and could erase ATS source memberships.
-        if spec.adapter == "serpapi_google":
-            adapter._validate_spec(spec)
         # Invalid source specs must leave no unfinished or successful run.
         batch = adapter.normalize_batch(records, spec, now=started_at)
         observations = batch.observations

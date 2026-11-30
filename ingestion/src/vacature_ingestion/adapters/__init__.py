@@ -8,7 +8,6 @@ from .personio import PersonioAdapter
 from .recruitee import RecruiteeAdapter
 from .publicfeeds import PublicFeedsAdapter
 from .remoteok import RemoteOkAdapter
-from .serpapi_google import SerpApiGoogleAdapter
 from .remotive import RemotiveAdapter
 from .smartrecruiters import SmartRecruitersAdapter
 from .teamtailor import TeamtailorAdapter
@@ -27,7 +26,6 @@ ADAPTERS = {
     "recruitee": RecruiteeAdapter(),
     "publicfeeds": PublicFeedsAdapter(),
     "remoteok": RemoteOkAdapter(),
-    "serpapi_google": SerpApiGoogleAdapter(),
     "remotive": RemotiveAdapter(),
     "smartrecruiters": SmartRecruitersAdapter(),
     "teamtailor": TeamtailorAdapter(),
