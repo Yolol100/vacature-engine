@@ -15,7 +15,7 @@ function normalize(provider,message,folder){
  if(!message||typeof message.id!=='string'||!message.id||message.error)fail('MISSING_OR_UNAVAILABLE_MESSAGE');
  if(provider==='gmail'){
   if(!Array.isArray(message.labels)||!Array.isArray(message.to)||typeof message.body!=='string')fail('FULL_GMAIL_READ_REQUIRED');
-  return {provider,id:message.id,folder:message.labels.includes('SENT')?'sent':message.labels.includes('SPAM')?'spam':message.labels.includes('TRASH')?'trash':message.labels.includes('DRAFT')?'draft':'received',
+  return {provider,id:message.id,folder:message.labels.includes('TRASH')?'trash':message.labels.includes('DRAFT')?'draft':message.labels.includes('SENT')?'sent':message.labels.includes('SPAM')?'spam':'received',
     from:mail(message.from),to:unique(message.to.map(mail)),subject:text(message.subject),body:message.body,received_at:date(message.email_ts)};
  }
  if(provider==='outlook'){
@@ -49,6 +49,7 @@ function reviewReceipt({role,approvalBatchSha256,attempt,expectedRecipient,allow
  const empty=(reason)=>({schema:'application-assistant.mail-review.v2',status:'submission_unknown',reason,register_write_allowed:false});
  if(!sha(approvalBatchSha256)||!attempt||attempt.role_identity!==bound.identity||attempt.vacancy_id!==role.vacancy_id||
    attempt.batch_sha256!==approvalBatchSha256||!sha(attempt.payload_sha256)||!date(attempt.attempted_at)||
+   !sha(role.package_sha256)||attempt.package_sha256!==role.package_sha256||attempt.role_sha256!==digest(role)||
    !['submission_unknown','submitted_verified'].includes(attempt.status))return empty('ATTEMPT_NOT_BOUND');
  const recipient=mail(expectedRecipient),senders=unique((allowedSenders||[]).map(mail));
  if(!recipient||!senders.length||senders.length>20||!message||!['gmail','outlook'].includes(message.provider)||!['received','spam'].includes(message.folder)||
@@ -67,13 +68,13 @@ function reviewReceipt({role,approvalBatchSha256,attempt,expectedRecipient,allow
  const projection={provider:message.provider,id:message.id,folder:message.folder,from:message.from,to:message.to,
   subject:message.subject,body_sha256:hash(message.body),received_at:message.received_at};
  return {schema:'application-assistant.mail-review.v2',status:'receipt_candidate',role_identity:bound.identity,vacancy_id:role.vacancy_id,
-  package_sha256:role.package_sha256,batch_sha256:approvalBatchSha256,message_sha256:digest(projection),
+  package_sha256:role.package_sha256,role_sha256:attempt.role_sha256,attempt_payload_sha256:attempt.payload_sha256,batch_sha256:approvalBatchSha256,message_sha256:digest(projection),
   received_at:message.received_at,match:exactLink?'exact_role_url':'exact_title_employer_review',
   sender_authentication_required:true,original_connector_read_required:true,register_write_allowed:false};
 }
 function confirmReceipt({review,attestation,trustPublicKey,mode}){
  if(!review||review.status!=='receipt_candidate'||review.register_write_allowed!==false||!sha(review.message_sha256)||
-   !sha(review.package_sha256)||!sha(review.batch_sha256)||!['synthetic_fixture','production'].includes(mode))fail('MAIL_REVIEW_NOT_READY');
+   !sha(review.package_sha256)||!sha(review.role_sha256)||!sha(review.attempt_payload_sha256)||!sha(review.batch_sha256)||!['synthetic_fixture','production'].includes(mode))fail('MAIL_REVIEW_NOT_READY');
  const key=crypto.createPublicKey(trustPublicKey);
  const claims=verifyPermit(key,attestation,'confirm_original_mail_receipt',mode,review);
  if(claims.batch_sha256!==review.batch_sha256)fail('RECEIPT_APPROVAL_MISMATCH');
