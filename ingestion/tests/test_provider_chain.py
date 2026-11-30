@@ -74,6 +74,47 @@ class ChainTests(unittest.TestCase):
             self.assertEqual(s,s2)
             self.assertEqual(len(reader.urls),1)
 
+    def test_pending_external_interruption_is_not_reissued(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=plan()
+            args=dict(excluded=["google","searxng","direct_sources","local_index"])
+            first=advance(p,td,QUERIES,**args)
+            self.assertEqual(first["pending"]["provider"],"exa")
+            resumed=advance(p,td,QUERIES,**args)
+            self.assertEqual(resumed["stages"][0]["reason"],"interrupted_stage_no_automatic_replay")
+            self.assertEqual(resumed["pending"]["provider"],"chatgpt_web_browser")
+            finished=advance(p,td,QUERIES,**args)
+            self.assertIsNone(finished["pending"])
+            self.assertEqual(finished["stages"][1]["reason"],"interrupted_stage_no_automatic_replay")
+            with self.assertRaises(ValueError):
+                advance(p,td,QUERIES,response=response("exa"),**args)
+
+    def test_historical_report_content_change_rejects_resume(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            path=root/"old.json"
+            path.write_text(json.dumps({"candidate_discovery":[]}))
+            args=dict(historical_reports=[path],excluded=list(ORDER[1:5]))
+            p=plan()
+            advance(p,root/"run",QUERIES,**args)
+            path.write_text(json.dumps({"candidate_discovery":[hit(source_ids=["site"])]}))
+            with self.assertRaisesRegex(ValueError,"inputs changed"):
+                advance(p,root/"run",QUERIES,response=response("exa"),**args)
+
+    def test_history_is_rechecked_at_index_boundary(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            path=root/"old.json"
+            path.write_text(json.dumps({"candidate_discovery":[]}))
+            args=dict(historical_reports=[path],excluded=["exa","chatgpt_web_browser","searxng","direct_sources"],allow_free_google=True)
+            def changed(*args):
+                path.write_text(json.dumps({"candidate_discovery":[hit(source_ids=["site"])]}))
+                return {"status":"unavailable","reason":"fixture","queries":[],"visited_urls":[],"hits":[]}
+            with patch("vacature_ingestion.provider_chain._google",side_effect=changed):
+                s=advance(plan(),root/"run",QUERIES,**args)
+            self.assertEqual(s["stages"][-1]["status"],"unavailable")
+            self.assertEqual(s["candidate_discovery"],[])
+
     def test_no_paid_providers_without_explicit_approval(self):
         with tempfile.TemporaryDirectory() as td, patch("vacature_ingestion.provider_chain._google") as google, patch("vacature_ingestion.provider_chain.searxng_search") as sx:
             s=advance(plan(),td,QUERIES,wait_external=False,reader=Reader(),direct_batches=1)
@@ -197,6 +238,7 @@ class ChainTests(unittest.TestCase):
             self.assertEqual(out["status"],"blocked")
             self.assertEqual(len(out["hits"]),1)
             self.assertEqual(out["visited_urls"],[])
+            self.assertEqual(out["result_urls"],[URL])
             cls.assert_called_once()
         with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
             cls.return_value.getresponse.return_value.status=302
@@ -293,9 +335,29 @@ class ChainTests(unittest.TestCase):
             self.assertEqual(out["status"],"partial")
             self.assertEqual(len(out["hits"]),1)
             self.assertEqual([x["status"] for x in out["engine_outcomes"]],["blocked","completed"])
+            self.assertEqual(out["result_urls"],[URL])
+            self.assertEqual(out["visited_urls"],[])
             self.assertEqual(conn.request.call_count,3)
             self.assertIn("engines=mojeek",conn.request.call_args_list[0].args[1])
             self.assertIn("engines=brave",conn.request.call_args_list[1].args[1])
+
+    def test_searxng_keeps_non_candidate_urls_and_partial_evidence(self):
+        with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
+            conn=cls.return_value
+            r=conn.getresponse.return_value
+            r.status=200
+            other="https://example.com/about"
+            r.read.side_effect=[
+                json.dumps({"results":[{"url":other,"title":"About","engines":["mojeek"]}]}).encode(),
+                json.dumps({"results":[]}).encode(),
+                json.dumps({"results":[{"url":URL,"title":"WordPress Developer","engines":["brave"]}],"unresponsive_engines":[["brave","rate limit"]]}).encode()]
+            with tempfile.TemporaryDirectory() as td:
+                s=advance(plan(),td,QUERIES[:1],excluded=["exa","chatgpt_web_browser","google","direct_sources","local_index"],searxng={"port":8888,"engines":["mojeek","brave"]})
+                stage=s["stages"][3]
+                self.assertEqual(stage["status"],"partial")
+                self.assertEqual(stage["result_urls"],[other,URL])
+                self.assertEqual(stage["visited_urls"],[])
+                self.assertEqual(stage["candidate_count"],1)
 
     def test_local_refusal_does_not_rotate_upstream_and_bang_is_rejected(self):
         with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:

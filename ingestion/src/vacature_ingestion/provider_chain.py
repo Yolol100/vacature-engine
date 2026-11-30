@@ -5,6 +5,7 @@ actual connector results when requested. Local stages reuse existing readers.
 """
 from __future__ import annotations
 
+import hashlib
 import http.client
 import json
 import os
@@ -102,9 +103,12 @@ def _merge(existing, rows):
     return list(merged.values())
 
 
-def _result(status, reason, *, queries=(), visited_urls=(), hits=()):
-    return {"status": status, "reason": reason, "queries": list(queries),
-            "visited_urls": list(visited_urls), "hits": list(hits)}
+def _result(status, reason, *, queries=(), visited_urls=(), hits=(), result_urls=None):
+    out = {"status": status, "reason": reason, "queries": list(queries),
+           "visited_urls": list(visited_urls), "hits": list(hits)}
+    if result_urls is not None:
+        out["result_urls"] = list(dict.fromkeys(result_urls))[:MAX_HITS]
+    return out
 
 
 def _checked_result(value, planned):
@@ -154,13 +158,15 @@ def searxng_search(queries, port, engines, *, excluded=(), timeout=8):
             part = searxng_search(queries, port, [engine], excluded=excluded, timeout=timeout)
             hits.extend(part["hits"])
             attempted.extend(part["queries"])
+            urls.extend(part.get("result_urls", []))
             outcomes.append({"engine":engine,"status":part["status"],"reason":part["reason"]})
             if len(hits)>=MAX_HITS or part["reason"].startswith("searxng_http_") or part["reason"]=="local_searxng_unavailable_or_invalid":
                 break  # Local server refusal/unavailability is not an upstream failure.
         completed = len(outcomes)==len(engines) and all(x["status"]=="completed" for x in outcomes)
         status = "completed" if completed else "partial" if hits or any(x["status"]=="completed" for x in outcomes) else outcomes[-1]["status"]
         return {**_result(status, "bounded_upstream_search" if completed else "upstream_chain_incomplete",
-                          queries=list(dict.fromkeys(attempted)), hits=hits[:MAX_HITS]),
+                          queries=list(dict.fromkeys(attempted)), hits=hits[:MAX_HITS],
+                          result_urls=urls),
                 "engine_outcomes":outcomes}
     for query in queries:
         attempted.append(query)
@@ -174,7 +180,7 @@ def searxng_search(queries, port, engines, *, excluded=(), timeout=8):
                 res = conn.getresponse()
                 if res.status != 200:
                     return _result("blocked" if res.status in (401, 403, 429) else "unavailable",
-                                   f"searxng_http_{res.status}", queries=attempted, hits=hits)
+                                   f"searxng_http_{res.status}", queries=attempted, hits=hits, result_urls=urls)
                 raw = res.read(2_000_001)
                 if len(raw) > 2_000_000:
                     raise ValueError("response cap")
@@ -195,19 +201,19 @@ def searxng_search(queries, port, engines, *, excluded=(), timeout=8):
                         hits.append({"url": url, "title": item.get("title"), "snippet": item.get("content")})
                 if payload.get("unresponsive_engines"):
                     return _result("blocked", "upstream_unresponsive_or_denied_no_retry",
-                                   queries=attempted, hits=hits)
+                                   queries=attempted, hits=hits, result_urls=urls)
                 if len(hits) >= MAX_HITS:
                     return _result("unavailable", "candidate_limit_reached",
-                                   queries=attempted, hits=hits[:MAX_HITS])
+                                   queries=attempted, hits=hits[:MAX_HITS], result_urls=urls)
                 if not new:
                     break
                 seen.update(new)
             except (OSError, http.client.HTTPException, ValueError, RecursionError):
                 return _result("unavailable", "local_searxng_unavailable_or_invalid",
-                               queries=attempted, hits=hits)
+                               queries=attempted, hits=hits, result_urls=urls)
             finally:
                 conn.close()
-    return {**_result("completed", "bounded_search_only", queries=attempted, hits=hits), "result_urls":urls}
+    return _result("completed", "bounded_search_only", queries=attempted, hits=hits, result_urls=urls)
 
 
 def _google(queries, active):
@@ -241,14 +247,22 @@ def _google(queries, active):
                        hits=hits)
 
 
-def _local_index(paths, active):
+def _historical_bytes(path):
+    with Path(path).open("rb") as f:
+        raw = f.read(20_000_001)
+    if len(raw) > 20_000_000:
+        raise ValueError("Historical report too large")
+    return raw
+
+
+def _local_index(paths, active, *, expected_digests=None):
     """Derived, local, rebuildable index of public observations; never fresh proof."""
     rows = []
-    for path in paths:
-        p = Path(path)
-        if p.stat().st_size > 20_000_000:
-            raise ValueError("Historical report too large")
-        data = json.loads(p.read_text(encoding="utf-8"))
+    for index, path in enumerate(paths):
+        raw = _historical_bytes(path)
+        if expected_digests is not None and hashlib.sha256(raw).hexdigest() != expected_digests[index]:
+            raise ValueError("Historical report changed before indexing")
+        data = json.loads(raw)
         if not isinstance(data, dict) or not isinstance(data.get("candidate_discovery"), list):
             raise ValueError("Invalid public discovery report")
         for raw in data["candidate_discovery"][:MAX_HITS]:
@@ -321,13 +335,14 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
     # Snapshot only public paths. No arbitrary provider endpoints or secrets.
     if searxng is not None and (not isinstance(searxng,dict) or set(searxng)!={"port","engines"}):
         raise ValueError("Invalid local SearXNG configuration")
-    historical_reports=tuple(historical_reports)
+    historical_reports=tuple(Path(p).resolve() for p in historical_reports)
+    historical_digests=[hashlib.sha256(_historical_bytes(p)).hexdigest() for p in historical_reports]
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "provider-chain.json"
     lock = directory / "provider-chain.lock"
     signature = digest([plan["plan_sha256"], queries, excluded, allow_free_google, searxng,
-                        [str(Path(p).resolve()) for p in historical_reports], direct_batches, batch_size, page_cap, target])
+                        [[str(p), h] for p,h in zip(historical_reports,historical_digests)], direct_batches, batch_size, page_cap, target])
     fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
         with os.fdopen(fd, "w") as f:
@@ -361,6 +376,8 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
                         # Malformed results are quarantined, not promoted.
                         value = _result("unavailable","invalid_controller_provider_result")
                     response = None
+                elif pending:
+                    value = _result("unavailable", "interrupted_stage_no_automatic_replay")
                 elif wait_external:
                     state["pending"] = {"provider": provider, "started_at": start, "queries": queries}
                     atomic_json(path, state)
@@ -406,7 +423,7 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
                         # Current direct observations are already merged. Index
                         # only older public reports to recover overlooked links.
                         value = (_result("completed", "historical_discovery_only",
-                                        hits=_local_index(historical_reports, active))
+                                        hits=_local_index(historical_reports, active, expected_digests=historical_digests))
                                  if historical_reports else _result("not_reached", "no_local_discovery_reports"))
                     else:
                         raise ValueError("Unknown local stage")

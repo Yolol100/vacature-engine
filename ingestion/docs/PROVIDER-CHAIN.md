@@ -30,7 +30,10 @@ Register write, or application submission is needed.
    never verification, and cached results are never evidence of current openings.
 
 Use a new private output directory for a new run. Checkpoint files are
-atomic and single-writer. A terminal stage is not replayed; an interrupted external search is not blindly retried.
+atomic and single-writer. A terminal stage is not replayed. If a previously
+pending external stage is resumed without its response, mark it unavailable
+(interrupted, no replay) and advance to the next eligible stage. A late
+response for an already closed stage is rejected.
 A direct stage with an exact saved checkpoint keeps completed pages and can
 use the remaining reserved batch budget. An ambiguous in-flight request is
 not replayed. First attempts take priority over extra pages or retries.
@@ -65,6 +68,8 @@ SearXNG is not installed or started by this repository. See the
 [search API](https://docs.searxng.org/dev/search_api.html).
 Use --historical-report PRIVATE_PUBLIC_DISCOVERY_REPORT.json to derive an
 in-memory FTS5 index of earlier public observations from active sources only.
+The resolved report paths and content SHA-256 digests are pinned to the run;
+a changed report requires a new run and is rechecked before indexing.
 No extra persistent database is created. See [SQLite FTS5](https://sqlite.org/fts5.html).
 
 ## Audit and compatibility
@@ -72,7 +77,10 @@ No extra persistent database is created. See [SQLite FTS5](https://sqlite.org/ft
 provider-chain.json records completed and pending stages; direct-report.json
 records actual registered-source coverage; coverage_report.json combines them
 and retains the schema 2.1 three-stage compatibility projection. Its full
-provider_chain array records all six stages. All hits are discovery-only;
+provider_chain array records all six stages. Direct-only reports leave
+connector stages not reached; direct-source reads are not browser evidence.
+SearXNG retains result URLs separately from actually visited URLs, including
+bounded partial upstream results. All hits are discovery-only;
 provider/source failures, capped pagination and skipped sources are explicit.
 No claim of full internet coverage, paid provider availability or verified
 vacancy count is made. The existing one_pass_vacancies/deep_search_handoff

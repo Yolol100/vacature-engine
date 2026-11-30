@@ -54,8 +54,47 @@ class SourceBatchTests(unittest.TestCase):
         self.assertEqual({t["kind"] for t in p["tasks"]},{"jsonfeed","rss","remoshift"})
         self.assertEqual(len(p["tasks"]),11)
     def test_bad_urls(self):
-        for url in ("http://example.com","https://user:pass@example.com","https://127.0.0.1/a","https://10.0.0.1","https://example.com:444","https://example.com/a?token=x","https://example.com/#a","https://host.local/","https://example.com/a\n"):
+        for url in ("http://example.com","https://user:pass@example.com","https://@example.com/jobs","https://:@example.com/jobs","https://127.0.0.1/a","https://10.0.0.1","https://example.com:444","https://example.com/a?token=x","https://example.com/#a","https://host.local/","https://example.com/a\n"):
             with self.subTest(url=url),self.assertRaises(StopScan):safe_url(url)
+    def test_encoded_credential_query_keys_rejected_before_network(self):
+        for query in ("%74oken=secret","api%5Fkey=secret","%41UTH=secret","access%5ftoken=secret","token","ok=1&%73ecret=x"):
+            with self.subTest(query=query),self.assertRaises(StopScan):
+                safe_url("https://example.com/jobs?"+query)
+        safe_url("https://example.com/jobs?job_id=123&keyword=api%5Fkey")
+        reader=PublicReader()
+        with patch.object(reader,"_raw") as raw:
+            with self.assertRaises(StopScan):
+                reader.get("https://example.com/jobs?%74oken=secret")
+            raw.assert_not_called()
+
+    def test_direct_report_never_claims_browser_visits(self):
+        p=plan_for(row("site","https://example.com/jobs"))
+        with tempfile.TemporaryDirectory() as td:
+            s=run_batch(p,Path(td)/"state.json",reader=FixtureReader({"https://example.com/jobs":b'<a href="/jobs/1">WordPress Developer</a>'}),workers=1)
+            r=report(p,s)
+            browser=r["discovery_stages"][1]
+            self.assertEqual(browser["status"],"not_reached")
+            self.assertFalse(browser.get("visited_urls"))
+            self.assertEqual(r["sources"][0]["listing_urls_checked"],["https://example.com/jobs"])
+
+    def test_working_nomads_exact_link_and_provider_date(self):
+        p=plan_for(row("working-nomads","https://www.workingnomads.com/api/exposed_jobs/"))
+        t=p["tasks"][0]; s=initial_state(p)["tasks"][t["task_id"]]
+        good=record(url="https://www.workingnomads.com/job/go/123/",pub_date="2026-11-29",location="Europe")
+        bad=[record(n=i+2,url=u,apply_url="https://example.com/jobs/9") for i,u in enumerate(("https://evil.example.com/jobs/1","https://www.workingnomads.com/job/go/abc","https://www.workingnomads.com/job/go/123?x=1","https://www.workingnomads.com:443/job/go/123","https://www.workingnomads.com/job/go/123#fragment","https://@www.workingnomads.com/job/go/123"))]
+        a=parse_page(t,task_url(t,s),encoded([good]+bad),{},s)
+        self.assertEqual(len(a["candidates"]),1)
+        self.assertEqual(a["candidates"][0]["provider_date"],"2026-11-29")
+        self.assertEqual(a["candidates"][0]["url"],good["url"])
+
+    def test_remotive_provider_date_and_geography_are_hints(self):
+        p=plan_for(row("remotive","https://remotive.com/api/remote-jobs"))
+        t=p["tasks"][0]; s=initial_state(p)["tasks"][t["task_id"]]
+        a=parse_page(t,task_url(t,s),encoded({"jobs":[record(publication_date="2026-11-29",candidate_required_location="Europe")]}),{},s)
+        self.assertEqual(a["candidates"][0]["provider_date"],"2026-11-29")
+        self.assertEqual(a["candidates"][0]["location_hint"],"Europe")
+        self.assertEqual(a["candidates"][0]["verification_status"],"discovery_only")
+
     def test_mixed_public_private_dns_rejected(self):
         with patch("vacature_ingestion.source_batch.socket.getaddrinfo",return_value=[(2,1,6,"",("8.8.8.8",443)),(2,1,6,"",("127.0.0.1",443))]):
             with self.assertRaises(StopScan):safe_public_ipv4("example.com")
@@ -242,6 +281,16 @@ class TenantBatchFollowupTests(unittest.TestCase):
                 self.assertEqual(set(p["tasks"][0]["source_ids"]),{kind,"company-test"})
         p=self.tenant_plan("workable","trusted",endpoint="https://evil.example.com/jobs")
         self.assertFalse(any(t["kind"]=="workable" for t in p["tasks"]))
+
+    def test_ashby_unlisted_roles_not_emitted(self):
+        p=self.tenant_plan("ashby","trusted")
+        t=p["tasks"][0];s=initial_state(p)["tasks"][t["task_id"]]
+        listed=record(jobUrl="https://jobs.ashbyhq.com/trusted/listed",isListed=True)
+        hidden=record(n=2,jobUrl="https://jobs.ashbyhq.com/trusted/hidden",isListed=False)
+        a=parse_page(t,task_url(t,s),encoded({"jobs":[listed,hidden]}),{},s)
+        self.assertTrue(a["complete"])
+        self.assertEqual(a["records"],2)
+        self.assertEqual([c["url"] for c in a["candidates"]],[listed["jobUrl"]])
 
     def test_workable_published_collection(self):
         p=self.tenant_plan("workable","trusted")

@@ -26,7 +26,7 @@ from html.parser import HTMLParser
 from html import unescape
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree as ET
 
@@ -78,10 +78,11 @@ def safe_url(value):
     try:
         u = urlsplit(value)
         h = u.hostname or ""
-        if (u.scheme != "https" or u.username or u.password or u.port not in (None, 443)
+        if (u.scheme != "https" or u.username is not None or u.password is not None or u.port not in (None, 443)
                 or u.fragment or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", h)
                 or "." not in h or h.endswith((".local", ".internal", ".localhost", ".test", ".invalid"))
-                or re.search(r"(?:^|&)(?:token|key|api[_-]?key|secret|password|auth|access_token)=", u.query, re.I)):
+                or any(re.fullmatch(r"token|key|api[_-]?key|secret|password|auth|access_token", k, re.I)
+                       for k,_ in parse_qsl(u.query, keep_blank_values=True, max_num_fields=100))):
             raise StopScan("unsafe_url")
         try:
             ipaddress.ip_address(h)
@@ -459,6 +460,17 @@ def linkval(value,base=None):
 
 def candidate(record,task):
     kind=task["kind"]
+    if kind=="ashby" and record.get("isListed") is False:
+        return None
+    if kind=="workingnomads":
+        # Match the existing publicfeeds contract before any URL normalization.
+        try:
+            u=safe_url(record.get("url"))
+            if (u.hostname!="www.workingnomads.com" or u.port is not None
+                    or u.query or u.fragment or not re.fullmatch(r"/job/go/[0-9]+/?",u.path)):
+                return None
+        except StopScan:
+            return None
     ext=record.get("_job") if isinstance(record.get("_job"),dict) else {}
     title=textval(record.get("jobTitle") or record.get("job_title") or record.get("position") or record.get("title") or record.get("text") or record.get("name"),240)
     body=textval(record.get("jobDescription") or record.get("description") or record.get("descriptionPlain") or record.get("content") or record.get("content_text") or record.get("content_html") or record.get("summary"),12000)
@@ -470,6 +482,8 @@ def candidate(record,task):
     company=textval(record.get("companyName") or record.get("company_name") or record.get("company") or record.get("employer") or record.get("hiringOrganization") or ext.get("company"),180)
     url=next((v for key in ("detail_url","absolute_url","hostedUrl","jobUrl","url","link","redirect_url","guid") if (v:=linkval(record.get(key),task["base_url"] if key=="link" else None))),None)
     apply=linkval(record.get("applicationLink") or record.get("apply_url") or record.get("applyUrl") or record.get("absolute_url") or record.get("jobUrl"))
+    if kind=="workingnomads":
+        url,apply=record["url"],None
     if not url and not apply:
         return None
     rid=textval(record.get("guid") or record.get("id") or record.get("slug") or url or apply,1000)
@@ -477,8 +491,8 @@ def candidate(record,task):
         return None
     return {"identity":digest([kind,company,rid,title if kind=="html" else None]),"source_ids":task["source_ids"],"provider":kind,
         "title":title,"employer":company,"url":url or apply,"apply_url_hint":apply,
-        "provider_date":textval(record.get("datePosted") or record.get("date_published") or record.get("pubDate") or record.get("posted_at") or record.get("published_at") or record.get("publishedAt") or record.get("created_at") or record.get("date"),80),
-        "location_hint":textval(record.get("jobGeo") or record.get("location") or record.get("locationRestrictions") or record.get("region") or ext.get("location"),260),
+        "provider_date":textval(record.get("datePosted") or record.get("date_published") or record.get("pubDate") or record.get("pub_date") or record.get("publication_date") or record.get("posted_at") or record.get("published_at") or record.get("publishedAt") or record.get("created_at") or record.get("date"),80),
+        "location_hint":textval(record.get("jobGeo") or record.get("location") or record.get("locationRestrictions") or record.get("candidate_required_location") or record.get("region") or ext.get("location"),260),
         "salary_hint":textval(record.get("salary") or record.get("salary_text") or record.get("annualSalaryMin") or record.get("baseSalary") or record.get("compensation") or ext.get("salary"),200),
         "wordpress_in_title":bool(MATCH.search(title)),"shopify_mentioned":bool(re.search(r"\bshopify\b",title+" "+body,re.I)),
         "verification_status":"discovery_only"}
@@ -897,14 +911,16 @@ def report(plan,state,*,target=7,web_queries=()):
                 candidates[key]["source_ids"]=sorted(set(candidates[key]["source_ids"]+c["source_ids"]))
             else:
                 candidates[key]=copy.deepcopy(c)
-    visited=list(dict.fromkeys(p["url"] for s in state["tasks"].values() for p in s["pages"]))
+    # Direct HTTP coverage is represented in sources/tasks, not browser visits.
+    # Retain the legacy parameter for callers; it cannot authenticate evidence.
+    excluded=set(plan.get("provider_exclusions",[]))
     return {"schema_version":"2.1","run_id":state["run_id"],"started_at":state["started_at"],"finished_at":now(),
         "registry_snapshot_sha256":plan["registry_snapshot_sha256"],"config_snapshot_sha256":plan["config_snapshot_sha256"],
         "active_source_ids":[x["source_id"] for x in sources],"sources":sources,"coverage_claim":"partial",
         "target_count":target,"verified_count":0,"shortlist":[],"candidate_discovery":list(candidates.values()),
-        "discovery_stages":[{"provider":"exa","status":"not_reached","reason":"user_excluded_exa"},
-          {"provider":"chatgpt_web_browser","status":"blocked","started_at":state["started_at"],"finished_at":now(),"reason":"Direct public batches plus supplemental web discovery; full listing coverage not established","queries":list(web_queries),"visited_urls":visited},
-          {"provider":"google","status":"not_reached","reason":"user_excluded_google"}],
+        "discovery_stages":[{"provider":provider,"status":"not_reached",
+            "reason":"excluded_by_caller" if provider in excluded else "direct_only_no_connector"}
+            for provider in ("exa","chatgpt_web_browser","google")],
         "source_counts":dict(Counter(s["status"] for s in sources)),"task_counts":dict(Counter(s["status"] for s in state["tasks"].values())),
         "network_pages":sum(len(s["pages"]) for s in state["tasks"].values()),"register_writes":0,"external_submissions":0}
 
