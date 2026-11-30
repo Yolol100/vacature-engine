@@ -33,7 +33,7 @@ def _safe(value: Any) -> str:
 
 def render_coverage_dashboard(report: dict[str, Any]) -> str:
     data = report.get("coverage")
-    if not isinstance(data, dict) or data.get("schema") != "registered-source-coverage.v1":
+    if not isinstance(data, dict) or data.get("schema") != "registered-source-coverage.v2":
         raise ValueError("Missing verified source coverage report")
     entries = data.get("sources")
     if not isinstance(entries, list):
@@ -77,8 +77,8 @@ def render_coverage_dashboard(report: dict[str, Any]) -> str:
     notes = (
         "Check-modus: er zijn geen zoekrequests gedaan."
         if modes == "check" else
-        "Google-hits zijn alleen ontdekking, geen bewijs van een rechtstreeks "
-        "doorzochte bron of van een geschikte vacature."
+        "Een bereikbare bron of gevonden link is geen bewijs van een volledig "
+        "doorgezochte bron of een geschikte vacature."
     )
     return """<!doctype html>
 <html lang="nl"><head><meta charset="utf-8"/>
@@ -123,7 +123,7 @@ tbody tr:hover{background:#202e43}tr[hidden]{display:none}
 Bekijk welke bron rechtstreeks is geprobeerd, welke voor Google-discovery is
 ingepland en welke nog niet is doorzocht. Een zoekresultaat is geen officiële
 vacatureverificatie.</p></div><div class="meta">Ronde: ROUND &nbsp; · &nbsp;
-Modus: MODE<br/>Google-status: GOOGLE</div></header>
+Modus: MODE<br/>Zoekketen: Exa / ChatGPT Web / directe bronnen</div></header>
 <section class="metrics" aria-label="Kengetallen">KPI</section>
 <section class="panel"><div class="panelbar"><strong>Bronnenregister</strong>
 <div class="controls"><label><span class="eyebrow">Zoeken</span>
@@ -162,7 +162,6 @@ update();
 </script></body></html>
 """.replace("ROUND", _safe(data.get("round_index")))\
    .replace("MODE", _safe(modes))\
-   .replace("GOOGLE", _safe(data.get("google_status")))\
    .replace("KPI", kpis).replace("CHOICES", choices)\
    .replace("ROWS", "\n".join(rows)).replace("NOTE", _safe(notes))
 

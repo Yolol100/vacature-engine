@@ -198,20 +198,22 @@ class ExhaustiveScanTests(unittest.TestCase):
                  "failure_category": None}
                 for row in rows if row["status"] == "active"
                 and row["source_id"] not in covered
+                and row["source_id"] != "google-jobs"
             ]
-        with patch("scripts.one_pass_vacancies.google_free_gate", return_value="not_configured"), \
-             patch("scripts.one_pass_vacancies.IngestionRunner", return_value=runner), \
+        with patch("scripts.one_pass_vacancies.IngestionRunner", return_value=runner), \
              patch("scripts.one_pass_vacancies.scan_unadapted_public_job_links",
                    side_effect=lambda rows, covered: (fake_probes(rows, covered), [])), \
              patch("scripts.one_pass_vacancies.evaluate_observations",
                    return_value={"review_candidates": [], "final_recommendations": []}):
-            result = run_once(t, ROOT, "page-1")
+            result = run_once(t, ROOT, "scan")
         summary = result["source_visit_summary"]
         self.assertEqual(summary["registered_active"], 220)
-        self.assertTrue(summary["all_active_sources_attempted"])
+        self.assertFalse(summary["all_active_sources_attempted"])
+        self.assertTrue(summary["all_searchable_active_sources_attempted"])
         self.assertEqual(summary["not_attempted_source_ids"], [])
+        self.assertEqual(summary["retired_provider_source_ids"], ["google-jobs"])
         self.assertFalse(summary["listing_verified_by_landing_probes"])
-        self.assertEqual(summary["attempted_source_ids"], 220)
+        self.assertEqual(summary["attempted_source_ids"], 219)
         self.assertIn("public_landing_reachable_listing_unverified",
                       result["coverage"]["execution_counts"])
         self.assertEqual(result["fallback_stop_reason"], "planned_sources_exhausted")
@@ -335,16 +337,13 @@ class ExhaustiveScanTests(unittest.TestCase):
         self.assertTrue(all(x["source_type"] == "discovery" for x in observations))
 
     def test_coverage_reports_website_probe_not_verified_role(self):
-        plan = {"sources": [
-            {"source_id": "one", "coverage_route": "google_site_discovery_only",
+        plan = {"schema":"registered-source-coverage.v2","sources": [
+            {"source_id": "one", "coverage_route": "public_page_fallback",
              "execution": "not_attempted"},
         ]}
         attempts = [{"registry_source_ids": ["one"], "success": True,
                      "attempt_kind": "public_landing_probe_only"}]
-        result = complete_source_coverage(
-            plan, google_status="not_configured",
-            source_attempts=attempts, mode="page-1",
-        )
+        result = complete_source_coverage(plan, source_attempts=attempts, mode="scan")
         self.assertEqual(result["sources"][0]["execution"],
                          "public_landing_reachable_listing_unverified")
 

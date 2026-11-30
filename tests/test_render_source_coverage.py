@@ -9,13 +9,12 @@ class CoverageDashboardTests(unittest.TestCase):
         data = {
             "mode": "check",
             "coverage": {
-                "schema": "registered-source-coverage.v1",
+                "schema": "registered-source-coverage.v2",
                 "round_index": 25,
-                "google_status": "not_configured",
                 "mode": "check",
                 "summary": {
                     "active_total": 2, "adapter_registered": 1,
-                    "google_site_eligible": 1, "google_site_planned": 1,
+                    "public_page_fallback": 1, "retired_provider": 0,
                     "inactive_total": 1,
                 },
                 "sources": [
@@ -25,8 +24,8 @@ class CoverageDashboardTests(unittest.TestCase):
                      "execution": "not_attempted"},
                     {"source_id": "employer-a", "source_type": "employer_direct",
                      "registry_status": "active",
-                     "coverage_route": "google_site_discovery_only",
-                     "execution": "google_query_planned_not_executed"},
+                     "coverage_route": "public_page_fallback",
+                     "execution": "not_attempted"},
                     {"source_id": "obsolete", "source_type": "job_board",
                      "registry_status": "retired",
                      "coverage_route": "excluded_inactive",
@@ -37,7 +36,7 @@ class CoverageDashboardTests(unittest.TestCase):
         markup = render_coverage_dashboard(data)
         self.assertEqual(markup.count("<tr data-route="), 3)
         for term in ("employer-a", "ashby", "obsolete",
-                     "Ronde: 25", "Google-query gepland",
+                     "Ronde: 25", "Zoekketen: Exa / ChatGPT Web / directe bronnen",
                      "Check-modus", "Zoek bron, status of type"):
             self.assertIn(term, markup)
         self.assertIn('addEventListener("input", update)', markup)
@@ -49,11 +48,11 @@ class CoverageDashboardTests(unittest.TestCase):
         rendered = render_coverage_dashboard({
             "mode": "check",
             "coverage": {
-                "schema": "registered-source-coverage.v1",
+                "schema": "registered-source-coverage.v2",
                 "summary": {}, "sources": [{
                     "source_id": evil, "source_type": "job_board",
                     "registry_status": "active",
-                    "coverage_route": "google_site_discovery_only",
+                    "coverage_route": "public_page_fallback",
                     "execution": "not_attempted",
                 }],
             },
@@ -64,7 +63,7 @@ class CoverageDashboardTests(unittest.TestCase):
     def test_missing_coverage_fails_closed(self):
         for bad in ({}, {"coverage": {}},
                     {"coverage": {"schema": "other", "sources": []}},
-                    {"coverage": {"schema": "registered-source-coverage.v1"}}):
+                    {"coverage": {"schema": "registered-source-coverage.v2"}}):
             with self.subTest(bad=bad):
                 with self.assertRaises(ValueError):
                     render_coverage_dashboard(bad)

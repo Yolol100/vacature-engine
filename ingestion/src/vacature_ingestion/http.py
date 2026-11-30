@@ -66,7 +66,7 @@ class HttpClient:
             except HTTPError as exc:
                 last = exc
                 category = _http_error_category(exc.code)
-                if attempt + 1 >= attempts or exc.code not in {429, 500, 502, 503, 504}:
+                if attempt + 1 >= attempts or exc.code not in {500, 502, 503, 504}:
                     raise FetchError(category, f"HTTP {exc.code} for {url}", status=exc.code) from exc
             except (URLError, TimeoutError) as exc:
                 last = exc
@@ -94,7 +94,7 @@ class HttpClient:
                 if exc.code in {404, 410}:
                     return exc.code
                 category = _http_error_category(exc.code)
-                if attempt + 1 >= attempts or exc.code not in {429, 500, 502, 503, 504}:
+                if attempt + 1 >= attempts or exc.code not in {500, 502, 503, 504}:
                     raise FetchError(category, f"HTTP {exc.code} for {url}", status=exc.code) from exc
             except (URLError, TimeoutError) as exc:
                 last = exc

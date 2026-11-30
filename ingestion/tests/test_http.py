@@ -13,9 +13,20 @@ class FakeResponse:
 class HttpTests(unittest.TestCase):
     @patch("vacature_ingestion.http.time.sleep",return_value=None)
     @patch("vacature_ingestion.http.urlopen")
-    def test_rate_limit_retry(self,mocked,_sleep):
-        mocked.side_effect=[HTTPError("https://x",429,"rate",{},io.BytesIO(b"")),FakeResponse(b'{"ok":true}')]
+    def test_rate_limit_is_not_retried(self,mocked,_sleep):
+        mocked.side_effect=HTTPError("https://x",429,"rate",{},io.BytesIO(b""))
+        with self.assertRaises(FetchError) as error:
+            HttpClient(retries=1).get_json("https://x")
+        self.assertEqual(error.exception.category,"rate_limited")
+        self.assertEqual(mocked.call_count,1)
+    @patch("vacature_ingestion.http.time.sleep",return_value=None)
+    @patch("vacature_ingestion.http.urlopen")
+    def test_transient_server_error_retries_once(self,mocked,_sleep):
+        mocked.side_effect=[HTTPError("https://x",503,"upstream",{},io.BytesIO(b"")),
+                            FakeResponse(b'{"ok":true}')]
         self.assertEqual(HttpClient(retries=1).get_json("https://x"),{"ok":True})
+        self.assertEqual(mocked.call_count,2)
+
     @patch("vacature_ingestion.http.time.sleep",return_value=None)
     @patch("vacature_ingestion.http.urlopen")
     def test_network_bounded_retry(self,mocked,_sleep):

@@ -24,7 +24,6 @@
     "recruitee",
     "remoteok",
     "remotive",
-    "serpapi_google",
     "smartrecruiters",
     "teamtailor",
     "weworkremotely",
@@ -42,7 +41,7 @@
   "semantic_review_handoff": "Only explicitly initiated ChatGPT vacature-search requests may use public technical observations; specialist verifies official employer/ATS evidence and deduplicates against the live Vacature Register. No background queue.",
   "queue_workers_included": false,
   "register_sync": "Reads only the current active-source status from the live Vacature Register > Bronnen; no automatic source-health or Runs writes.",
-  "target_runtime_gate": "The active-source Register check is mandatory for live scans; an optional free SerpApi account may be verified without spending search credits.",
+  "target_runtime_gate": "The active-source Register check is mandatory. Exa is used only while free capacity remains; Google Search, SerpApi and SearXNG are retired from the search chain.",
   "release_evidence": "Reproducible source bundle, SPDX SBOM and tests can be produced locally; pull-request CI tests do not constitute a production end-to-end scan.",
-  "source_specs": "deploy.json and google-optional.json are technical adapter targets only, filtered against live Vacature Register Bronnen."
+  "source_specs": "deploy.json is filtered against live Vacature Register Bronnen. No Google discovery specification is shipped."
 }

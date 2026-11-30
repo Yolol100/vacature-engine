@@ -31,7 +31,7 @@ from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree as ET
 
 from .registry_filter import required_registry_ids
-from .source_contract import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS
+from .source_contract import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS, RETIRED_SOURCE_IDS, RETIRED_ADAPTERS
 
 TERMS = ("wordpress", "woocommerce", "elementor", "gutenberg", "acf")
 MATCH = re.compile(r"\b(?:word\s?press|woocommerce|elementor|gutenberg|advanced custom fields|acf|wp[- ]developer|wp[- ]engineer)\b", re.I)
@@ -230,19 +230,18 @@ def routes_for(rows, specs, policy):
         if (policy.get("provider_chain") is True
                 and (ids & marketplace_ids or is_marketplace(base))):
             return
-        ids -= {"google-jobs"}
-        if not ids:
+        if not ids or ids & RETIRED_SOURCE_IDS:
             return
         entry = {"base_url":base,"kind":kind,"params":params or {},"scope":scope}
         key = digest(entry)[:24]
         if key not in tasks:
             tasks[key] = {**entry,"task_id":key,"source_ids":[]}
         for sid in sorted(set(ids)):
-            if sid in active and sid != "google-jobs" and key not in source_tasks[sid]:
+            if sid in active and sid not in RETIRED_SOURCE_IDS and key not in source_tasks[sid]:
                 tasks[key]["source_ids"].append(sid)
                 source_tasks[sid].append(key)
     for sid, row in active.items():
-        if sid == "google-jobs":
+        if sid in RETIRED_SOURCE_IDS:
             continue
         if sid in FIXED:
             base, kind = FIXED[sid]
@@ -272,7 +271,8 @@ def routes_for(rows, specs, policy):
     # Use the already reviewed deploy manifest, never guess an employer tenant.
     for spec in specs:
         ids = required_registry_ids(spec)
-        if not ids or not ids.issubset(active) or "google-jobs" in ids:
+        if (not ids or not ids.issubset(active) or ids & RETIRED_SOURCE_IDS
+                or spec.get("adapter") in RETIRED_ADAPTERS):
             continue
         adapter, account = spec.get("adapter"), spec.get("account")
         if not isinstance(account,str) or not ACCOUNT.fullmatch(account):
@@ -339,7 +339,7 @@ def routes_for(rows, specs, policy):
             continue
         add([sid],endpoint,kind,params,scope)
     for sid,row in active.items():
-        if sid == "google-jobs" or source_tasks[sid] or sid in FIXED:
+        if sid in RETIRED_SOURCE_IDS or source_tasks[sid] or sid in FIXED:
             continue
         if row["source_type"] == "ats":
             # Generic ATS marketing site is not an all-employer vacancy catalog.
@@ -353,7 +353,7 @@ def routes_for(rows, specs, policy):
     for sid,row in active.items():
         route_ids = source_tasks[sid]
         source_rows.append({**row,"task_ids":route_ids,
-            "reason":"excluded_marketplace" if sid in marketplace_ids else None if route_ids else (("user_excluded_google" if "google" in policy.get("excluded_providers",["google"]) else "external_google_discovery_only") if sid == "google-jobs" else "exact_listing_or_tenant_search_required")})
+            "reason":"excluded_marketplace" if sid in marketplace_ids else None if route_ids else ("retired_provider" if sid in RETIRED_SOURCE_IDS else "exact_listing_or_tenant_search_required")})
     # Prioritize precise WordPress routes, not a specific employer.
     order = sorted(tasks, key=lambda k: (0 if tasks[k]["kind"] in {"himalayas","jobicy","remoshift","jsonfeed","remotejobs","rss","wpjson"} else 1 if tasks[k]["kind"] in {"ashby","greenhouse","lever","workable","personio"} else 2,k))
     plan = {"sources":source_rows,"tasks":[tasks[k] for k in order],
@@ -601,6 +601,7 @@ def parse_page(task,url,raw,meta,state):
                     items.extend(obj["@graph"][:200])
                 if isinstance(obj,dict) and "JobPosting" in (obj.get("@type") if isinstance(obj.get("@type"),list) else [obj.get("@type")]):
                     records.append(obj)
+        wordpress_board = safe_url(task["base_url"]).hostname == "jobs.wordpress.net"
         for href,label in p.links[:4000]:
             label=textval(label,240)
             if ROLE.search(label) and MATCH.search(label):
@@ -608,6 +609,9 @@ def parse_page(task,url,raw,meta,state):
                 # Category/filter navigation is not an exact job observation.
                 if link:
                     u=safe_url(link)
+                    if wordpress_board and (u.hostname != "jobs.wordpress.net"
+                            or not re.fullmatch(r"/job/[^/]+/?", u.path)):
+                        continue
                     nav={"category","categories","job_category","job-category","tag","tags","search","filter","filters"}
                     if not (nav.intersection(part.casefold() for part in unquote(u.path).split("/"))
                             or any(navigation_query_key(k) for k in query_keys(u.query))):
@@ -617,6 +621,9 @@ def parse_page(task,url,raw,meta,state):
         nexts.discard(None)
         b=safe_url(task["base_url"])
         valid=[n for n in nexts if safe_url(n).hostname==b.hostname and safe_url(n).path.rstrip("/")==b.path.rstrip("/") and n!=url]
+        if wordpress_board:
+            # cp paginates the People Open to Work directory, not vacancies.
+            valid = [n for n in valid if "cp" not in query_keys(safe_url(n).query)]
         next_cursor=valid[0] if len(valid)==1 else None
         listing=bool(records)
         complete=False  # generic markup is not an exhaustive listing contract.
@@ -830,7 +837,8 @@ def task_url(task,state):
         params.update({"per_page":100,"page":state["page"]})
     elif kind=="html" and cursor:
         b,c=safe_url(task["base_url"]),safe_url(cursor)
-        if b.hostname!=c.hostname or b.path.rstrip("/")!=c.path.rstrip("/"):
+        if (b.hostname!=c.hostname or b.path.rstrip("/")!=c.path.rstrip("/")
+                or b.hostname=="jobs.wordpress.net" and "cp" in query_keys(c.query)):
             raise StopScan("unexpected_listing_scope")
         return cursor
     return query_url(task["base_url"],params)
@@ -1053,6 +1061,8 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
 
 
 def run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_partial=False,retry_transient=False,recover_interrupted=True):
+    if any(RETIRED_SOURCE_IDS.intersection(task["source_ids"]) for task in plan["tasks"]):
+        raise ValueError("Retired search source cannot be executed; rebuild plan")
     # The private checkpoint has exactly one writer. An interrupted lock is
     # deliberately not removed automatically; inspect ownership before recovery.
     path=Path(path)
@@ -1130,7 +1140,7 @@ def report(plan,state,*,target=7,web_queries=()):
         "target_count":target,"verified_count":0,"shortlist":[],"candidate_discovery":list(candidates.values()),
         "discovery_stages":[{"provider":provider,"status":"not_reached",
             "reason":"excluded_by_caller" if provider in excluded else "direct_only_no_connector"}
-            for provider in ("exa","chatgpt_web_browser","google")],
+            for provider in ("exa","chatgpt_web_browser")],
         "source_counts":dict(Counter(s["status"] for s in sources)),"task_counts":dict(Counter(s["status"] for s in state["tasks"].values())),
         "network_pages":sum(len(s["pages"]) for s in state["tasks"].values()),"register_writes":0,"external_submissions":0}
 
@@ -1159,12 +1169,8 @@ def main(argv=None):
     parser.add_argument("--retry-transient",action="store_true")
     parser.add_argument("--provider-chain",action="store_true",
                         help="Use the on-demand fallback chain; local CLI cannot call ChatGPT tools")
-    parser.add_argument("--allow-free-google",action="store_true",
-                        help="Explicitly allow the existing verified free SerpApi gate")
     parser.add_argument("--public-query",action="append",default=[],
                         help="Current public search query; never include private candidate data")
-    parser.add_argument("--searxng-port",type=int)
-    parser.add_argument("--searxng-engine",action="append",default=[])
     parser.add_argument("--historical-report",type=Path,action="append",default=[])
     args=parser.parse_args(argv)
     if args.batches is None:
@@ -1193,15 +1199,8 @@ def main(argv=None):
     if set(policy)!=relevant or policy["vacancy_search_stop_when_target_verified"]!="FALSE" or policy["vacancy_search_mode"]!="exhaustive_all_active_sources":
         raise RegistrySourceError("Current exhaustive search Config required")
     excluded=["exa","chatgpt_web_browser"]
-    if not args.allow_free_google:
-        excluded.append("google")
-    if not args.provider_chain:
-        excluded=["exa","google"]
-    if args.allow_free_google and not args.provider_chain:
-        parser.error("--allow-free-google requires --provider-chain")
-    if args.provider_chain and (not args.public_query or
-            bool(args.searxng_port) != bool(args.searxng_engine)):
-        parser.error("Supply public queries and both local SearXNG options when used")
+    if args.provider_chain and not args.public_query:
+        parser.error("Supply public queries")
     policy.update({"requested_language":"en","excluded_providers":excluded,"target_count":args.target})
     if args.provider_chain:
         policy["provider_chain"]=True
@@ -1212,10 +1211,7 @@ def main(argv=None):
     atomic_json(args.out_dir/"route-plan.json",plan)
     if args.provider_chain:
         from .provider_chain import advance
-        config=({"port":args.searxng_port,"engines":args.searxng_engine}
-                if args.searxng_port else None)
         state=advance(plan,args.out_dir,args.public_query,excluded=excluded,wait_external=False,
-                      allow_free_google=args.allow_free_google,searxng=config,
                       historical_reports=args.historical_report,direct_batches=args.batches,
                       batch_size=args.batch_size,page_cap=args.page_cap,target=args.target)
         print(json.dumps({"stages":state["stages"],"candidate_count":len(state["candidate_discovery"])}))

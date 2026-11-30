@@ -14,6 +14,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from vacature_ingestion.source_contract import RETIRED_SOURCE_IDS
+
 
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
@@ -80,7 +82,7 @@ def probe_unadapted_active_sources(
 ) -> list[dict[str, Any]]:
     """Probe active sources not covered by an ATS/feed adapter.
 
-    The Google provider is queried here only if its separately gated API was not attempted.
+    Retired search providers are never queried, even if the Register still lists them.
     Results include only source IDs, safe outcome codes and attempt times.
     """
     if type(max_workers) is not int or not 1 <= max_workers <= 8:
@@ -89,6 +91,7 @@ def probe_unadapted_active_sources(
         row for row in active_rows
         if str(row.get("status", "")).lower() == "active"
         and row.get("source_id") not in covered_source_ids
+        and row.get("source_id") not in RETIRED_SOURCE_IDS
     ]
     seen: set[str] = set()
     for row in missing:
@@ -289,6 +292,7 @@ def scan_unadapted_public_job_links(
         row for row in active_rows
         if str(row.get("status", "")).casefold() == "active"
         and row.get("source_id") not in covered_source_ids
+        and row.get("source_id") not in RETIRED_SOURCE_IDS
     ]
     ids = [row.get("source_id") for row in missing]
     if any(not value for value in ids) or len(ids) != len(set(ids)):

@@ -36,8 +36,8 @@ def _authorized_board_role(row: dict[str, Any], active_ids: set[str]) -> str | N
         split = urlsplit(value)
         setting = _BOARD_ROLE_SOURCES.get(sid)
         if setting is None and sid == "google-jobs":
-            # A sanctioned Google hit may point at an active, separately
-            # registered board. The Google source cannot activate the board.
+            # Historical hits may identify a separately active board.
+            # This never reactivates the retired search provider.
             setting = next((
                 spec for board_id, spec in _BOARD_ROLE_SOURCES.items()
                 if board_id in active_ids and split.hostname == spec[0]

@@ -1,4 +1,4 @@
-"""Evidence-only health proposals for Register Bronnen (never writes Google Sheets).
+"""Evidence-only health proposals for Register Bronnen (never writes to Sheets).
 
 Nothing in this module infers attempts from search results, successful GitHub
 Actions, planned queries or zero-result source scans. A human controller can
@@ -95,7 +95,7 @@ def source_health_handoff(register_rows: list[dict[str, str]],
         # employer IDs, but never any other Google-site discovery source.
         for sid in {item for item in ids if isinstance(item, str)}:
             if (sid not in registered
-                    or route.get(sid) not in {"public_adapter", "free_google_optional"}
+                    or route.get(sid) != "public_adapter"
                     or registered[sid].get("status") != "active"):
                 continue
             attempted[sid].append({
@@ -172,9 +172,8 @@ def source_health_handoff(register_rows: list[dict[str, str]],
     # existing aggregate, and show precisely which execution routes remain
     # unmeasured. Unknown/missing coverage must never imply a runnable job.
     allowed_routes = {
-        "public_adapter", "free_google_optional",
-        "google_site_discovery_only", "missing_safe_public_site",
-        "non_vacancy_evidence",
+        "public_adapter", "public_page_fallback", "retired_provider",
+        "missing_safe_public_site", "non_vacancy_evidence",
     }
     unmeasured_route_counts: Counter[str] = Counter()
     for row in active:
@@ -185,7 +184,7 @@ def source_health_handoff(register_rows: list[dict[str, str]],
             source_route if source_route in allowed_routes else "unclassified"
         ] += 1
     runnable = sum(unmeasured_route_counts.get(key, 0)
-                   for key in ("public_adapter", "free_google_optional"))
+                   for key in ("public_adapter",))
     return {
         "schema": "source-health-proposals.v1",
         "read_only": True,

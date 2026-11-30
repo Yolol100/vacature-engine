@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-01
+- Retired Google Search, SerpApi and SearXNG from vacancy discovery; removed the optional Google spec and adapter registration.
+- Simplified source coverage to a read-only Register inventory with explicit retired-provider handling.
+- Reduced local scan modes to check and scan; external discovery remains controller-owned.
+
+
 ## Unreleased — 2026-11-24 full on-demand source-evidence and browser handoff
 
 - Expanded optional Google/X-ray discovery from WordPress-only to webdesign,

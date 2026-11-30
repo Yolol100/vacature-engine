@@ -154,4 +154,4 @@ handoff cannot override failed automatic page, date, remote, NL or form checks.
 
 - [Google JobPosting documentation](https://developers.google.com/search/docs/appearance/structured-data/job-posting): original date, visible content consistency, and expiry signals.
 - [Ashby public job posting API](https://developers.ashbyhq.com/docs/public-job-posting-api): `publishedAt` is the last publication, not guaranteed original publication.
-- [SerpApi account API](https://serpapi.com/account-api): inspect free account/quota before any search; missing or insufficient quota keeps the existing free source route available.
+- Exa: use only while free capacity remains; when unavailable, continue with ChatGPT Web and registered employer/ATS sources. No paid fallback.

@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from vacature_ingestion.source_contract import RETIRED_SOURCE_IDS
+
 _STATES = {"checked_content", "unavailable", "blocked", "not_reached"}
 _RANK = {"high": 0, "medium": 1, "low": 2}
 
@@ -35,13 +37,14 @@ def audit_deep_coverage(
     *,
     verified_count: int,
     target_count: int = 5,
-    google_attempted: bool = False,
-    google_unavailable: bool = False,
+    exa_attempted: bool = False,
+    exa_unavailable: bool = False,
+    chatgpt_web_attempted: bool = False,
     browser_attempted: bool = False,
 ) -> dict:
     """Audit actual listing/pagination evidence; never infer it from homepages.
 
-    An adapted source, successful HTTP call, index hit or completed Google query
+    An adapted source, successful HTTP call or search-index hit
     is NOT proof that the source's relevant vacancy listings were exhausted.
     """
     if not isinstance(active_sources, list) or not active_sources:
@@ -53,7 +56,7 @@ def audit_deep_coverage(
     if verified_count < 0 or target_count < 1:
         raise ValueError("invalid verified/target count")
     if any(type(x) is not bool for x in
-           (google_attempted, google_unavailable, browser_attempted)):
+           (exa_attempted, exa_unavailable, chatgpt_web_attempted, browser_attempted)):
         raise ValueError("fallback flags must be boolean")
 
     sources = {}
@@ -83,7 +86,11 @@ def audit_deep_coverage(
     counts = {"fully_scanned": 0, "incomplete_listing": 0,
               "unavailable": 0, "blocked": 0, "not_reached": 0}
     attempted = 0
+    retired = sorted(RETIRED_SOURCE_IDS.intersection(sources))
+    searchable = len(sources) - len(retired)
     for sid, source in sources.items():
+        if sid in RETIRED_SOURCE_IDS:
+            continue
         item = proof.get(sid, {})
         status = item.get("status", "not_reached")
         if status != "not_reached":
@@ -123,23 +130,26 @@ def audit_deep_coverage(
     queue.sort(key=lambda x: (_RANK.get(x["priority"], 3),
                               x["status"] != "not_reached", x["source_id"]))
     under_target = verified_count < target_count
-    google_done = google_attempted or google_unavailable
+    exa_done = exa_attempted or exa_unavailable
     return {
         "schema_version": "1.0",
         "registered_active": len(sources),
+        "searchable_active": searchable,
+        "retired_provider_source_ids": retired,
+        "all_searchable_attempted": bool(searchable) and attempted == searchable,
         "attempted_sources": attempted,
         "all_registered_attempted": attempted == len(sources),
         "listing_scanned_completely": counts["fully_scanned"],
         "source_status_counts": counts,
-        "coverage_claim": "complete" if not queue else "partial",
+        "coverage_claim": "complete" if searchable and not queue else "partial",
         "verified_count": verified_count,
         "target_count": target_count,
-        "google_search_required": under_target,
-        "google_fallback_status": ("attempted" if google_attempted else
-                                   "unavailable" if google_unavailable else "not_run"),
-        "browser_fallback_required": under_target and google_done,
-        "browser_fallback_status": ("attempted" if browser_attempted else
-                                    "not_run"),
+        "exa_fallback_status": ("attempted" if exa_attempted else
+                                "unavailable" if exa_unavailable else "not_run"),
+        "chatgpt_web_fallback_required": under_target and exa_done,
+        "chatgpt_web_fallback_status": ("attempted" if chatgpt_web_attempted else "not_run"),
+        "browser_fallback_required": under_target and chatgpt_web_attempted,
+        "browser_fallback_status": ("attempted" if browser_attempted else "not_run"),
         "browser_route_note": (
             "Chat-mode Browser connector reads tabs only; use supported public "
             "web search/open/click, or Cloud Browser in Work when available."
@@ -154,8 +164,9 @@ def main() -> None:
     parser.add_argument("--ledger", type=Path, required=True)
     parser.add_argument("--verified", type=int, default=0)
     parser.add_argument("--target", type=int, default=5)
-    parser.add_argument("--google-attempted", action="store_true")
-    parser.add_argument("--google-unavailable", action="store_true")
+    parser.add_argument("--exa-attempted", action="store_true")
+    parser.add_argument("--exa-unavailable", action="store_true")
+    parser.add_argument("--chatgpt-web-attempted", action="store_true")
     parser.add_argument("--browser-attempted", action="store_true")
     parser.add_argument("--out", type=Path, required=True)
     opts = parser.parse_args()
@@ -163,8 +174,9 @@ def main() -> None:
         json.loads(opts.active.read_text(encoding="utf-8")),
         json.loads(opts.ledger.read_text(encoding="utf-8")),
         verified_count=opts.verified, target_count=opts.target,
-        google_attempted=opts.google_attempted,
-        google_unavailable=opts.google_unavailable,
+        exa_attempted=opts.exa_attempted,
+        exa_unavailable=opts.exa_unavailable,
+        chatgpt_web_attempted=opts.chatgpt_web_attempted,
         browser_attempted=opts.browser_attempted,
     )
     opts.out.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n",

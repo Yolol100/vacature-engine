@@ -25,9 +25,9 @@ def fixtures():
     coverage = {"sources": [
         {"source_id": "ats", "coverage_route": "public_adapter"},
         {"source_id": "company-a", "coverage_route": "public_adapter"},
-        {"source_id": "google-jobs", "coverage_route": "free_google_optional"},
+        {"source_id": "google-jobs", "coverage_route": "retired_provider"},
         {"source_id": "source-google-only",
-         "coverage_route": "google_site_discovery_only"},
+         "coverage_route": "public_page_fallback"},
         {"source_id": "retired", "coverage_route": "excluded_inactive"},
     ]}
     return rows, coverage
@@ -74,15 +74,15 @@ class SourceHealthHandoffTests(unittest.TestCase):
 
     def test_missing_success_is_reported_by_actual_execution_route(self):
         rows, coverage = fixtures()
-        # ATS/employer and Google provider have runnable adapters.
-        # An indexed Google-site-only source has no direct runner.
+        # Only the two exact adapter-backed sources are eligible for health evidence.
+        # Public page fallback and retired providers never update adapter health.
         out = source_health_handoff(rows, coverage, [], asof=NOW)
         self.assertEqual(4, out["registry_active_sources_without_success"])
-        self.assertEqual(3, out["registry_active_sources_without_success_provider_routable"])
+        self.assertEqual(2, out["registry_active_sources_without_success_provider_routable"])
         self.assertEqual({
             "public_adapter": 2,
-            "free_google_optional": 1,
-            "google_site_discovery_only": 1,
+            "retired_provider": 1,
+            "public_page_fallback": 1,
         }, out["registry_active_sources_without_success_by_route"])
         self.assertEqual([], out["proposals"])
         self.assertFalse(out["auto_write"])
@@ -93,7 +93,7 @@ class SourceHealthHandoffTests(unittest.TestCase):
                                if r["source_id"] != "source-google-only"]
         out = source_health_handoff(rows, coverage, [], asof=NOW)
         self.assertEqual(4, out["registry_active_sources_without_success"])
-        self.assertEqual(3, out["registry_active_sources_without_success_provider_routable"])
+        self.assertEqual(2, out["registry_active_sources_without_success_provider_routable"])
         self.assertEqual(1, out["registry_active_sources_without_success_by_route"]["unclassified"])
 
     def test_exact_provider_and_employer_attempt_success(self):
@@ -114,16 +114,15 @@ class SourceHealthHandoffTests(unittest.TestCase):
         self.assertEqual(update["failure_category"], "robots/access restriction")
         self.assertNotIn("next_retry_at", update)
 
-    def test_google_site_discovery_is_not_direct_source_health(self):
+    def test_public_page_fallback_is_not_direct_source_health(self):
         result = self.make([attempt(["source-google-only"], True)])
         self.assertEqual(result["proposals"], [])
         self.assertEqual(result["registry_active_sources_without_health_time"], 4)
 
-    def test_one_google_batch_only_updates_google_provider_not_sites(self):
+    def test_retired_provider_attempt_never_updates_register_health(self):
         result = self.make([attempt(["google-jobs", "source-google-only"], True)])
-        self.assertEqual([x["source_id"] for x in result["proposals"]], ["google-jobs"])
-        self.assertEqual(result["proposals"][0]["kind"],
-                         "verified_free_google_provider_attempt")
+        self.assertEqual(result["proposals"], [])
+        self.assertEqual(result["registry_active_sources_without_health_time"], 4)
 
     def test_mixed_tenants_never_claim_all_success_or_all_failure(self):
         result = self.make([attempt(["ats"], True),

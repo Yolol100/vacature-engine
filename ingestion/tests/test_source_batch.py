@@ -38,7 +38,7 @@ class SourceBatchTests(unittest.TestCase):
         self.assertEqual(len(p["tasks"]),5)
         self.assertFalse(any("shopify" in json.dumps(t) for t in p["tasks"]))
         self.assertEqual({x["source_id"] for x in p["sources"]},{"himalayas","google-jobs","generic-ats"})
-        self.assertEqual(p["sources"][1]["reason"],"user_excluded_google")
+        self.assertEqual(p["sources"][1]["reason"],"retired_provider")
     def test_duplicate_live_source_fails(self):
         r=row("test","https://www.example.com/jobs")
         with self.assertRaises(ValueError):plan_for(r,r)
@@ -233,6 +233,21 @@ class SourceBatchTests(unittest.TestCase):
         self.assertEqual(len(a["candidates"]),1);self.assertIsNone(a["next"]);self.assertFalse(a["complete"])
         self.assertEqual(a["candidates"][0]["verification_status"],"discovery_only")
         self.assertEqual(a["candidates"][0]["url"],"https://example.com/jobs/123")
+    def test_wordpress_jobs_people_pagination_is_not_vacancy_pagination(self):
+        p=plan_for(row("wordpress-jobs","https://jobs.wordpress.net/"))
+        t=p["tasks"][0];s=initial_state(p)["tasks"][t["task_id"]]
+        h=(b'<a href="/job/role/">WordPress Developer</a>'
+           b'<a href="https://profiles.wordpress.org/example/">WordPress Developer</a>'
+           b'<a href="/?cp=2" rel="next">Next WordPress Developer</a>')
+        result=parse_page(t,t["base_url"],h,{},s)
+        self.assertEqual(result["records"],1)
+        self.assertEqual(len(result["candidates"]),1)
+        self.assertIsNone(result["next"])
+        self.assertFalse(result["complete"])
+        s["cursor"]="https://jobs.wordpress.net/?cp=2"
+        with self.assertRaisesRegex(StopScan,"unexpected_listing_scope"):
+            task_url(t,s)
+
     def test_xml_entity_rejected(self):
         p=plan_for(row("remowork-europe-rss","https://remowork.life/feeds/jobs?country=europe"));t=p["tasks"][0];s=initial_state(p)["tasks"][t["task_id"]]
         with self.assertRaises(StopScan):parse_page(t,t["base_url"],b'<!DOCTYPE rss [<!ENTITY x "bad">]><rss/>',{},s)
@@ -271,6 +286,8 @@ class SourceBatchTests(unittest.TestCase):
     def test_empty_plan_is_not_success(self):
         p=plan_for(row("google-jobs","https://www.google.com/search"))
         r=report(p,initial_state(p));self.assertEqual(r["coverage_claim"],"partial");self.assertEqual(r["source_counts"],{"not_reached":1})
+        self.assertEqual([x["provider"] for x in r["discovery_stages"]],
+                         ["exa","chatgpt_web_browser"])
 
     def test_role_key_not_shared_careers_page(self):
         from vacature_ingestion.source_batch import job_key

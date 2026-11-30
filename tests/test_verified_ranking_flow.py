@@ -570,10 +570,9 @@ class VerifiedRankingFlowTests(unittest.TestCase):
             def run_source(self, source):
                 return SourceRunResult(source.instance_id, success=True, fetched=1,
                                        normalized=1, observations=[row])
-        with patch("scripts.one_pass_vacancies.google_free_gate", return_value="not_verified_free_or_insufficient_quota"), \
-             patch("scripts.one_pass_vacancies.IngestionRunner", Runner), \
+        with patch("scripts.one_pass_vacancies.IngestionRunner", Runner), \
              patch("scripts.one_pass_vacancies.fetch_official_page_evidence", return_value=page) as fetch:
-            result = run_once(t, ROOT, "page-1", today=TODAY, max_free_sources=20, verified_assessments=[a])
+            result = run_once(t, ROOT, "scan", today=TODAY, max_free_sources=20, verified_assessments=[a])
         self.assertEqual(result["final_recommendations"][0]["score"], 85)
         self.assertEqual(fetch.call_count, 1)
         self.assertEqual(t, before)

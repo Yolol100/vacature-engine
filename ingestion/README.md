@@ -48,23 +48,18 @@ on-demand inspection of `jobs.remote.com` may use the existing `jsonld`
 adapter with approved current detail URLs, but does not justify a permanent
 provider-specific scraper or source closure before official confirmation.
 
-## Optional free Google discovery
+## Retired search providers
 
-The `serpapi_google` adapter retrieves organic Google results through a
-**verified free SerpApi plan**; the key never belongs in code or committed
-configuration. Only the registered `google-jobs` discovery source is allowed.
-Search hits are *not* final verified vacancies and are never complete
-snapshots for vacancy closure.
+Google Search, SerpApi and SearXNG are retired from vacancy discovery.
+No Google API key, account/quota request, local proxy or public SearXNG
+instance is used. The historical google-jobs Register row is kept read-only
+until a separately authorized Register change; it is marked retired_provider
+by local coverage and never routed or used for source-health updates.
 
-Only explicitly requested, on-demand Google/ATS/feed discovery is permitted.
-The live Register's `ingestion_schedule=on_demand_chatgpt_only` is authoritative.
-GitHub Actions runs offline tests, not scheduled searches or public workers.
-A validated zero-price SerpApi account and adequate free quota are required
-before a Google request. Every hit still needs official employer/ATS verification.
-No credentials or private evidence may be committed or published.
+The legacy URL-safety helper is provider-neutral. Old Google snippet metadata
+may remain in historical SQLite snapshots, but cannot establish official
+vacancy facts, update an employer-owned record or reopen a closed role.
 
-
-See [FREE-GOOGLE-DISCOVERY.md](docs/FREE-GOOGLE-DISCOVERY.md).
 See [BOARD-TO-ATS-VERIFICATION.md](docs/BOARD-TO-ATS-VERIFICATION.md) for bounded board-to-first-party checks and Himalayas API rules.
 
 
@@ -108,5 +103,5 @@ eligible vacancies are a goal, not a guaranteed result.
 ## Preferred on-demand provider chain
 
 See [Provider chain](docs/PROVIDER-CHAIN.md) for ordered connector handoff,
-free-only Google, optional local SearXNG, registered direct batches and FTS5.
+Exa/ChatGPT Web controller handoff, registered direct batches and FTS5.
 The preceding direct-only command remains supported.
