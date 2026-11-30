@@ -73,3 +73,18 @@ Mailbox receipt review now requires the original attempt's role digest and packa
 Run `node security-audit.cjs` for the new local-only negative cases, followed by the three existing acceptance suites above. No fixture or synthetic signing key is admissible for live registration. Keep runtime results and journals private. Prior green Python CI is not evidence of JavaScript coverage or independent approval.
 
 Outstanding release gates: independent reviewer approval of the exact revision; private owner-controlled signing and persistent journal custody; exact employer-permitted native form and receipt contract; verified eligibility, compensation, recent posting and duplicate history; explicit approval of the exact rendered CV and answers; authenticated receipt evidence and serialized register write/readback. No pilot should run until all gates are met.
+
+## V2.3 JOIN review adapter
+JOIN is intentionally a manual-handoff provider in this review release. Its candidate forms can be dynamic, vacancy-specific, require account actions or contain anti-abuse controls; no live write, click, upload, hidden endpoint discovery or CAPTCHA bypass is provided.
+
+- `join-adapter.cjs`: exact hosted company slug and numeric role ID, canonical role URL, manual-handoff observation review, German/English sensitive or legal field screening, and fixture-only approved-answer planning. Slug changes do not change the same account/job identity. No public application API is inferred.
+- `ats-adapters.cjs`: recognize the strict JOIN role identity for duplicate matching; reject JOIN from the generic native-form execution route.
+- `join-public-probe.cjs`: one bounded TLS-validated GET to the exact JOIN role, public IPv4 DNS pinning, no redirect/cookies/retry, inert offline HTML parsing in isolated Chromium with all requests/WebSockets blocked. Only public role/heading/control/field metadata is returned. An apply button is not a validated dynamic form. No runtime browser or candidate data is committed.
+- `join-review-tests.cjs`: 18 synthetic checks including exact role identity, malicious URLs, dynamic/no-form observations, challenge and personal fields, blocked external loads, local form fill and PDF-byte readback, tampered plans, and zero POSTs.
+
+Run the local review suite with the existing trusted Playwright installation:
+```powershell
+node .\join-review-tests.cjs "C:\path\to\existing\package.json"
+```
+
+The JOIN module does not provide production execution or live registration. Production locks remain intact. Validate the actual candidate-visible fields, privacy and permitted interaction separately before any future release. If the dynamic form cannot be inspected within a permitted route, the user may open it normally and supply the field list without personal data. A local fixture pass is not a live JOIN form acceptance or a receipt.

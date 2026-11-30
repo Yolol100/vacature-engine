@@ -1,6 +1,7 @@
 'use strict';
 // Provider-specific public role binding. No employer API keys, POST or live form actions.
 const {digest,hash}=require('./runner.cjs');
+const {parseJoinRole}=require('./join-adapter.cjs');
 const stop=code=>{throw Error(code);};
 const slug=s=>typeof s==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/.test(s)&&!['.','..'].includes(s);
 const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
@@ -12,6 +13,7 @@ function roleURL(raw){
   let u;try{u=new URL(raw);}catch{stop('UNSAFE_ATS_URL');}
   if(u.protocol!=='https:'||u.username||u.password||u.port||u.search||u.hash||u.pathname.includes('//'))stop('UNSAFE_ATS_URL');
   const host=u.hostname,parts=u.pathname.replace(/\/$/,'').split('/').slice(1);
+  if(host==='join.com')return parseJoinRole(raw);
   let provider,account,jobId,kind,apiUrl=null;
   if(ghHosts.has(host)&&parts.length===3&&slug(parts[0])&&parts[1]==='jobs'&&numeric(parts[2])){
     provider='greenhouse';account=parts[0];jobId=parts[2];kind='job_or_form';
@@ -33,6 +35,7 @@ function sameRole(a,b){return identity(a)===identity(b);}
 function exactRoute({official_url,application_url,source_hint}){
   const job=roleURL(official_url),form=roleURL(application_url);
   if(!source_hint||source_hint.provider!==job.provider||source_hint.account!==job.account||!sameRole(job,form))stop('ATS_IDENTITY_MISMATCH');
+  if(job.provider==='join')stop('JOIN_MANUAL_HANDOFF_REQUIRED');
   if(job.provider!=='greenhouse'&&(job.kind!=='job'||form.kind!=='form'))stop('EXACT_FORM_REQUIRED');
   if(job.provider==='greenhouse'&&job.url!==form.url)stop('EXACT_FORM_REQUIRED');
   return {provider:job.provider,identity:identity(job),job,form,public_api_url:job.api_url,requires_independent_employer_verification:true};
