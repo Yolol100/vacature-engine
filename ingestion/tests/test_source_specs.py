@@ -312,7 +312,7 @@ class SourceSpecTests(unittest.TestCase):
         self.assertEqual(1, len(google))
         self.assertEqual("google-jobs", google[0].get("source_id"))
 
-    def test_google_queries_cover_wordpress_webdesign_shopify_and_remote(self):
+    def test_google_queries_cover_current_wordpress_scope_and_remote(self):
         google = _load("source-specs.google-optional.json")
         options = google[0].get("options", {})
         queries = options.get("queries", [])
@@ -322,13 +322,14 @@ class SourceSpecTests(unittest.TestCase):
         combined = "\n".join(queries).casefold()
         for keyword in (
             "woocommerce", "elementor", "wordpress support",
-            "shopify", "web designer", "front-end developer",
+            "gutenberg", "acf", "web designer", "front-end developer",
             "site:apply.bruntworkcareers.co/jobs/", "site:storejobs.dev",
             "site:careers.thatworks.agency/jobs/", "part-time",
         ):
             with self.subTest(keyword=keyword):
                 self.assertIn(keyword, combined)
         self.assertNotIn("ai workflow automation", combined)
+        self.assertNotIn("shopify", combined)
 
 
     def test_deploy_config_has_safe_hosts_schema_and_register_bindings(self):

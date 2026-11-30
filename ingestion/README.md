@@ -104,3 +104,9 @@ salary and Register history is a separate controller step. The module
 writes no Register rows, never submits applications, and never schedules
 searches. It returns exit code 2 when coverage is incomplete. Seven
 eligible vacancies are a goal, not a guaranteed result.
+
+## Preferred on-demand provider chain
+
+See [Provider chain](docs/PROVIDER-CHAIN.md) for ordered connector handoff,
+free-only Google, optional local SearXNG, registered direct batches and FTS5.
+The preceding direct-only command remains supported.

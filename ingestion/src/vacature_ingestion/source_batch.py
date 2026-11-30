@@ -128,6 +128,18 @@ def query_url(base, params):
     return urlunsplit((u.scheme, u.netloc, u.path or "/", "&".join(x for x in (u.query, q) if x), ""))
 
 
+MARKETPLACES = {"upwork.com", "freelance.nl", "freelancer.nl", "freelancer.com",
+                "fiverr.com", "peopleperhour.com", "malt.com", "malt.nl", "guru.com"}
+
+
+def is_marketplace(url):
+    try:
+        host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    except (ValueError, TypeError):
+        return False
+    return any(host == d or host.endswith("." + d) for d in MARKETPLACES)
+
+
 def routes_for(rows, specs, policy):
     """Plan every active source exactly once, and de-duplicate shared routes."""
     if not isinstance(policy, dict) or int(policy.get("max_posting_age_days", 0)) < 1:
@@ -144,12 +156,17 @@ def routes_for(rows, specs, policy):
         active[sid] = {k: str(row.get(k) or "") for k in ("source_id","source_name","source_type","base_url","access_mode","status")}
     if not active:
         raise ValueError("No active sources")
+    marketplace_ids = {sid for sid, row in active.items()
+                       if policy.get("provider_chain") is True and is_marketplace(row["base_url"])}
     tasks = {}
     source_tasks = defaultdict(list)
     def add(ids, base, kind, params=None, scope="bounded_discovery"):
         try:
             safe_url(base)
         except StopScan:
+            return
+        ids = set(ids) - marketplace_ids - {"google-jobs"}
+        if not ids or (policy.get("provider_chain") is True and is_marketplace(base)):
             return
         entry = {"base_url":base,"kind":kind,"params":params or {},"scope":scope}
         key = digest(entry)[:24]
@@ -249,11 +266,15 @@ def routes_for(rows, specs, policy):
     for sid,row in active.items():
         route_ids = source_tasks[sid]
         source_rows.append({**row,"task_ids":route_ids,
-            "reason":None if route_ids else ("user_excluded_google" if sid == "google-jobs" else "exact_listing_or_tenant_search_required")})
+            "reason":"excluded_marketplace" if sid in marketplace_ids else None if route_ids else (("user_excluded_google" if "google" in policy.get("excluded_providers",["google"]) else "external_google_discovery_only") if sid == "google-jobs" else "exact_listing_or_tenant_search_required")})
     # Prioritize precise WordPress routes, not a specific employer.
     order = sorted(tasks, key=lambda k: (0 if tasks[k]["kind"] in {"himalayas","jobicy","remoshift","jsonfeed","remotejobs","rss","wpjson"} else 1 if tasks[k]["kind"] in {"ashby","greenhouse","lever","workable","personio"} else 2,k))
     plan = {"sources":source_rows,"tasks":[tasks[k] for k in order],
             "registry_snapshot_sha256":digest(list(active.values())),"config_snapshot_sha256":digest(policy)}
+    # Only the new controller mode adds this binding; legacy direct plans and
+    # checkpoints keep their existing fingerprints.
+    if policy.get("provider_chain") is True:
+        plan["provider_exclusions"]=sorted(set(policy.get("excluded_providers",[])))
     plan["plan_sha256"] = digest(plan)
     return plan
 
@@ -852,12 +873,23 @@ def main(argv=None):
     parser.add_argument("--spreadsheet-id",required=True)
     parser.add_argument("--out-dir",type=Path,required=True)
     parser.add_argument("--batch-size",type=int,default=32)
-    parser.add_argument("--batches",type=int,default=1)
+    parser.add_argument("--batches",type=int,default=None)
     parser.add_argument("--page-cap",type=int,default=6)
     parser.add_argument("--target",type=int,default=7)
     parser.add_argument("--resume-partial",action="store_true")
     parser.add_argument("--retry-transient",action="store_true")
+    parser.add_argument("--provider-chain",action="store_true",
+                        help="Use the on-demand fallback chain; local CLI cannot call ChatGPT tools")
+    parser.add_argument("--allow-free-google",action="store_true",
+                        help="Explicitly allow the existing verified free SerpApi gate")
+    parser.add_argument("--public-query",action="append",default=[],
+                        help="Current public search query; never include private candidate data")
+    parser.add_argument("--searxng-port",type=int)
+    parser.add_argument("--searxng-engine",action="append",default=[])
+    parser.add_argument("--historical-report",type=Path,action="append",default=[])
     args=parser.parse_args(argv)
+    if args.batches is None:
+        args.batches = 20 if args.provider_chain else 1
     if not 1<=args.batches<=20 or not 1<=args.target<=50:
         parser.error("Invalid explicit run budget")
     credentials=os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON","")
@@ -881,12 +913,34 @@ def main(argv=None):
             policy[row[0]]=row[1]
     if set(policy)!=relevant or policy["vacancy_search_stop_when_target_verified"]!="FALSE" or policy["vacancy_search_mode"]!="exhaustive_all_active_sources":
         raise RegistrySourceError("Current exhaustive search Config required")
-    policy.update({"requested_language":"en","excluded_providers":["exa","google"],"target_count":args.target})
+    excluded=["exa","chatgpt_web_browser"]
+    if not args.allow_free_google:
+        excluded.append("google")
+    if not args.provider_chain:
+        excluded=["exa","google"]
+    if args.allow_free_google and not args.provider_chain:
+        parser.error("--allow-free-google requires --provider-chain")
+    if args.provider_chain and (not args.public_query or
+            bool(args.searxng_port) != bool(args.searxng_engine)):
+        parser.error("Supply public queries and both local SearXNG options when used")
+    policy.update({"requested_language":"en","excluded_providers":excluded,"target_count":args.target})
+    if args.provider_chain:
+        policy["provider_chain"]=True
     manifest=Path(__file__).resolve().parents[2]/"source-specs.deploy.json"
     specs=json.loads(manifest.read_text(encoding="utf-8"))
     plan=routes_for(rows,specs,policy)
     args.out_dir.mkdir(parents=True,exist_ok=True)
     atomic_json(args.out_dir/"route-plan.json",plan)
+    if args.provider_chain:
+        from .provider_chain import advance
+        config=({"port":args.searxng_port,"engines":args.searxng_engine}
+                if args.searxng_port else None)
+        state=advance(plan,args.out_dir,args.public_query,excluded=excluded,wait_external=False,
+                      allow_free_google=args.allow_free_google,searxng=config,
+                      historical_reports=args.historical_report,direct_batches=args.batches,
+                      batch_size=args.batch_size,page_cap=args.page_cap,target=args.target)
+        print(json.dumps({"stages":state["stages"],"candidate_count":len(state["candidate_discovery"])}))
+        return 2  # Discovery does not prove the complete verified shortlist.
     reader=PublicReader()
     for _ in range(args.batches):
         state=run_batch(plan,args.out_dir/"checkpoint.json",reader=reader,

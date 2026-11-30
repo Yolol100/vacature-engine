@@ -1,0 +1,263 @@
+"""Offline chain tests. No provider or external employer is contacted."""
+import copy
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch, MagicMock
+
+from vacature_ingestion.provider_chain import advance, searxng_search, ORDER, _local_index
+from vacature_ingestion.source_batch import routes_for, StopScan
+
+POLICY = {"max_posting_age_days":"7","min_monthly_salary_eur":"3000",
+          "target_role_families":"wordpress_ecosystem","excluded_providers":[]}
+QUERIES = ["WordPress Developer remote", "WooCommerce Engineer Europe"]
+URL = "https://apply.workable.com/j/ABC123"
+
+
+def row(sid, url, source_type="job_board", mode="public_web"):
+    return dict(source_id=sid,source_name=sid,base_url=url,source_type=source_type,
+                access_mode=mode,status="active")
+
+
+def plan():
+    return routes_for([row("site","https://example.com/jobs"),
+                       row("google-jobs","https://www.google.com/search","discovery")],[],POLICY)
+
+
+def hit(url=URL,title="WordPress Developer",**extra):
+    return dict(url=url,title=title,**extra)
+
+
+def response(provider,status="completed",hits=(),**extra):
+    return dict(provider=provider,status=status,reason="fixture",
+                queries=QUERIES if status!="not_reached" else [],
+                visited_urls=["https://example.com/jobs"] if status!="not_reached" else [],
+                hits=list(hits),**extra)
+
+
+class Reader:
+    def __init__(self, payload=None):
+        self.urls=[]
+        self.payload=payload or b'<a href="/jobs/123">WordPress Developer</a>'
+    def get(self,url):
+        self.urls.append(url)
+        if isinstance(self.payload, Exception):
+            raise self.payload
+        return {"status":200,"content_type":"text/html"},self.payload
+
+
+class ChainTests(unittest.TestCase):
+    def test_order_pause_resume_exhausted_provider_and_no_early_stop(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=plan()
+            reader=Reader()
+            args=dict(reader=reader,direct_batches=2)
+            s=advance(p,td,QUERIES,**args)
+            self.assertEqual(s["pending"]["provider"],"exa")
+            self.assertEqual(reader.urls,[])
+            s=advance(p,td,QUERIES,response=response("exa","blocked"),**args)
+            self.assertEqual(s["pending"]["provider"],"chatgpt_web_browser")
+            s=advance(p,td,QUERIES,response=response("chatgpt_web_browser",hits=[hit(),hit(URL+"?utm_source=a"),hit("https://apply.workable.com/j/ABC123/apply")]),**args)
+            self.assertEqual(s["pending"]["provider"],"google")
+            s=advance(p,td,QUERIES,response=response("google","unavailable"),**args)
+            self.assertIsNone(s["pending"])
+            self.assertEqual(tuple(x["provider"] for x in s["stages"]),ORDER)
+            self.assertEqual([x["status"] for x in s["stages"][:3]],["blocked","completed","unavailable"])
+            self.assertEqual(len(reader.urls),1)
+            self.assertEqual(len(s["candidate_discovery"]),2)
+            r=json.loads((Path(td)/"coverage_report.json").read_text())
+            self.assertEqual(r["coverage_claim"],"partial")
+            self.assertEqual(r["verified_count"],0)
+            self.assertEqual(r["register_writes"],0)
+            s2=advance(p,td,QUERIES,**args)
+            self.assertEqual(s,s2)
+            self.assertEqual(len(reader.urls),1)
+
+    def test_no_paid_providers_without_explicit_approval(self):
+        with tempfile.TemporaryDirectory() as td, patch("vacature_ingestion.provider_chain._google") as google, patch("vacature_ingestion.provider_chain.searxng_search") as sx:
+            s=advance(plan(),td,QUERIES,wait_external=False,reader=Reader(),direct_batches=1)
+            self.assertEqual([x["status"] for x in s["stages"][:4]],["not_reached"]*4)
+            google.assert_not_called()
+            sx.assert_not_called()
+
+    def test_source_and_exclusion_policy_change_requires_new_run(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=plan()
+            advance(p,td,QUERIES)
+            with self.assertRaises(ValueError):
+                advance(p,td,QUERIES,excluded=["exa"])
+            with self.assertRaises(ValueError):
+                advance(p,td,QUERIES,response=response("google"))
+            with self.assertRaises(ValueError):
+                advance(p,td,["new query"])
+            bad=copy.deepcopy(p)
+            bad["sources"][0]["status"]="retired"
+            with self.assertRaises(ValueError):
+                advance(bad,td,QUERIES)
+
+    def test_unsafe_marketplace_and_false_verified_results_never_promoted(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=plan()
+            args=dict(excluded=["exa","google","searxng","direct_sources","local_index"])
+            advance(p,td,QUERIES,**args)
+            s=advance(p,td,QUERIES,response=response("chatgpt_web_browser",hits=[
+                hit("https://www.upwork.com/jobs/123"),hit("https://www.freelance.nl/opdracht/123"),
+                hit("https://127.0.0.1/job"),hit("https://google.com/url?q=word"),
+                hit("https://example.com/jobs/123?token=secret"),hit("https://example.com/jobs/123?%74oken=secret"),
+                hit(source_ids=["site"],verification_status="verified",salary_hint="999999",provider_date="2026-11-30"),
+                hit("https://example.com/jobs",title="React Engineer"),
+                hit("https://example.com/jobs",title="WordPress Engineer"),
+                hit("https://example.com/jobs",title="WordPress Designer")]),**args)
+            candidates=s["candidate_discovery"]
+            self.assertEqual(len(candidates),3)
+            self.assertTrue(all(c["verification_status"]=="discovery_only" and c["source_ids"]==[] for c in candidates))
+            self.assertTrue(all(not c["salary_hint"] and not c["provider_date"] for c in candidates))
+
+    def test_distinct_job_ids_and_direct_evidence_preserved(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=routes_for([row("site","https://example.com/jobs")],[],POLICY)
+            r=Reader(b'<a href="https://apply.workable.com/j/ABC123">WordPress Developer</a><a href="https://apply.workable.com/j/ABC124">WordPress Developer</a>')
+            args=dict(excluded=["exa","searxng","local_index"],reader=r,direct_batches=1)
+            advance(p,td,QUERIES,**args)
+            s=advance(p,td,QUERIES,response=response("chatgpt_web_browser",hits=[hit()]),**args)
+            self.assertEqual(len(s["candidate_discovery"]),2)
+            c=next(c for c in s["candidate_discovery"] if "ABC123" in c["url"])
+            self.assertEqual(c["source_ids"],["site"])
+            self.assertEqual(set(c["providers"]),{"chatgpt_web_browser","direct_sources"})
+
+    def test_lock_conflict_and_interrupted_local_stage_no_replay(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=plan()
+            root=Path(td)
+            (root/"provider-chain.lock").write_text("existing owner")
+            with self.assertRaises(FileExistsError):
+                advance(p,td,QUERIES)
+            (root/"provider-chain.lock").unlink()
+            args=dict(excluded=["exa","chatgpt_web_browser","google","searxng","local_index"],direct_batches=1)
+            with patch("vacature_ingestion.provider_chain.run_batch",side_effect=KeyboardInterrupt):
+                with self.assertRaises(KeyboardInterrupt):
+                    advance(p,td,QUERIES,**args)
+            with patch("vacature_ingestion.provider_chain.run_batch") as run:
+                s=advance(p,td,QUERIES,**args)
+                run.assert_not_called()
+                self.assertEqual(s["stages"][4]["reason"],"interrupted_stage_no_automatic_replay")
+
+    def test_local_historical_index_scope_and_staleness(self):
+        with tempfile.TemporaryDirectory() as td:
+            path=Path(td)/"old.json"
+            path.write_text(json.dumps({"candidate_discovery":[hit(source_ids=["site"],verification_status="discovery_only"),hit("https://example.com/jobs/2",source_ids=["retired"]),hit("https://example.com/jobs/3",title="Other",source_ids=["site"])]}))
+            indexed=_local_index([path],{"site"})
+            self.assertEqual(len(indexed),1)
+            self.assertTrue(indexed[0]["historical_only"])
+            s=advance(plan(),Path(td)/"new",QUERIES,excluded=list(ORDER[:-1]),historical_reports=[path])
+            self.assertTrue(s["candidate_discovery"][0]["historical_only"])
+            self.assertEqual(s["stages"][-1]["reason"],"historical_discovery_only")
+
+    def test_failed_source_keeps_partial_and_no_provider_retry(self):
+        with tempfile.TemporaryDirectory() as td:
+            r=Reader(StopScan("http_429",http_status=429))
+            s=advance(plan(),td,QUERIES,excluded=["exa","chatgpt_web_browser","google","searxng","local_index"],reader=r,direct_batches=4)
+            self.assertEqual(len(r.urls),1)
+            self.assertEqual(s["stages"][4]["status"],"partial")
+
+    def test_google_free_gate_optional_and_registry_bound(self):
+        with tempfile.TemporaryDirectory() as td,patch("vacature_ingestion.provider_chain._google",return_value={"status":"blocked","reason":"free_quota_blocked","queries":[],"visited_urls":[],"hits":[]}) as g:
+            s=advance(plan(),td,QUERIES,excluded=["exa","chatgpt_web_browser","searxng","direct_sources","local_index"],allow_free_google=True)
+            g.assert_called_once()
+            self.assertEqual(s["stages"][2]["status"],"blocked")
+        with tempfile.TemporaryDirectory() as td,patch("vacature_ingestion.provider_chain._google") as g:
+            p=routes_for([row("site","https://example.com/jobs")],[],POLICY)
+            advance(p,td,QUERIES,excluded=["exa","chatgpt_web_browser","searxng","direct_sources","local_index"],allow_free_google=True)
+            g.assert_not_called()
+
+    def test_searxng_refuses_excluded_google_and_stops_on_http_429(self):
+        for engines in (["google"],["startpage"]):
+            with self.assertRaises(ValueError):
+                searxng_search(QUERIES,8888,engines,excluded=["google"])
+        with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
+            conn=cls.return_value
+            conn.getresponse.return_value.status=429
+            res=searxng_search(QUERIES,8888,["mojeek"])
+            self.assertEqual(res["status"],"blocked")
+            cls.assert_called_once_with("127.0.0.1",8888,timeout=8)
+            conn.request.assert_called_once()
+
+    def test_searxng_schema_unresponsive_upstream_and_no_redirect(self):
+        with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
+            conn=cls.return_value
+            r=conn.getresponse.return_value
+            r.status=200
+            r.read.return_value=json.dumps({"results":[{"url":URL,"title":"WordPress Developer","engines":["mojeek"]}],"unresponsive_engines":[["mojeek","rate limit"]]}).encode()
+            out=searxng_search(QUERIES,8888,["mojeek"])
+            self.assertEqual(out["status"],"blocked")
+            self.assertEqual(len(out["hits"]),1)
+            self.assertEqual(out["visited_urls"],[])
+            cls.assert_called_once()
+        with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
+            cls.return_value.getresponse.return_value.status=302
+            self.assertEqual(searxng_search(QUERIES,8888,["mojeek"])["status"],"unavailable")
+            cls.assert_called_once()
+
+    def test_skipped_provider_cannot_inject_fake_hits(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=plan()
+            advance(p,td,QUERIES)
+            s=advance(p,td,QUERIES,response=response("exa","not_reached",hits=[hit()]))
+            self.assertEqual(s["stages"][0]["status"],"unavailable")
+            self.assertEqual(s["candidate_discovery"],[])
+            self.assertEqual(s["pending"]["provider"],"chatgpt_web_browser")
+
+    def test_bound_exclusions_cannot_be_reenabled(self):
+        with tempfile.TemporaryDirectory() as td, patch("vacature_ingestion.provider_chain._google") as g:
+            p=routes_for([row("google-jobs","https://www.google.com/search","discovery")],[],
+                         {**POLICY,"provider_chain":True,"excluded_providers":["exa","google"]})
+            s=advance(p,td,QUERIES,excluded=["chatgpt_web_browser","searxng","direct_sources","local_index"],allow_free_google=True,target=9)
+            g.assert_not_called()
+            self.assertEqual(s["stages"][0]["status"],"not_reached")
+            self.assertEqual(s["stages"][2]["status"],"not_reached")
+            self.assertEqual(json.loads((Path(td)/"coverage_report.json").read_text())["target_count"],9)
+
+    def test_marketplace_is_not_requested_and_remains_in_ledger(self):
+        rows = [row("site","https://example.com/jobs"),
+                row("market","https://www.upwork.com/jobs")]
+        p = routes_for(rows, [], {**POLICY, "provider_chain":True})
+        self.assertEqual(len(p["tasks"]),1)
+        market = next(r for r in p["sources"] if r["source_id"]=="market")
+        self.assertEqual(market["reason"],"excluded_marketplace")
+        with tempfile.TemporaryDirectory() as td:
+            r=Reader()
+            s=advance(p,td,QUERIES,excluded=list(ORDER[:4])+["local_index"],reader=r,direct_batches=1)
+            self.assertEqual(r.urls,["https://example.com/jobs"])
+            out=json.loads((Path(td)/"coverage_report.json").read_text())
+            self.assertEqual(next(x for x in out["sources"] if x["source_id"]=="market")["status"],"not_reached")
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(ValueError):
+                advance(routes_for(rows,[],POLICY),td,QUERIES)
+
+    def test_searxng_pages_end_on_duplicate_without_retry(self):
+        with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
+            conn=cls.return_value
+            response=conn.getresponse.return_value
+            response.status=200
+            response.read.return_value=json.dumps({"results":[{"url":URL,"title":"WordPress Developer","engines":["mojeek"]}]}).encode()
+            out=searxng_search(QUERIES[:1],8888,["mojeek"])
+            self.assertEqual(out["status"],"completed")
+            self.assertEqual(len(out["hits"]),1)
+            self.assertEqual(conn.request.call_count,2)
+            self.assertIn("pageno=2",conn.request.call_args.args[1])
+
+    def test_partial_query_batch_is_not_completed(self):
+        with tempfile.TemporaryDirectory() as td:
+            p=plan()
+            advance(p,td,QUERIES)
+            r=response("exa",hits=[hit()])
+            r["queries"]=QUERIES[:1]
+            s=advance(p,td,QUERIES,response=r)
+            self.assertEqual(s["stages"][0]["status"],"unavailable")
+            self.assertEqual(s["stages"][0]["reason"],"incomplete_provider_query_batch")
+            self.assertEqual(len(s["candidate_discovery"]),1)
+
+
+if __name__=="__main__":
+    unittest.main()

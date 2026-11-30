@@ -7,8 +7,8 @@ Het [Vacature Register](https://docs.google.com/spreadsheets/d/1Owg3s5ZzPuCYTucp
 
 ## Handmatig zoeken
 1. Alleen na een expliciet gebruikersverzoek: lees live Config, Bronnen, Vacatures, Applications, ApplicationEvents en Feedback.
-2. Zoek vacatures via officiële werkgeverswebsites, ATS en toegestane publieke bronnen. Gebruik eventueel de bestaande lokale vacature-engine en de ingestieadapters; start nooit automatische scans.
-3. Controleer originele publicatiedatum, volledig remote werken vanuit Nederland, taal, betrouwbaarheid en passend WordPress-, WooCommerce-, Elementor-, UX/UI- of frontendwerk.
+2. Gebruik de [on-demand providerketen](ingestion/docs/PROVIDER-CHAIN.md) met automatische, begrensde fallback binnen dezelfde zoekopdracht. Zoek vacatures via officiële werkgeverswebsites, ATS en toegestane publieke bronnen. Gebruik eventueel de bestaande lokale vacature-engine en de ingestieadapters; start nooit automatische scans.
+3. Controleer originele publicatiedatum, volledig remote werken vanuit Nederland, taal, betrouwbaarheid en passend WordPress-, WooCommerce- of Elementor-werk, inclusief relevant UX/UI- of frontendwerk binnen dit ecosysteem.
 4. Verwijder dubbele of al afgewezen/ingediende rollen uit de shortlist. Onbewezen kandidaten zijn nooit geverifieerde vacatures. Sla relevante handmatig gecontroleerde gegevens alleen op in het originele Vacature Register.
 5. Maak desgevraagd een cv/sollicitatieconcept. Voorbereiding blijft de standaard. Alleen de uitvoerende `vacature-search`-workflow mag een expliciet goedgekeurde exacte sollicitatiebatch inclusief indiening afhandelen wanneer de actuele Register Config, actieve skills, werkgeverinstructies en runtime/QA-gates dat toestaan. De repository zelf verstuurt niets. Zie [Form application pack boundary](docs/FORM-APPLICATION-PACK.md).
 
