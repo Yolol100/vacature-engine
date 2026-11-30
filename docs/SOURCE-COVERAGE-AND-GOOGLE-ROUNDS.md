@@ -54,7 +54,7 @@ Required sequence after a user explicitly says "Zoek vacatures voor mij":
    Unknown pay or work geography remains pending, not a verified result.
 6. Provide at most five real matches with separate user-V6-derived CVs,
    exact two-paragraph cover letters and actual employer form questions.
-   Never submit or run unattended background sweeps.
+   The search workflow never submits or runs unattended background sweeps. Any separately authorized exact batch is handled by the execution owner under [the application contract](FORM-APPLICATION-PACK.md).
 
 Technical offline audit helper (reads manually prepared **public-only** source
 snapshot and inspection evidence; performs NO network access):
@@ -73,7 +73,7 @@ a guarantee that all internet jobs were discovered. Tests are synthetic:
 **Change safety:** the GitHub repository contains only public software,
 synthetic QA and documented routes. CVs, CandidateEvidence, mailbox material
 and application status stay private in the source-of-truth Register.
-No paid SerpApi, scheduled scans, auto-application or CAPTCHA workarounds.
+No paid SerpApi, scheduled scans, application sending by search code or CAPTCHA workarounds. Separate batch execution is not part of source discovery.
 
 ## Public feed expansion and alternative search (2026-11-24)
 
