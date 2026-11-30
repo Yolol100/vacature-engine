@@ -64,3 +64,12 @@ node .\production-review-tests.cjs "C:\path\to\existing\package.json"
 node .\secure-execution-tests.cjs "C:\path\to\existing\package.json"
 ```
 The V2.2 suite generates an ephemeral synthetic signing key and exercises actual local browser POSTs, duplicate prevention, negative/missing receipts, permit expiry/tampering, forbidden form controls, mailbox normalization and register handoff. It uses representative fixtures, not real employer forms or actual authenticated receipts. Keep result files and journals private. No scheduling.
+
+## V2.2.1 adversarial security review
+This revision addresses review findings using a separate synthetic test suite, not a separate human reviewer or production penetration test. Production execution and production mailbox attestation are hard-disabled in this review build, including when a caller supplies an enablement flag or a self-selected signing key. Only an independently accepted release and owner-provisioned trust host may change that boundary.
+
+Mailbox receipt review now requires the original attempt's role digest and package hash, and retains the attempt payload digest in the signed review. Reservations retain the exact role/package binding for later recovery. Trash and draft labels take precedence over spam. The register planner requires the complete Feedback schema and rejects orphaned prior exclusions or applied records carrying an exact labeled role URL; readback checks the evidence source and role identity as well as the event digest and status.
+
+Run `node security-audit.cjs` for the new local-only negative cases, followed by the three existing acceptance suites above. No fixture or synthetic signing key is admissible for live registration. Keep runtime results and journals private. Prior green Python CI is not evidence of JavaScript coverage or independent approval.
+
+Outstanding release gates: independent reviewer approval of the exact revision; private owner-controlled signing and persistent journal custody; exact employer-permitted native form and receipt contract; verified eligibility, compensation, recent posting and duplicate history; explicit approval of the exact rendered CV and answers; authenticated receipt evidence and serialized register write/readback. No pilot should run until all gates are met.
