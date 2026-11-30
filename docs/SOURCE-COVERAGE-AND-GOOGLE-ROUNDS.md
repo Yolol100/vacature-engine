@@ -1,3 +1,9 @@
+# Current discovery route
+
+Use [the on-demand provider chain](../ingestion/docs/PROVIDER-CHAIN.md) for new
+searches. The older implementation notes below are historical; live Register
+Config, WordPress scope, provider exclusions and exhaustive coverage take precedence.
+
 # Source coverage and bounded Google discovery
 
 **Operational truth:** Live `Vacature Register` tabs `Config` and `Bronnen`.
