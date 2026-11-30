@@ -26,7 +26,7 @@ from html.parser import HTMLParser
 from html import unescape
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree as ET
 
@@ -72,6 +72,17 @@ class StopScan(Exception):
         self.reason, self.status, self.http_status = reason, status, http_status
 
 
+def query_keys(query):
+    # Decode URL-form fields and normalize structured parameter roots. Keep
+    # values untouched; PHP-style bracket/dot/space keys must not hide secrets.
+    fields = parse_qsl(query.replace(";", "&"), keep_blank_values=True,
+                       max_num_fields=100, errors="strict")
+    if any(any(ord(c)<32 or ord(c)==127 for c in k) for k,_ in fields):
+        raise ValueError("Invalid query key")
+    return {re.sub(r"[. ]", "_", k.partition("[")[0].strip()).casefold()
+            for k,_ in fields}
+
+
 def safe_url(value):
     if not isinstance(value, str) or len(value) > 8192 or any(ord(c) < 33 for c in value):
         raise StopScan("unsafe_url")
@@ -81,8 +92,8 @@ def safe_url(value):
         if (u.scheme != "https" or u.username is not None or u.password is not None or u.port not in (None, 443)
                 or u.fragment or not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?", h)
                 or "." not in h or h.endswith((".local", ".internal", ".localhost", ".test", ".invalid"))
-                or any(re.fullmatch(r"token|key|api[_-]?key|secret|password|auth|access_token", k, re.I)
-                       for k,_ in parse_qsl(u.query, keep_blank_values=True, max_num_fields=100))):
+                or any(re.fullmatch(r"token|key|api[_-]?key|secret|password|auth|access[_-]?token", k)
+                       for k in query_keys(u.query))):
             raise StopScan("unsafe_url")
         try:
             ipaddress.ip_address(h)
@@ -528,8 +539,13 @@ def parse_page(task,url,raw,meta,state):
             if ROLE.search(label) and MATCH.search(label):
                 link=linkval(href,url)
                 # Category/filter navigation is not an exact job observation.
-                if link and not any(part.casefold() in {"category","categories","job_category","job-category","tag","tags","search","filter","filters"} for part in safe_url(link).path.split("/")):
-                    records.append({"title":label,"url":link})
+                if link:
+                    u=safe_url(link)
+                    nav={"category","categories","job_category","job-category","tag","tags","search","filter","filters"}
+                    query_nav=nav | {"q","query","keyword","keywords","page","pageno","offset","cursor","sort"}
+                    if not (nav.intersection(part.casefold() for part in unquote(u.path).split("/"))
+                            or query_nav.intersection(query_keys(u.query))):
+                        records.append({"title":label,"url":link})
         # Only explicitly marked pagination within the same listing path.
         nexts={linkval(n,url) for n in p.next}
         nexts.discard(None)

@@ -57,7 +57,7 @@ class SourceBatchTests(unittest.TestCase):
         for url in ("http://example.com","https://user:pass@example.com","https://@example.com/jobs","https://:@example.com/jobs","https://127.0.0.1/a","https://10.0.0.1","https://example.com:444","https://example.com/a?token=x","https://example.com/#a","https://host.local/","https://example.com/a\n"):
             with self.subTest(url=url),self.assertRaises(StopScan):safe_url(url)
     def test_encoded_credential_query_keys_rejected_before_network(self):
-        for query in ("%74oken=secret","api%5Fkey=secret","%41UTH=secret","access%5ftoken=secret","token","ok=1&%73ecret=x"):
+        for query in ("%74oken=secret","api%5Fkey=secret","%41UTH=secret","access%5ftoken=secret","token","ok=1&%73ecret=x","token%5B%5D=secret","api%5Fkey%5Bnested%5D=secret","%61uth%5B0%5D=x","token%00=secret","ok=1;api_key%5B%5D=x","access-token=x","api.key=x"):
             with self.subTest(query=query),self.assertRaises(StopScan):
                 safe_url("https://example.com/jobs?"+query)
         safe_url("https://example.com/jobs?job_id=123&keyword=api%5Fkey")
@@ -66,6 +66,20 @@ class SourceBatchTests(unittest.TestCase):
             with self.assertRaises(StopScan):
                 reader.get("https://example.com/jobs?%74oken=secret")
             raw.assert_not_called()
+
+    def test_query_navigation_is_not_source_bound_job_evidence(self):
+        p=plan_for(row("site","https://example.com/jobs"))
+        t=p["tasks"][0]; s=initial_state(p)["tasks"][t["task_id"]]
+        raw=b"""<a href="/jobs?category=wordpress">WordPress Developer</a>
+        <a href="/jobs?%73earch=developer">WordPress Developer</a>
+        <a href="/jobs?filters%5Bcategory%5D=wordpress">WordPress Engineer</a>
+        <a href="/jobs?q=wordpress">WordPress Developer</a>
+        <a href="/jobs?page=2">WordPress Engineer</a>
+        <a href="/jobs/%63ategory/wordpress">WordPress Engineer</a>
+        <a href="/jobs?job_id=123">WordPress Developer</a>
+        <a href="/jobs/456?ref=careers">WordPress Engineer</a>"""
+        a=parse_page(t,task_url(t,s),raw,{},s)
+        self.assertEqual({c["url"] for c in a["candidates"]},{"https://example.com/jobs?job_id=123","https://example.com/jobs/456?ref=careers"})
 
     def test_direct_report_never_claims_browser_visits(self):
         p=plan_for(row("site","https://example.com/jobs"))
