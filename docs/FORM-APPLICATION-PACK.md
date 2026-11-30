@@ -1,6 +1,6 @@
 # Form application pack boundary
 
-`vacature-search` may prepare a read-only application pack when a canonically verified vacancy uses an official employer/ATS form. This remains caller-owned behavior: `vacature-engine` does not browse forms, answer candidate questions, store personal application data, generate CV prose, create accounts, bypass CAPTCHA, accept consent, sign attestations, or submit applications.
+`vacature-search` may prepare an application pack (read-only by default) when a canonically verified vacancy uses an official employer/ATS form. This remains caller-owned behavior: `vacature-engine` does not browse forms, answer candidate questions, store personal application data, generate CV prose, create accounts, bypass CAPTCHA, accept consent, sign attestations, or submit applications.
 
 ## Output contract
 
@@ -51,19 +51,21 @@ Keep the CV parser-friendly: simple one-column structure where practical, standa
 
 ## Safety and submission boundary
 
-- Inspect official forms read-only.
-- Do not bypass login, CAPTCHA, verification, or restricted steps.
-- Do not auto-submit, click final confirmation, accept consent, or sign an attestation.
+- Preparation and vacancy discovery remain read-only; no submission by default.
+- A separate, explicitly authorized exact application batch may be executed by the owning skill, not this engine, only under live Register Config `application_pack_mode=authorized_batch_submit`, `vacancy_pack_no_auto_send=FALSE` and matching active skills. Authorization covers only the exact role IDs and approved package versions, not future roles or outreach. A policy edit is not batch authorization.
+- Recheck official employer/ATS identity, active role, NL eligibility, salary, requirements, history, permitted automation, AI/original-work rules, exact target, actual runtime readiness, field constraints and attachment SHA-256. Test with synthetic data first; do not use a live employer submission as a test.
+- Do not bypass login, CAPTCHA, verification, or restricted steps. Never infer consent, sign an attestation or answer unknown personal declarations. Required unresolved fields block that role; continue other authorized roles.
+- After complete pre-submit QA, the authorized execution owner may submit once through the official form. Verify actual provider receipt; if outcome is uncertain, mark `submission_unknown` and reconcile before any further action. Never blindly retry.
 - Follow explicit employer AI-disclosure/prohibition/original-work instructions before drafting application prose.
 - A prepared pack is not an application submission. `submitted`/`applied` requires real provider evidence or explicit user confirmation.
 
 ## Readiness QA
 
-A pack is only ready when every visible required field is accounted for with a valid answer or explicit user/manual-action marker; structured answers fit their field type/options/limits; all required files follow naming/format/size instructions; employer AI/original-work rules were checked; spelling/links were reviewed; and no final application action was taken.
+A pack is only ready when every visible required field is accounted for with a valid answer or explicit user/manual-action marker; structured answers fit their field type/options/limits; all required files follow naming/format/size instructions; employer AI/original-work rules were checked; spelling/links were reviewed; and no final application action was taken during preparation. Execution readiness additionally requires all required answers resolved, explicit batch authorization and the checks above.
 
 ## Runtime ownership
 
-The live `Vacature Register` owns feature switches, source/evidence registry, application state, approved reusable answers, and lifecycle evidence. The Skill owns form interpretation, field-constraint handling, answer drafting, evidence checks, user-action blockers, CV preparation and final pack presentation.
+The live `Vacature Register` owns feature switches, source/evidence registry, application state, approved reusable answers, and lifecycle evidence. The Skill owns form interpretation, field-constraint handling, answer drafting, evidence checks, user-action blockers, CV preparation, final pack presentation and separately authorized execution. The engine and CI never send applications.
 
 See `docs/APPLICATION-PACK-BEST-PRACTICES.md` for the online evidence used to validate these defaults.
 

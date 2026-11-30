@@ -2,7 +2,9 @@
 
 **Owner:** `vacature-search` specialist under `webactueel-workflow`. **Authoritative policy:** live Google Drive Vacature Register `Config`, `Bronnen`, `CandidateEvidence`, `Applications`, `Feedback`, and `JobSnapshots`. This document is explanatory, not a competing registry.
 
-## User-requested vacancy search output (2026-11-07)
+## Historical vacancy search output (2026-11-07)
+
+The CV presentation instructions below describe the historical baseline, not the current per-role CV rule. Resolve current live Config and active skills at runtime. Since 2026-11-24, full packs use distinct verified canonical-V6-derived CVs for each role. For separately authorized execution, see [Form application pack boundary](FORM-APPLICATION-PACK.md).
 
 1. Run only on an explicit vacancy-search request. Respect existing official employer/ATS, original-date, remote-from-Netherlands, language, role-fit, authenticity, and deduplication checks. Show fewer results rather than unverified vacancies.
 2. Resolve `Config.canonical_cv_file_id` and `Config.canonical_cv_name` **at run time**. Reuse that exact verified Drive document for every normal shortlist, regardless of the listing website; **do not generate or tailor a different CV for each role**. If an employer explicitly requires a different language/file type, flag the exception and follow the user's authorization and employer requirements. Do not silently modify the canonical source.
@@ -11,7 +13,7 @@
    - Paragraph 2: one traceable project or contribution and the portfolio link read from `Config.application_pack_portfolio_url`.
    - Match the official listing language. Do not output DOCX/PDF motivation files, imaginary case links/percentages, or generic unverified fit.
 4. After all vacancies, show the **same registered canonical CV** exactly once, with its verified Google Drive link and a download link only if a real session-backed file exists.
-5. Never submit applications or send emails. Never change historical application status without actual evidence. Keep `vacature-engine` as **deterministic gates/ranking**, not a prose generator.
+5. This historical preparation route does not submit applications or send emails. Separately authorized exact batches belong to the execution owner under live Config and active skills. Never change historical application status without actual evidence. Keep `vacature-engine` as **deterministic gates/ranking**, not a prose generator.
 
 ## Data and provenance boundaries
 
