@@ -34,4 +34,4 @@ Use plain human language a nontechnical hiring reader can understand. Technical 
 
 Candidate identity is `Andrew Baeten`. Do not output `Baetem`.
 
-Employer AI/original-work rules override the prose default. If AI-generated application prose is prohibited, the caller returns evidence bullets/outline rather than ready-made motivation text. Prepare-only remains mandatory; no auto-submit/send.
+Employer AI/original-work rules override the prose default. If AI-generated application prose is prohibited, the caller returns evidence bullets/outline rather than ready-made motivation text. Preparation is the default; no sending by this engine. Only the execution owner may submit a separately explicitly authorized exact batch under live Config, active skills and the [form application contract](FORM-APPLICATION-PACK.md).
