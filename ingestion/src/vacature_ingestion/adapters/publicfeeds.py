@@ -6,6 +6,7 @@ from urllib.parse import urlencode, urlsplit
 
 from .base import Adapter, source_job_id
 from ..models import SourceSpec
+from ..source_contract import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS
 from ..normalize import clean_text, html_to_text
 
 
@@ -15,22 +16,6 @@ _HOSTS = {
     "remote-landers-api": ("remotelanders.com", "https://remotelanders.com/api/jobs"),
     "remotejobs-org": ("remotejobs.org", "https://remotejobs.org/api/v1/jobs"),
     "working-nomads": ("www.workingnomads.com", "https://www.workingnomads.com/api/exposed_jobs/"),
-}
-
-
-# Exact public job-detail hosts shared with the direct-discovery parser.
-# Keep source attribution on the same allowlist in both ingestion paths.
-PUBLIC_JOB_HOSTS = {
-    "arbeitnow-api": frozenset({"www.arbeitnow.com", "arbeitnow.com", "www.arbeitnow.co.uk"}),
-    "remote-landers-api": frozenset({"remotelanders.com"}),
-    "remotejobs-org": frozenset({"remotejobs.org"}),
-    "working-nomads": frozenset({"www.workingnomads.com"}),
-}
-PUBLIC_FEED_PROVIDER_IDS = {
-    "arbeitnow": "arbeitnow-api",
-    "remotejobs": "remotejobs-org",
-    "remotelanders": "remote-landers-api",
-    "workingnomads": "working-nomads",
 }
 
 

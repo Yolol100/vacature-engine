@@ -14,7 +14,7 @@ import sqlite3
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from .adapters.publicfeeds import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS
+from .source_contract import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS
 from .source_batch import (TERMS, MATCH, PublicReader, atomic_json, credential_query_key,
                            digest, initial_state, job_key, linkval,
                            now, query_keys, report, run_batch, textval, is_marketplace)
@@ -446,6 +446,15 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
                                 break
                             if all(item["status"]=="complete_query" for item in current["tasks"].values()):
                                 break
+                        if started >= direct_batches:
+                            # No request budget remains: close ambiguous in-flight
+                            # checkpoint entries without replaying a provider call.
+                            for item in current["tasks"].values():
+                                if item.get("status") == "in_progress":
+                                    item.update(status="unavailable",
+                                                reason="interrupted_request_not_replayed",
+                                                finished_at=now())
+                            atomic_json(checkpoint,current)
                         value = _direct_result(plan,directory,current,target,
                                   "interrupted_direct_pages_preserved" if pending else "bounded_direct_discovery")
                     elif provider == "local_index":

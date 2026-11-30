@@ -456,4 +456,46 @@ class TenantBatchFollowupTests(unittest.TestCase):
             if kind=="personio":self.assertFalse(next(x for x in r["sources"] if x["source_id"]=="company-test")["pagination_complete"])
 
 
+
+    def test_shared_ats_route_rejected_if_any_bound_source_is_marketplace(self):
+        ats=row("greenhouse","https://boards.greenhouse.io","ats","public_api")
+        safe=row("company-safe","https://safe.example.com/careers","employer_direct","official_careers")
+        market=row("company-market","https://www.upwork.com/jobs","employer_direct","official_careers")
+        spec={"source_id":"greenhouse","adapter":"greenhouse","account":"trusted",
+              "options":{"registry_source_id":["company-safe","company-market"]}}
+        p=routes_for([ats,safe,market],[spec],{**POLICY,"provider_chain":True})
+        self.assertFalse(any(t["kind"]=="greenhouse" for t in p["tasks"]))
+        self.assertEqual(next(s for s in p["sources"] if s["source_id"]=="company-market")["reason"],"excluded_marketplace")
+
+    def test_remotejobs_pins_total_and_rejects_changed_catalog(self):
+        p=plan_for(row("remotejobs-org","https://remotejobs.org/api/v1/jobs","discovery_api","public_api"))
+        task=next(t for t in p["tasks"] if t["kind"]=="remotejobs")
+        state=initial_state(p)["tasks"][task["task_id"]]
+        first={"data":[record()],"pagination":{"has_more":True,"offset":0,"total":100}}
+        parsed=parse_page(task,task_url(task,state),encoded(first),{},state)
+        state["remotejobs_total"]=parsed["remotejobs_total"]
+        state["cursor"]=parsed["next"]
+        with self.assertRaisesRegex(ValueError,"pagination_total_mismatch"):
+            parse_page(task,task_url(task,state),encoded({"data":[record(2)],
+                "pagination":{"has_more":False,"offset":1,"total":90}}),{},state)
+
+    def test_remotejobs_direct_batch_never_exceeds_two_pages(self):
+        p=plan_for(row("remotejobs-org","https://remotejobs.org/api/v1/jobs","discovery_api","public_api"))
+        task=next(t for t in p["tasks"] if t["kind"]=="remotejobs")
+        urls=[task_url(task,{"cursor":0}),task_url(task,{"cursor":1})]
+        responses={}
+        for offset,url in enumerate(urls):
+            responses[url]={"data":[record(offset+1)],"pagination":{
+                "has_more":True,"offset":offset,"total":200}}
+        with tempfile.TemporaryDirectory() as td:
+            reader=FixtureReader(responses)
+            state=run_batch(p,Path(td)/"state.json",reader=reader,limit=1,workers=1,page_cap=6)
+            item=state["tasks"][task["task_id"]]
+            self.assertEqual(len(reader.urls),2)
+            self.assertEqual(item["status"],"partial")
+            self.assertEqual(item["reason"],"provider_page_cap_reached_cursor_preserved")
+            # The page-cap terminal status is not eligible for resume.
+            self.assertEqual(item["cursor"],2)
+            self.assertEqual(item["remotejobs_total"],200)
+
 if __name__=="__main__":unittest.main()

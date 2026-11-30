@@ -31,7 +31,7 @@ from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree as ET
 
 from .registry_filter import required_registry_ids
-from .adapters.publicfeeds import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS
+from .source_contract import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS
 
 TERMS = ("wordpress", "woocommerce", "elementor", "gutenberg", "acf")
 MATCH = re.compile(r"\b(?:word\s?press|woocommerce|elementor|gutenberg|advanced custom fields|acf|wp[- ]developer|wp[- ]engineer)\b", re.I)
@@ -224,8 +224,14 @@ def routes_for(rows, specs, policy):
             safe_url(base)
         except StopScan:
             return
-        ids = set(ids) - marketplace_ids - {"google-jobs"}
-        if not ids or (policy.get("provider_chain") is True and is_marketplace(base)):
+        ids = set(ids)
+        # A shared ATS route is authorized only when every required Register
+        # source is eligible. Never strip an excluded employer and keep the ATS.
+        if (policy.get("provider_chain") is True
+                and (ids & marketplace_ids or is_marketplace(base))):
+            return
+        ids -= {"google-jobs"}
+        if not ids:
             return
         entry = {"base_url":base,"kind":kind,"params":params or {},"scope":scope}
         key = digest(entry)[:24]
@@ -705,7 +711,11 @@ def parse_page(task,url,raw,meta,state):
                 if not isinstance(pg,dict) or type(pg.get("has_more")) is not bool or type(pg.get("offset")) is not int or pg["offset"]!=(state.get("cursor") or 0):
                     raise ValueError("pagination_contract")
                 total=pg.get("total")
-                if type(total) is not int or total<0 or pg["offset"]+len(records)>total or pg["has_more"]!=(pg["offset"]+len(records)<total):
+                pinned_total=state.get("remotejobs_total")
+                if (type(total) is not int or total<0
+                        or (pinned_total is not None and total != pinned_total)
+                        or pg["offset"]+len(records)>total
+                        or pg["has_more"]!=(pg["offset"]+len(records)<total)):
                     raise ValueError("pagination_total_mismatch")
                 complete=not pg["has_more"]
                 if not complete and not records:
@@ -772,7 +782,9 @@ def parse_page(task,url,raw,meta,state):
     if records and page_key in state["page_keys"]:
         raise StopScan("repeated_page","partial")
     found=[c for r in records if (c:=candidate(r,task)) is not None]
-    return {"records":len(records),"listing":listing,"complete":complete,"next":next_cursor,"page_key":page_key,"candidates":found}
+    return {"records":len(records),"listing":listing,"complete":complete,"next":next_cursor,
+            "page_key":page_key,"candidates":found,
+            "remotejobs_total": (data["pagination"]["total"] if kind=="remotejobs" else None)}
 
 
 def task_url(task,state):
@@ -803,7 +815,7 @@ def initial_state(plan):
         "tasks":{t["task_id"]:{"status":"not_reached","page":1,"cursor":None,"page_keys":[],"pages":[],"candidates":[]} for t in plan["tasks"]}}
 
 
-def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_partial=False,retry_transient=False,recover_interrupted=False):
+def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_partial=False,retry_transient=False,recover_interrupted=True):
     """Explicit synchronous caller, atomic per-page checkpoint, no automatic retries.
 
     Plan is bound to the exact live connector observation by the caller.
@@ -863,13 +875,20 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
         s.setdefault("started_at",now())
         update(key,s)
         try:
-            page_limit=len(s["pages"])+page_cap
+            page_limit=(min(2, len(s["pages"])+page_cap)
+                        if task["kind"]=="remotejobs" else len(s["pages"])+page_cap)
             while len(s["pages"])<page_limit:
                 url=task_url(task,s)
                 s["attempted_at"]=now()
                 meta,raw=reader.get(url)
                 obs=parse_page(task,url,raw,meta,s)
                 s["page_keys"].append(obs["page_key"])
+                if task["kind"]=="remotejobs":
+                    pinned=s.get("remotejobs_total")
+                    current=obs.get("remotejobs_total")
+                    if pinned is not None and current != pinned:
+                        raise ValueError("pagination_total_mismatch")
+                    s["remotejobs_total"]=current
                 if obs["next"] is not None:
                     ck=digest(obs["next"])
                     if ck in s.setdefault("cursor_keys",[]):
@@ -888,13 +907,16 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                     s["page"]+=1
                     if len(s["pages"])>=page_limit:
                         s["status"]="partial"
-                        s["reason"]="page_budget_reached_cursor_preserved"
+                        s["reason"]=("provider_page_cap_reached_cursor_preserved"
+                                     if task["kind"]=="remotejobs" else "page_budget_reached_cursor_preserved")
                 update(key,s)
                 if s["status"] in TERMINAL:
                     break
             if s["status"]=="in_progress":
                 s["status"]="partial"
-                s["reason"]="page_budget_reached_cursor_preserved"
+                s["reason"]=("provider_page_cap_reached_cursor_preserved"
+                             if task["kind"]=="remotejobs" and len(s["pages"])>=2
+                             else "page_budget_reached_cursor_preserved")
         except StopScan as e:
             s["status"],s["reason"],s["http_status"]=e.status,e.reason,e.http_status
         except ssl.SSLError:
@@ -917,7 +939,7 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
     return state
 
 
-def run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_partial=False,retry_transient=False,recover_interrupted=False):
+def run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_partial=False,retry_transient=False,recover_interrupted=True):
     # The private checkpoint has exactly one writer. An interrupted lock is
     # deliberately not removed automatically; inspect ownership before recovery.
     path=Path(path)
