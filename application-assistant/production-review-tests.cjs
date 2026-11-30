@@ -48,7 +48,7 @@ function reg(){
   Vacatures:sheet(2,[['vacancy_id','status','title','employer','canonical_url','official_url','notes'],[id,'shown',role.title,role.employer,official,official,'keep me']]),
   Applications:sheet(3,[['vacancy_id','status','application_route','application_url','cv_file_name','submitted_at','notes'],[id,'prepared_cv_ready','form',application,role.cv_file_name,'','keep application']]),
   ApplicationEvents:sheet(4,[['event_id','vacancy_id','occurred_at','event_type','source','status_after','notes']]),
-  Feedback:sheet(5,[['vacancy_id','feedback_at','state','applied','notes']])
+  Feedback:sheet(5,[['vacancy_id','feedback_at','state','applied','notes','feedback_text']])
  }};
  return {snapshot,input:{role,approval,evidence}};
 }
