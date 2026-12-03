@@ -17,14 +17,14 @@ Register write, or application submission is needed.
    provider responses or treat snippets as verified listings. Exa is used only
    with existing authorization and free capacity. Do not ask for approval again
    when an already allowed alternative can proceed.
-3. Order: Exa -> ChatGPT Web Search/browser -> Google -> local SearXNG ->
-   direct registered-source batches -> local historical SQLite FTS5 search.
-   All feasible stages are considered, even if the result target has been met.
-   No retries against a denied provider and no hidden proxy or alternate
-   account. Exclusions stay bound to the plan. The local CLI cannot call
-   ChatGPT-native tools; those stages are skipped unless the controller supplies
-   the actual results. Google via the existing SerpApi adapter requires explicit
-   permission, a current free-plan/quota check and the active google-jobs row.
+3. Order: Exa -> ChatGPT Web Search/browser -> direct registered-source
+   batches -> local historical SQLite FTS5 discovery. Google/SerpApi and SearXNG
+   are retired; their old stage slots are inert compatibility markers with
+   not_reached/retired_by_user. Legacy flags cannot reactivate them. No MSI is
+   required for the controller's online work; a failed route does not prevent
+   other permitted routes. All feasible sources are considered regardless of
+   the result target; no retry against a denied provider or hidden proxy.
+   Local CLI cannot call ChatGPT-native tools and cannot prove online coverage.
 4. The controller verifies exact official employer vacancies and applies
    current location, date, salary, language and history gates. Discovery is
    never verification, and cached results are never evidence of current openings.
@@ -53,17 +53,7 @@ failure gets only the existing bounded recovery. Marketplace domains excluded
 by the chain are not requested and remain visible in the coverage ledger.
 The CLI exits 2 for partial discovery coverage. It is not an application runner.
 
-Optional: an already authorized SearXNG instance on loopback, with its JSON
-search API enabled and explicitly allowed upstream engines. Supply
---searxng-port 8888 --searxng-engine ENGINE_NAME. No public instances,
-rotation, Google bypass, redirects or retry on access/quota denial.
-Only explicitly authorized independent upstream engines (mojeek, brave)
-are accepted; engine-selection bangs are rejected. An upstream refusal stops
-that engine, not another permitted independent engine. Local instance refusal
-stops the entire local stage. At most three result pages per query per engine;
-stop on empty/repeated results. Google and Google wrappers are not permitted.
-SerpApi retains successfully returned pages on a later provider error; the
-result remains incomplete and the provider is not retried.
+Historical SearXNG and SerpApi parser/adapter fixtures are retained for regression and receipt compatibility only; do not execute them for new vacancy searches.
 
 RemoteJobs is capped at two pages (at most 100 records) per query, independent
 of the controller batch budget. Each response is capped at its requested
@@ -77,8 +67,6 @@ exactly match the saved page. A one-request batch may therefore need a separate
 migration batch. Missing totals,
 changed pages, or unverifiable legacy checkpoints are terminalized without
 continuing the query.
-SearXNG is not installed or started by this repository. See the
-[search API](https://docs.searxng.org/dev/search_api.html).
 Use --historical-report PRIVATE_PUBLIC_DISCOVERY_REPORT.json to derive an
 in-memory FTS5 index of earlier public observations from active sources only.
 The resolved report paths and content SHA-256 digests are pinned to the run;
@@ -92,8 +80,7 @@ records actual registered-source coverage; coverage_report.json combines them
 and retains the schema 2.1 three-stage compatibility projection. Its full
 provider_chain array records all six stages. Direct-only reports leave
 connector stages not reached; direct-source reads are not browser evidence.
-SearXNG retains result URLs separately from actually visited URLs, including
-bounded partial upstream results. Decoded structured credential keys (including
+Historical provider receipts retain result URLs separately from actually visited URLs. Decoded structured credential keys (including
 OAuth, API-key and signed-URL aliases) are rejected before requests. Public-feed
 job links must match one shared registered-provider host contract; historical
 imports recheck that attribution by registered source ID, including serialized

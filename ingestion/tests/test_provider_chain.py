@@ -126,11 +126,10 @@ class ChainTests(unittest.TestCase):
             s=advance(p,td,QUERIES,response=response("exa","blocked"),**args)
             self.assertEqual(s["pending"]["provider"],"chatgpt_web_browser")
             s=advance(p,td,QUERIES,response=response("chatgpt_web_browser",hits=[hit(),hit(URL+"?utm_source=a"),hit("https://apply.workable.com/j/ABC123/apply")]),**args)
-            self.assertEqual(s["pending"]["provider"],"google")
-            s=advance(p,td,QUERIES,response=response("google","unavailable"),**args)
             self.assertIsNone(s["pending"])
             self.assertEqual(tuple(x["provider"] for x in s["stages"]),ORDER)
-            self.assertEqual([x["status"] for x in s["stages"][:3]],["blocked","completed","unavailable"])
+            self.assertEqual([x["status"] for x in s["stages"][:4]],["blocked","completed","not_reached","not_reached"])
+            self.assertEqual(s["stages"][2]["reason"],"retired_by_user")
             self.assertEqual(len(reader.urls),1)
             self.assertEqual(len(s["candidate_discovery"]),2)
             r=json.loads((Path(td)/"coverage_report.json").read_text())
@@ -173,11 +172,11 @@ class ChainTests(unittest.TestCase):
             root=Path(td)
             path=root/"old.json"
             path.write_text(json.dumps({"candidate_discovery":[]}))
-            args=dict(historical_reports=[path],excluded=["exa","chatgpt_web_browser","searxng","direct_sources"],allow_free_google=True)
+            args=dict(historical_reports=[path],excluded=["exa","chatgpt_web_browser"],reader=Reader(),direct_batches=1)
             def changed(*args):
                 path.write_text(json.dumps({"candidate_discovery":[hit(source_ids=["site"])]}))
-                return {"status":"unavailable","reason":"fixture","queries":[],"visited_urls":[],"hits":[]}
-            with patch("vacature_ingestion.provider_chain._google",side_effect=changed):
+                return {"status":"completed","reason":"fixture","queries":[],"visited_urls":[],"hits":[]}
+            with patch("vacature_ingestion.provider_chain._direct_result",side_effect=changed):
                 s=advance(plan(),root/"run",QUERIES,**args)
             self.assertEqual(s["stages"][-1]["status"],"unavailable")
             self.assertEqual(s["candidate_discovery"],[])
@@ -273,15 +272,24 @@ class ChainTests(unittest.TestCase):
             self.assertEqual(len(r.urls),1)
             self.assertEqual(s["stages"][4]["status"],"partial")
 
-    def test_google_free_gate_optional_and_registry_bound(self):
-        with tempfile.TemporaryDirectory() as td,patch("vacature_ingestion.provider_chain._google",return_value={"status":"blocked","reason":"free_quota_blocked","queries":[],"visited_urls":[],"hits":[]}) as g:
-            s=advance(plan(),td,QUERIES,excluded=["exa","chatgpt_web_browser","searxng","direct_sources","local_index"],allow_free_google=True)
-            g.assert_called_once()
-            self.assertEqual(s["stages"][2]["status"],"blocked")
-        with tempfile.TemporaryDirectory() as td,patch("vacature_ingestion.provider_chain._google") as g:
-            p=routes_for([row("site","https://example.com/jobs")],[],POLICY)
-            advance(p,td,QUERIES,excluded=["exa","chatgpt_web_browser","searxng","direct_sources","local_index"],allow_free_google=True)
-            g.assert_not_called()
+    def test_retired_routes_cannot_be_reenabled_by_legacy_options(self):
+        with tempfile.TemporaryDirectory() as td, patch("vacature_ingestion.provider_chain._google") as google, patch("vacature_ingestion.provider_chain.searxng_search") as sx:
+            reader=Reader()
+            result=advance(plan(),td,QUERIES,excluded=["exa","chatgpt_web_browser","local_index"],
+                           allow_free_google=True,searxng={"port":8888,"engines":["mojeek"]},
+                           reader=reader,direct_batches=1)
+            google.assert_not_called()
+            sx.assert_not_called()
+            self.assertTrue(reader.urls)
+            for stage in result["stages"][2:4]:
+                self.assertEqual(stage["status"],"not_reached")
+                self.assertEqual(stage["reason"],"retired_by_user")
+                self.assertFalse(stage.get("queries"))
+                self.assertNotIn("started_at",stage)
+            self.assertIsNone(result["pending"])
+            with self.assertRaises(ValueError):
+                advance(plan(),td,QUERIES,excluded=["exa","chatgpt_web_browser","local_index"],
+                        reader=reader,direct_batches=1,response=response("google"))
 
     def test_searxng_refuses_excluded_google_and_stops_on_http_429(self):
         for engines in (["google"],["startpage"]):
@@ -418,13 +426,12 @@ class ChainTests(unittest.TestCase):
                 json.dumps({"results":[{"url":other,"title":"About","engines":["mojeek"]}]}).encode(),
                 json.dumps({"results":[]}).encode(),
                 json.dumps({"results":[{"url":URL,"title":"WordPress Developer","engines":["brave"]}],"unresponsive_engines":[["brave","rate limit"]]}).encode()]
-            with tempfile.TemporaryDirectory() as td:
-                s=advance(plan(),td,QUERIES[:1],excluded=["exa","chatgpt_web_browser","google","direct_sources","local_index"],searxng={"port":8888,"engines":["mojeek","brave"]})
-                stage=s["stages"][3]
-                self.assertEqual(stage["status"],"partial")
-                self.assertEqual(stage["result_urls"],[other,URL])
-                self.assertEqual(stage["visited_urls"],[])
-                self.assertEqual(stage["candidate_count"],1)
+            # Keep historical low-level parser/receipt behavior covered offline.
+            stage=searxng_search(QUERIES[:1],8888,["mojeek","brave"])
+            self.assertEqual(stage["status"],"partial")
+            self.assertEqual(stage["result_urls"],[other,URL])
+            self.assertEqual(stage["visited_urls"],[])
+            self.assertEqual(len(stage["hits"]),1)
 
     def test_local_refusal_does_not_rotate_upstream_and_bang_is_rejected(self):
         with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:

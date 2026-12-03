@@ -1,7 +1,7 @@
 """One on-demand, read-only vacancy discovery and history preflight.
 
-Google is optional and must be verified free. Existing active public ATS/feeds
-continue when the Google key, quota or research provider is unavailable.
+The live Register governs retired providers; skip their planning and requests.
+Existing active public ATS/feeds remain available. Prefer the current provider chain.
 This is a REVIEW QUEUE, not a verified recommendation or an application.
 """
 from __future__ import annotations
@@ -1224,9 +1224,16 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
                 or review["canonical_url"] in assessments):
             raise ValueError("Invalid or duplicate specialist assessment")
         assessments[review["canonical_url"]] = review
-    google_list = json.loads((root / "ingestion/source-specs.google-optional.json").read_text(encoding="utf-8"))
+    google_retired = (config.get("vacancy_google_fallback_timing", "").startswith("retired_by_user")
+                      or "google-jobs" not in active_ids)
+    if google_retired and "google-jobs" in active_ids:
+        raise RegisterPreflightError("Retired Google source is still active; reconcile Register")
     deploy_list = json.loads((root / "ingestion/source-specs.deploy.json").read_text(encoding="utf-8"))
-    google_approved, _ = filter_source_specs(google_list, active_ids)
+    google_approved = []
+    if not google_retired:
+        # Legacy configurations are retained for offline regression only.
+        google_list = json.loads((root / "ingestion/source-specs.google-optional.json").read_text(encoding="utf-8"))
+        google_approved, _ = filter_source_specs(google_list, active_ids)
     round_index = today.toordinal() if discovery_round is None else discovery_round
     batches = plan_free_source_batches(
         deploy_list, tables, config, max_sources=max_free_sources,
@@ -1242,7 +1249,7 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
         round_index=round_index, max_google_queries=google_queries_per_run,
         pages=pages,
     )
-    google_status = "not_registered"
+    google_status = "retired_by_user" if google_retired else "not_registered"
     google_observations: list[dict[str, Any]] = []
     google_attempts: list[dict[str, Any]] = []
     if len(google_approved) == 1 and google_approved[0].get("source_id") == "google-jobs":

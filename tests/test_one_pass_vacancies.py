@@ -812,6 +812,27 @@ class OnePassTests(unittest.TestCase):
         self.assertFalse(result["final_recommendations"])
         self.assertEqual(result["review_candidates"][0]["europe_official_scope"], "unknown")
 
+    def test_retired_google_is_not_planned_or_contacted(self):
+        t = tables()
+        for row in t["Bronnen"]:
+            if row["source_id"] == "google-jobs":
+                row["status"] = "retired"
+        t["Config"].append({"key":"vacancy_google_fallback_timing",
+                            "value":"retired_by_user_request_2026-12-01"})
+        with patch("scripts.one_pass_vacancies.google_free_gate") as gate:
+            result = run_once(t, ROOT, "check")
+        gate.assert_not_called()
+        self.assertEqual(result["google"], "retired_by_user")
+        self.assertEqual(result["coverage"]["google_query_count"], 0)
+        self.assertEqual(result["search_requests"], 0)
+        for row in t["Bronnen"]:
+            if row["source_id"] == "google-jobs":
+                row["status"] = "active"
+        with patch("scripts.one_pass_vacancies.google_free_gate") as gate:
+            with self.assertRaises(RegisterPreflightError):
+                run_once(t, ROOT, "page-1")
+            gate.assert_not_called()
+
     def test_missing_key_and_quota_fallback(self):
         s = SourceSpec("google-jobs", "discovery", "serpapi_google", "worldwide",
                        options={"queries": ["WordPress remote"]})
