@@ -34,7 +34,7 @@ atomic and single-writer. A terminal stage is not replayed. If a previously
 pending external stage is resumed without its response, mark it unavailable
 (interrupted, no replay) and advance to the next eligible stage. A late
 response for an already closed stage is rejected.
-A direct stage with an exact saved checkpoint keeps completed pages and can
+A shared transient DNS failure on at least three distinct attempted hosts, with no successful pages or other outcomes, ends the direct route for that run; untouched sources remain not reached and the controller may use permitted online routes. A direct stage with an exact saved checkpoint keeps completed pages and can
 use the remaining reserved batch budget. An ambiguous in-flight request is
 not replayed. First attempts take priority over extra pages or retries.
 An orphaned writer lock requires inspection, never automatic deletion. Do not publish private artifacts.

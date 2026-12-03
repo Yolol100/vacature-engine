@@ -1,6 +1,7 @@
 """Offline chain tests. No provider or external employer is contacted."""
 import copy
 import json
+import socket
 import tempfile
 import unittest
 from pathlib import Path
@@ -271,6 +272,37 @@ class ChainTests(unittest.TestCase):
             s=advance(plan(),td,QUERIES,excluded=["exa","chatgpt_web_browser","google","searxng","local_index"],reader=r,direct_batches=4)
             self.assertEqual(len(r.urls),1)
             self.assertEqual(s["stages"][4]["status"],"partial")
+
+    def test_shared_dns_failure_stops_route_without_replaying_unreached_sources(self):
+        rows=[row("site-"+str(i),f"https://host{i}.example.com/jobs") for i in range(12)]
+        p=routes_for(rows,[],POLICY)
+        reader=Reader(socket.gaierror(socket.EAI_AGAIN,"temporary DNS fixture"))
+        with tempfile.TemporaryDirectory() as td:
+            result=advance(p,td,QUERIES,excluded=["exa","chatgpt_web_browser","local_index"],
+                           reader=reader,batch_size=3,direct_batches=8)
+            self.assertEqual(len(reader.urls),3)
+            stage=result["stages"][4]
+            self.assertEqual(stage["status"],"partial")
+            self.assertEqual(stage["reason"],"shared_dns_route_unavailable")
+            report=json.loads((Path(td)/"coverage_report.json").read_text())
+            self.assertEqual(report["source_counts"],{"unavailable":3,"not_reached":9})
+            self.assertFalse(report["review_complete"])
+
+    def test_one_dns_failure_does_not_disable_other_sources(self):
+        rows=[row("site-"+str(i),f"https://host{i}.example.com/jobs") for i in range(5)]
+        p=routes_for(rows,[],POLICY)
+        class MixedReader(Reader):
+            def get(self,url):
+                self.urls.append(url)
+                if url.startswith("https://host0."):
+                    raise socket.gaierror(socket.EAI_AGAIN,"temporary DNS fixture")
+                return {"status":200,"content_type":"text/html"}, self.payload
+        reader=MixedReader()
+        with tempfile.TemporaryDirectory() as td:
+            result=advance(p,td,QUERIES,excluded=["exa","chatgpt_web_browser","local_index"],
+                           reader=reader,batch_size=3,direct_batches=8)
+            self.assertEqual(len(set(reader.urls)),5)
+            self.assertNotEqual(result["stages"][4]["reason"],"shared_dns_route_unavailable")
 
     def test_retired_routes_cannot_be_reenabled_by_legacy_options(self):
         with tempfile.TemporaryDirectory() as td, patch("vacature_ingestion.provider_chain._google") as google, patch("vacature_ingestion.provider_chain.searxng_search") as sx:

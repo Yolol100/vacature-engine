@@ -642,6 +642,9 @@ def _role_hints(row: dict[str, Any], policy: VacancyPolicy) -> list[str]:
     matched = {name for name, tokens in _ROLE_TERMS.items()
                if name in policy.target_role_families
                and any(term in title for term in tokens)}
+    if ("wordpress_ecosystem" in policy.target_role_families and
+            re.search(r"\b(?:acf|advanced custom fields)\b", title)):
+        matched.add("wordpress_ecosystem")
     # Incidental employer boilerplate must never qualify unrelated job titles.
     if row.get("source_type") == "ats" and any(
         term in title for term in _GENERIC_TECH_TITLE_TERMS
@@ -710,6 +713,12 @@ def screen_review_candidates(observations: list[dict[str, Any]],
                   if r.get("status", "").casefold() == "active"}
     config = {row.get("key"): row.get("value", "") for row in tables["Config"]}
     prefixes = _nonproduction_prefixes(config)
+    excluded_title_terms = [term.strip().casefold() for term in
+                            config.get("vacancy_excluded_role_title_terms", "").split(",")
+                            if term.strip()]
+    excluded_title_pattern = (re.compile(r"(?<!\w)(?:" + "|".join(
+        re.escape(term) for term in excluded_title_terms) + r")(?!\w)", re.I)
+        if excluded_title_terms else None)
     approved: list[dict[str, Any]] = []
     identities_by_url: dict[str, set[str]] = {}
     for row in observations:
@@ -764,6 +773,9 @@ def screen_review_candidates(observations: list[dict[str, Any]],
                 continue
         employer = str(row.get("employer") or "").strip()
         title = str(row.get("title") or "").strip()
+        if excluded_title_pattern and excluded_title_pattern.search(title):
+            counted["off_target"] += 1
+            continue
         listing_language = str(row.get("listing_language") or "").strip().lower()
         remote = row.get("remote")
         age = _observed_age(row, today)
