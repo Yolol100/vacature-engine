@@ -60,6 +60,37 @@ def observation(url, title="WordPress Developer", source_type="ats", **kwargs):
             "employer": "Acme", **kwargs}
 
 class OnePassTests(unittest.TestCase):
+    def test_indexed_review_sort_preserves_original_priority_and_order(self):
+        from scripts.one_pass_vacancies import _review_sort_index, _review_sort_key
+        fixture = {
+            "Config": [{"key": "direct_discovery_order",
+                        "value": "ats, job_board, ats, google"}],
+            "Bronnen": [
+                {"source_id": "a", "status": "retired", "priority": "high"},
+                {"source_id": "a", "status": "ACTIVE", "priority": "low"},
+                {"source_id": "a", "status": "active", "priority": "high"},
+                {"source_id": "b", "status": "active", "priority": "medium"},
+                {"source_id": "google-jobs", "status": "active", "priority": "HIGH"},
+            ],
+        }
+        idx = _review_sort_index(fixture)
+        rows = [
+            {"source_id": "a", "source_type": "ats", "url": "z"},
+            {"source_id": "b", "source_type": "job_board", "url": "b"},
+            {"source_id": "missing", "source_type": "other", "url": "a"},
+            {"source_id": "google-jobs", "source_type": "discovery", "url": "c"},
+            {"source_id": "a", "source_type": "ats", "canonical_url": "a", "url": "z"},
+            {"source_id": "missing", "source_type": ["invalid"], "url": "d"},
+        ]
+        expected = [(0, 2, "z"), (1, 1, "b"), (999, 3, "a"),
+                    (3, 0, "c"), (0, 2, "a"), (999, 3, "d")]
+        self.assertEqual([_review_sort_key(row, fixture, sort_index=idx)
+                          for row in rows], expected)
+        self.assertEqual([_review_sort_key(row, fixture) for row in rows], expected)
+        self.assertEqual(sorted(rows, key=lambda row: _review_sort_key(row, fixture,
+                                                                       sort_index=idx)),
+                         [rows[i] for i in (4, 0, 1, 3, 2, 5)])
+
     def _register_batch_response(self, url):
         from scripts.one_pass_vacancies import SHEETS
         self.assertIn("/values:batchGet?", url)
