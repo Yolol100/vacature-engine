@@ -431,7 +431,9 @@ class ChainTests(unittest.TestCase):
             self.assertEqual(stage["status"],"partial")
             self.assertEqual(stage["result_urls"],[other,URL])
             self.assertEqual(stage["visited_urls"],[])
-            self.assertEqual(len(stage["hits"]),1)
+            self.assertEqual(len(stage["hits"]),2)
+            candidates=[_candidate(raw,"searxng",{"site"}) for raw in stage["hits"]]
+            self.assertEqual([c["url"] for c in candidates if c],[URL])
 
     def test_local_refusal_does_not_rotate_upstream_and_bang_is_rejected(self):
         with patch("vacature_ingestion.provider_chain.http.client.HTTPConnection") as cls:
