@@ -653,18 +653,30 @@ def _role_hints(row: dict[str, Any], policy: VacancyPolicy) -> list[str]:
     return sorted(matched)
 
 
-def _review_sort_key(row: dict[str, Any], tables: dict[str, list[dict[str, str]]]
-                     ) -> tuple[int, int, str]:
+def _review_sort_index(tables: dict[str, list[dict[str, str]]]
+                       ) -> tuple[dict[str, int], dict[str | None, int]]:
+    """Index source order and first active priority once per screening batch."""
     config = {r.get("key"): r.get("value", "") for r in tables["Config"]}
-    order = [value.strip() for value in
-             config.get("direct_discovery_order", "").split(",")]
+    order: dict[str, int] = {}
+    for i, value in enumerate(config.get("direct_discovery_order", "").split(",")):
+        order.setdefault(value.strip(), i)
+    priorities: dict[str | None, int] = {}
+    ranks = {"high": 0, "medium": 1, "low": 2}
+    for source in tables["Bronnen"]:
+        if source.get("status", "").casefold() == "active":
+            priorities.setdefault(source.get("source_id"),
+                                  ranks.get(source.get("priority", "").casefold(), 3))
+    return order, priorities
+
+
+def _review_sort_key(row: dict[str, Any], tables: dict[str, list[dict[str, str]]], *,
+                     sort_index: tuple[dict[str, int], dict[str | None, int]] | None = None
+                     ) -> tuple[int, int, str]:
+    order, priorities = sort_index if sort_index is not None else _review_sort_index(tables)
     source_kind = ("google" if row.get("source_id") == "google-jobs"
                    else row.get("source_type"))
-    priority = next((r.get("priority", "").casefold() for r in tables["Bronnen"]
-                     if r.get("source_id") == row.get("source_id")
-                     and r.get("status", "").casefold() == "active"), "")
-    return (order.index(source_kind) if source_kind in order else 999,
-            {"high": 0, "medium": 1, "low": 2}.get(priority, 3),
+    return (order.get(source_kind, 999) if isinstance(source_kind, str) else 999,
+            priorities.get(row.get("source_id"), 3),
             str(row.get("canonical_url") or row.get("url") or ""))
 
 
@@ -721,8 +733,9 @@ def screen_review_candidates(observations: list[dict[str, Any]],
     seen: set[str] = set()
     # Respect live source-class priorities. A Google/board title never gets to
     # crowd out official ATS evidence merely because its request finished first.
+    sort_index = _review_sort_index(tables)
     ordered = sorted(canonicalize_observations(approved),
-                     key=lambda row: _review_sort_key(row, tables))
+                     key=lambda row: _review_sort_key(row, tables, sort_index=sort_index))
     for row in ordered:
         url = _safe_candidate_url(row.get("canonical_url") or row.get("url"))
         if not url or not is_role_specific_vacancy_url(url):
