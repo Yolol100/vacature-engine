@@ -12,7 +12,7 @@ Het [Vacature Register](https://docs.google.com/spreadsheets/d/1Owg3s5ZzPuCYTucp
 4. Verwijder dubbele of al afgewezen/ingediende rollen uit de shortlist. Onbewezen kandidaten zijn nooit geverifieerde vacatures. Sla relevante handmatig gecontroleerde gegevens alleen op in het originele Vacature Register.
 5. Maak desgevraagd een cv/sollicitatieconcept. Voorbereiding blijft de standaard. Alleen de uitvoerende `vacature-search`-workflow mag een expliciet goedgekeurde exacte sollicitatiebatch inclusief indiening afhandelen wanneer de actuele Register Config, actieve skills, werkgeverinstructies en runtime/QA-gates dat toestaan. De repository zelf verstuurt niets. Zie [Form application pack boundary](docs/FORM-APPLICATION-PACK.md).
 
-De technische configuraties ingestion/source-specs.deploy.json en ingestion/source-specs.google-optional.json blijven beschikbaar voor expliciet gestarte zoekrondes, waarbij het live tabblad Bronnen de toegestane bronnen bepaalt.
+Alleen ingestion/source-specs.deploy.json en het actuele Register bepalen de directe zoekroutes. De oude Google/SerpApi- en SearXNG-adapters, manifesten en tests blijven uitsluitend voor historische compatibiliteit; de reguliere zoekentrypoints activeren ze niet. Exa alleen bij bewezen gratis toegang, anders direct de toegestane ChatGPT-webroute gebruiken.
 
 ## Controles
 .github/workflows/ingestion-tests.yml draait uitsluitend regressietests en statische codebeveiligingsanalyse bij push, pull request of handmatige CI-start, geen tijdgestuurde vacaturezoekopdrachten of live brononderzoek. Het bronregister, motivatiebrieven, cv's en sollicitatiegeschiedenis blijven extern in hun bestaande opslag.
