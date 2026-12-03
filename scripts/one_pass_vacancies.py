@@ -1236,52 +1236,23 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
                 or review["canonical_url"] in assessments):
             raise ValueError("Invalid or duplicate specialist assessment")
         assessments[review["canonical_url"]] = review
-    google_retired = (config.get("vacancy_google_fallback_timing", "").startswith("retired_by_user")
-                      or "google-jobs" not in active_ids)
-    if google_retired and "google-jobs" in active_ids:
-        raise RegisterPreflightError("Retired Google source is still active; reconcile Register")
+    if {sid.casefold() for sid in active_ids} & {"google-jobs", "google", "serpapi", "serpapi_google", "searxng"}:
+        raise RegisterPreflightError("Retired search source is still active; reconcile Register or use current controller route")
     deploy_list = json.loads((root / "ingestion/source-specs.deploy.json").read_text(encoding="utf-8"))
-    google_approved = []
-    if not google_retired:
-        # Legacy configurations are retained for offline regression only.
-        google_list = json.loads((root / "ingestion/source-specs.google-optional.json").read_text(encoding="utf-8"))
-        google_approved, _ = filter_source_specs(google_list, active_ids)
     round_index = today.toordinal() if discovery_round is None else discovery_round
     batches = plan_free_source_batches(
         deploy_list, tables, config, max_sources=max_free_sources,
         round_index=round_index,
         exhaustive=exhaustive,
     )
-    pages = GOOGLE_MODES[mode]
-    seed_queries = (google_approved[0].get("options") or {}).get("queries", []) if (
-        len(google_approved) == 1 and google_approved[0].get("source_id") == "google-jobs"
-    ) else []
+    # Retain legacy mode/argument names only for callers and report compatibility.
+    # No account lookup, optional manifest read, or Google query planning is needed.
     coverage_plan = build_source_coverage(
-        tables["Bronnen"], deploy_list, config, seed_queries,
-        round_index=round_index, max_google_queries=google_queries_per_run,
-        pages=pages,
+        tables["Bronnen"], deploy_list, config, [],
+        round_index=round_index, max_google_queries=1, pages=0,
     )
-    google_status = "retired_by_user" if google_retired else "not_registered"
-    google_observations: list[dict[str, Any]] = []
-    google_attempts: list[dict[str, Any]] = []
-    if len(google_approved) == 1 and google_approved[0].get("source_id") == "google-jobs":
-        initial_google_spec = SourceSpec.from_dict(google_approved[0])
-        google_queries = [q["query"] for q in coverage_plan["query_plan"]]
-        if google_queries:
-            google_options = dict(initial_google_spec.options)
-            google_options.update({
-                "queries": google_queries, "max_pages": max(1, pages),
-                "max_requests_per_run": max(1, pages) * len(google_queries),
-                "free_quota_reserve": 10,
-            })
-            google_spec = replace(initial_google_spec, options=google_options)
-            google_status = google_free_gate(google_spec, pages)
-        else:
-            google_spec = None
-            google_status = "invalid_generated_query_plan"
-    else:
-        google_spec = None
-    if not pages:
+    google_status = "retired_by_user"
+    if mode == "check":
         return {
             "mode": mode, "google": google_status,
             "fallback_sources_available": sum(len(b) for b in batches),
@@ -1311,22 +1282,10 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
     with tempfile.TemporaryDirectory() as temp:
         runner = IngestionRunner(Path(temp) / "observations.sqlite3")
         try:
-            if google_status == "ready" and google_spec is not None:
-                google_result = runner.run_source(google_spec)
-                google_attempts.append(_source_attempt_audit(google_result))
-                if google_result.success:
-                    google_observations = google_result.observations or []
-                    google_status = "searched"
-                else:
-                    google_status = "provider_unavailable_or_quota_blocked"
             if exhaustive:
                 # Run the bounded public-link pass BEFORE evaluating candidates,
                 # avoiding a second expensive specialist screening invocation.
-                covered_ids = {
-                    source_id
-                    for attempt in google_attempts
-                    for source_id in attempt.get("registry_source_ids", [])
-                }
+                covered_ids: set[str] = set()
                 for batch in batches:
                     for spec in batch:
                         covered_ids.add(spec.source_id)
@@ -1340,13 +1299,13 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
                 )
             loop = run_free_discovery_batches(
                 runner, batches,
-                initial_observations=google_observations + landing_observations,
+                initial_observations=landing_observations,
                 evaluate=evaluate, target_verified=policy.max_output_roles,
                 exhaustive=exhaustive,
             )
         finally:
             runner.close()
-    adapter_attempts = google_attempts + loop["source_attempts"]
+    adapter_attempts = loop["source_attempts"]
     all_attempts = adapter_attempts + landing_attempts
     attempted_ids = {
         source_id
@@ -1373,7 +1332,7 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
                 item.pop("assessment_context", None)
     audit_report = {
         "mode": mode, "read_only": True, "google": google_status,
-        "google_observations": len(google_observations),
+        "google_observations": 0,
         **{k: loop[k] for k in ("fallback_sources_attempted", "fallback_sources_successful",
                                "fallback_batches_completed", "fallback_stop_reason")},
         "exhaustive_requested": exhaustive,
@@ -1401,9 +1360,7 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
         loop["evaluation"].get("review_candidates", []),
         private_evidence_available=private_candidate_evidence_available,
     )
-    if (not any(attempt["success"] for attempt in google_attempts)
-            and not loop["fallback_sources_successful"]
-            and not landing_observations):
+    if not loop["fallback_sources_successful"] and not landing_observations:
         raise DiscoveryUnavailableError({
             **audit_report, "status": "blocked",
             "blocked_reason": "discovery_sources_unavailable",
@@ -1415,13 +1372,13 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Safe on-demand Google + existing free ATS/feeds review")
+    parser = argparse.ArgumentParser(description="On-demand read-only free ATS/feeds review; retired search routes disabled")
     parser.add_argument("--mode", choices=sorted(GOOGLE_MODES), default="check")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--max-free-sources", type=int, default=20)
     parser.add_argument("--google-queries-per-run", type=int, default=8,
-                        help="Maximum planned Google queries (1-20); every page uses free quota")
+                        help=argparse.SUPPRESS)
     parser.add_argument("--discovery-round", default="auto",
                         help="Nonnegative rotating window number; auto rotates by Amsterdam date")
     parser.add_argument("--verified-assessments", type=Path,

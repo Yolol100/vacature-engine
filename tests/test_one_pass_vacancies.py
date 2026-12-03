@@ -54,6 +54,14 @@ def tables():
         "CandidateEvidence": [{"evidence_id": "e1", "claim": "WordPress", "active": "TRUE"}],
         "JobSnapshots": [],
     }
+def current_tables():
+    t = tables()
+    for row in t["Bronnen"]:
+        if row["source_id"] == "google-jobs":
+            row["status"] = "retired"
+    return t
+
+
 def observation(url, title="WordPress Developer", source_type="ats", **kwargs):
     return {"canonical_url": url, "url": url, "title": title,
             "source_type": source_type, "source_id": "ashby",
@@ -179,7 +187,7 @@ class OnePassTests(unittest.TestCase):
                     load_register(include_candidate_evidence=False)
 
     def test_public_run_rejects_private_receipts_or_injected_cv_claims(self):
-        t = tables()
+        t = current_tables()
         with self.assertRaises(ValueError):
             run_once(t, ROOT, "check", private_candidate_evidence_available=False)
         t["CandidateEvidence"] = []
@@ -913,8 +921,8 @@ class OnePassTests(unittest.TestCase):
         self.assertTrue(any(s.source_type in {"discovery_api", "job_board"} for s in selected))
         self.assertTrue(all(s.adapter != "serpapi_google" for s in selected))
 
-    def test_fallback_when_google_blocked_and_no_final_claims(self):
-        t = tables()
+    def test_direct_discovery_after_google_retirement_has_no_final_claims(self):
+        t = current_tables()
         class FakeRunner:
             def __init__(self, path): pass
             def close(self): pass
@@ -923,11 +931,12 @@ class OnePassTests(unittest.TestCase):
                     success=True, fetched=1, normalized=1,
                     observations=[observation("https://jobs.ashbyhq.com/acme/unique",
                                               title="AI Automation Engineer")])
-        with patch("scripts.one_pass_vacancies.google_free_gate", return_value="not_verified_free_or_insufficient_quota"), \
+        with patch("scripts.one_pass_vacancies.google_free_gate") as gate, \
              patch("scripts.one_pass_vacancies.IngestionRunner", FakeRunner):
             result = run_once(t, ROOT, "page-1", today=date(2026, 10, 19),
                               max_free_sources=3)
-        self.assertEqual(result["google"], "not_verified_free_or_insufficient_quota")
+        gate.assert_not_called()
+        self.assertEqual(result["google"], "retired_by_user")
         self.assertGreater(result["fallback_sources_successful"], 0)
         self.assertEqual(result["final_recommendations"], [])
         self.assertEqual(result["review_count"], 1)
@@ -942,7 +951,7 @@ class OnePassTests(unittest.TestCase):
         with patch("scripts.one_pass_vacancies.google_free_gate", return_value="not_configured"), \
              patch("scripts.one_pass_vacancies.IngestionRunner", FailedRunner):
             with self.assertRaises(RuntimeError):
-                run_once(tables(), ROOT, "page-1", max_free_sources=3)
+                run_once(current_tables(), ROOT, "page-1", max_free_sources=3)
 
     def test_rotating_deploy_instances_reaches_sources_after_twenty(self):
         specs = json.loads((ROOT / "ingestion/source-specs.deploy.json").read_text())
@@ -972,56 +981,31 @@ class OnePassTests(unittest.TestCase):
         self.assertEqual(sum(map(len, exhaustive)), len(specs))
         self.assertTrue(all(len(batch) <= 8 for batch in exhaustive))
 
-    def test_generated_google_plan_is_bounded_and_reports_discovery_not_scans(self):
-        t = tables()
-        t["Bronnen"].append({
-            "source_id": "company-special", "status": "active",
-            "source_type": "employer_direct", "priority": "high",
-            "base_url": "https://careers.example.org/openings",
-        })
-        t["Config"].extend([
-            {"key": "target_role_search_terms", "value": "wordpress,woocommerce"},
-            {"key": "google_xray_domains",
-             "value": "jobs.ashbyhq.com,job-boards.greenhouse.io"},
-        ])
-        observed = []
+    def test_stale_config_cannot_reenable_retired_source(self):
+        for sid in ("google-jobs", "serpapi", "searxng"):
+            with self.subTest(source_id=sid):
+                t = current_tables()
+                if sid == "google-jobs":
+                    next(r for r in t["Bronnen"] if r["source_id"] == sid)["status"] = "active"
+                else:
+                    t["Bronnen"].append({"source_id":sid,"source_type":"discovery",
+                                        "status":"active","priority":"high"})
+                # No retirement timing key: even a stale Config cannot activate a retired source.
+                with patch("scripts.one_pass_vacancies.google_free_gate") as gate, \
+                     patch("scripts.one_pass_vacancies.IngestionRunner") as runner:
+                    with self.assertRaises(RegisterPreflightError):
+                        run_once(t, ROOT, "page-1")
+                    gate.assert_not_called()
+                    runner.assert_not_called()
 
-        class FakeRunner:
-            def __init__(self, path): pass
-            def close(self): pass
-            def run_source(self, spec):
-                observed.append(spec)
-                return SourceRunResult(
-                    source_instance=spec.instance_id, success=True,
-                    fetched=0, normalized=0, observations=[],
-                    registry_source_ids=[spec.source_id],
-                )
-
-        with patch("scripts.one_pass_vacancies.google_free_gate",
-                   return_value="ready"), \
-             patch("scripts.one_pass_vacancies.IngestionRunner", FakeRunner), \
-             patch("scripts.one_pass_vacancies.evaluate_observations",
-                   return_value={"final_recommendations": [], "review_count": 0}):
-            result = run_once(
-                t, ROOT, "page-1", today=date(2026, 10, 20),
-                max_free_sources=3, discovery_round=0, google_queries_per_run=8)
-        google = [spec for spec in observed if spec.adapter == "serpapi_google"]
-        self.assertEqual(len(google), 1)
-        queries = google[0].options["queries"]
-        self.assertTrue(any("site:careers.example.org" in q for q in queries))
-        self.assertTrue(any("site:jobs.ashbyhq.com" in q for q in queries))
-        self.assertLessEqual(len(queries), 8)
-        self.assertEqual(google[0].options["max_requests_per_run"], len(queries))
-        coverage = result["coverage"]
-        self.assertEqual(coverage["google_query_count"], len(queries))
-        byid = {item["source_id"]: item for item in coverage["sources"]}
-        self.assertEqual(byid["company-special"]["coverage_route"],
-                         "google_site_discovery_only")
-        self.assertEqual(byid["company-special"]["execution"],
-                         "google_batch_succeeded_query_unconfirmed")
-        self.assertEqual(byid["google-jobs"]["execution"],
-                         "google_provider_batch_succeeded")
-        self.assertEqual(result["final_recommendations"], [])
+    def test_legacy_query_argument_does_not_read_optional_manifest_or_call_gate(self):
+        t = current_tables()
+        with patch("scripts.one_pass_vacancies.google_free_gate") as gate, \
+             patch("scripts.one_pass_vacancies.IngestionRunner") as runner:
+            result = run_once(t, ROOT, "check", google_queries_per_run=20)
+        gate.assert_not_called()
+        runner.assert_not_called()
+        self.assertEqual(result["coverage"]["google_query_count"], 0)
 
     def test_manual_script_entrypoint_imports_without_network(self):
         result = subprocess.run(
@@ -1029,12 +1013,12 @@ class OnePassTests(unittest.TestCase):
             cwd=ROOT, capture_output=True, text=True, timeout=10, check=False)
         self.assertEqual(result.returncode, 0, result.stderr[-1500:])
         self.assertIn("--discovery-round", result.stdout)
-        self.assertIn("--google-queries-per-run", result.stdout)
+        self.assertNotIn("--google-queries-per-run", result.stdout)
 
     def test_check_never_fetches_vacancies(self):
         with patch("scripts.one_pass_vacancies.google_free_gate", return_value="ready"), \
              patch("scripts.one_pass_vacancies.IngestionRunner") as runner:
-            result = run_once(tables(), ROOT, "check")
+            result = run_once(current_tables(), ROOT, "check")
         runner.assert_not_called()
         self.assertEqual(result["search_requests"], 0)
         self.assertTrue(result["coverage"]["sources"])

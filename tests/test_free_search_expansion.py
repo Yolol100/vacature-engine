@@ -316,54 +316,49 @@ class FreeSearchExpansionTests(unittest.TestCase):
         for private in ("private", "secret", "https://", "failure_message", "observations", "claim"):
             self.assertNotIn(private, encoded)
 
-    def test_run_once_audits_google_only_when_a_search_was_attempted(self):
-        from test_one_pass_vacancies import ROOT, tables
+    def test_run_once_audits_only_actual_permitted_source_attempts(self):
+        from test_one_pass_vacancies import ROOT, current_tables
 
-        for gate, google_failed, free_failed in (
-            ("ready", False, False), ("ready", True, False), ("ready", False, True),
-            ("not_verified_free_or_insufficient_quota", False, False),
-        ):
-            with self.subTest(gate=gate, google_failed=google_failed, free_failed=free_failed):
-                live_tables = tables()
+        for former_gate in ("ready", "not_verified_free_or_insufficient_quota"):
+            with self.subTest(former_gate=former_gate):
+                live_tables = current_tables()
                 before = json.dumps(live_tables, sort_keys=True)
                 runner = Mock()
 
                 def run_source(source):
-                    failed = google_failed if source.adapter == "serpapi_google" else free_failed
+                    self.assertNotEqual(source.adapter, "serpapi_google")
                     return SourceRunResult(
                         source_instance=source.instance_id, registry_source_ids=[source.source_id],
-                        started_at="2026-10-19T08:00:00+00:00", success=not failed,
+                        started_at="2026-10-19T08:00:00+00:00", success=True,
                         fetched=0, normalized=0,
-                        failure_category="network_error" if failed else None,
-                        failure_message="private error https://private.example/secret" if failed else None,
                     )
 
                 runner.run_source.side_effect = run_source
-                with patch("scripts.one_pass_vacancies.google_free_gate", return_value=gate), \
+                with patch("scripts.one_pass_vacancies.google_free_gate", return_value=former_gate) as gate, \
                      patch("scripts.one_pass_vacancies.IngestionRunner", return_value=runner), \
                      patch("scripts.one_pass_vacancies.evaluate_observations", return_value=pending([])), \
                      patch("scripts.one_pass_vacancies._request_json") as external:
                     report = run_once(live_tables, ROOT, "page-1", max_free_sources=1)
+                gate.assert_not_called()
                 external.assert_not_called()
                 self.assertEqual(json.dumps(live_tables, sort_keys=True), before)
                 attempts = report["source_attempts"]
-                self.assertEqual(len(attempts), 2 if gate == "ready" else 1)
+                self.assertEqual(len(attempts), 1)
                 self.assertEqual([attempt["source_instance"] for attempt in attempts],
                                  [call.args[0].instance_id for call in runner.run_source.call_args_list])
-                if gate == "ready":
-                    self.assertEqual(attempts[0]["registry_source_ids"], ["google-jobs"])
-                    self.assertEqual(attempts[0]["success"], not google_failed)
+                self.assertNotIn("google-jobs", attempts[0]["registry_source_ids"])
                 self.assertNotIn("private", json.dumps(attempts))
                 runner.close.assert_called_once()
 
-        with patch("scripts.one_pass_vacancies.google_free_gate", return_value="ready"), \
+        with patch("scripts.one_pass_vacancies.google_free_gate") as gate, \
              patch("scripts.one_pass_vacancies.IngestionRunner") as runner:
-            report = run_once(tables(), ROOT, "check")
+            report = run_once(current_tables(), ROOT, "check")
+        gate.assert_not_called()
         runner.assert_not_called()
         self.assertEqual(report["source_attempts"], [])
 
     def test_total_failure_cli_keeps_safe_audit_file_and_blocked_exit(self):
-        from test_one_pass_vacancies import ROOT, tables
+        from test_one_pass_vacancies import ROOT, current_tables
 
         runner = Mock()
         runner.run_source.side_effect = lambda source: SourceRunResult(
@@ -372,7 +367,7 @@ class FreeSearchExpansionTests(unittest.TestCase):
             fetched=0, normalized=0, failure_category="network_error",
             failure_message="private error https://private.example/?api_key=secret",
         )
-        live_tables = tables()
+        live_tables = current_tables()
         before = json.dumps(live_tables, sort_keys=True)
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp) / "blocked.json"

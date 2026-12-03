@@ -563,6 +563,9 @@ class VerifiedRankingFlowTests(unittest.TestCase):
 
     def test_whole_free_run_ranks_without_google_and_does_not_mutate_register(self):
         t, row, page, a = fixture()
+        for source in t["Bronnen"]:
+            if source["source_id"] == "google-jobs":
+                source["status"] = "retired"
         before = copy.deepcopy(t)
         class Runner:
             def __init__(self, path): pass
