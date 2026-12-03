@@ -38,7 +38,16 @@ class SourceBatchTests(unittest.TestCase):
         self.assertEqual(len(p["tasks"]),5)
         self.assertFalse(any("shopify" in json.dumps(t) for t in p["tasks"]))
         self.assertEqual({x["source_id"] for x in p["sources"]},{"himalayas","google-jobs","generic-ats"})
-        self.assertEqual(p["sources"][1]["reason"],"user_excluded_google")
+        self.assertEqual(p["sources"][1]["reason"],"retired_by_user")
+    def test_retired_providers_cannot_be_planned_as_generic_html(self):
+        p=plan_for(*(row(sid,"https://example.com/jobs") for sid in
+                     ("google-jobs","serpapi","searxng")))
+        self.assertEqual(p["tasks"],[])
+        result=report(p,initial_state(p))
+        self.assertEqual(len(result["active_source_ids"]),3)
+        self.assertTrue(all(s["status"]=="not_reached" and s["reason"]=="retired_by_user"
+                            for s in result["sources"]))
+        self.assertFalse(result["review_complete"])
     def test_duplicate_live_source_fails(self):
         r=row("test","https://www.example.com/jobs")
         with self.assertRaises(ValueError):plan_for(r,r)
@@ -119,6 +128,8 @@ class SourceBatchTests(unittest.TestCase):
             browser=r["discovery_stages"][1]
             self.assertEqual(browser["status"],"not_reached")
             self.assertFalse(browser.get("visited_urls"))
+            self.assertEqual(r["discovery_stages"][2], {"provider":"google","status":"not_reached","reason":"retired_by_user"})
+            self.assertIs(r["review_complete"], False)
             self.assertEqual(r["sources"][0]["listing_urls_checked"],["https://example.com/jobs"])
 
     def test_working_nomads_exact_link_and_provider_date(self):

@@ -60,6 +60,21 @@ def observation(url, title="WordPress Developer", source_type="ats", **kwargs):
             "employer": "Acme", **kwargs}
 
 class OnePassTests(unittest.TestCase):
+    def test_current_title_policy_excludes_shopify_and_keeps_acf(self):
+        t=tables()
+        t["Config"]=[dict(r,value="wordpress_ecosystem") if r["key"]=="target_role_families" else r
+                     for r in t["Config"]]
+        t["Config"].append({"key":"vacancy_excluded_role_title_terms","value":"shopify"})
+        config={r["key"]:r["value"] for r in t["Config"]}
+        candidates=[
+            observation("https://jobs.ashbyhq.com/acme/shopify-new", title="WordPress and Shopify Developer"),
+            observation("https://jobs.ashbyhq.com/acme/acf-new", title="ACF Plugin Developer"),
+            observation("https://jobs.ashbyhq.com/acme/other-new", title="ACFT Developer"),
+        ]
+        selected,counts=screen_review_candidates(candidates,t,policy_from_config(config),today=date(2026,12,3))
+        self.assertEqual([r["title"] for r in selected],["ACF Plugin Developer"])
+        self.assertGreaterEqual(counts["off_target"],2)
+
     def test_indexed_review_sort_preserves_original_priority_and_order(self):
         from scripts.one_pass_vacancies import _review_sort_index, _review_sort_key
         fixture = {

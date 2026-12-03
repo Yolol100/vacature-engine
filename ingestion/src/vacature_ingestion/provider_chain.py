@@ -320,6 +320,21 @@ def _direct_checkpoint(plan, directory):
     return saved
 
 
+def _shared_dns_unavailable(plan, current):
+    """Conservative circuit breaker: independent transient DNS failures only.
+
+    Any successful page or different attempted outcome prevents a global
+    conclusion. Untouched sources stay not_reached and may use online routes.
+    """
+    attempted = [(task, current["tasks"][task["task_id"]]) for task in plan["tasks"]
+                 if current["tasks"][task["task_id"]].get("attempted_at")
+                 or current["tasks"][task["task_id"]].get("started_at")]
+    hosts = {urlsplit(task["base_url"]).hostname for task, _ in attempted}
+    return len(hosts) >= 3 and all(
+        item["status"] == "unavailable" and item.get("reason") == "dns_temporary_failure"
+        and not item.get("pages") for _, item in attempted)
+
+
 def _direct_result(plan, directory, current, target, reason):
     direct_report = report(plan,current,target=target)
     atomic_json(directory/"direct-report.json",direct_report)
@@ -427,7 +442,11 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
                         started = state["pending"].get("batches_started",direct_batches if pending else 0)
                         if type(started) is not int or not 0<=started<=direct_batches:
                             raise ValueError("Invalid reserved batch counter")
+                        reason = "interrupted_direct_pages_preserved" if pending else "bounded_direct_discovery"
                         for index in range(started,direct_batches):
+                            if _shared_dns_unavailable(plan, current):
+                                reason = "shared_dns_route_unavailable"
+                                break
                             before = digest(current["tasks"])
                             state["pending"]["batches_started"] = index+1
                             atomic_json(path,state)
@@ -447,8 +466,9 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
                                                 reason="interrupted_request_not_replayed",
                                                 finished_at=now())
                             atomic_json(checkpoint,current)
-                        value = _direct_result(plan,directory,current,target,
-                                  "interrupted_direct_pages_preserved" if pending else "bounded_direct_discovery")
+                        if _shared_dns_unavailable(plan, current):
+                            reason = "shared_dns_route_unavailable"
+                        value = _direct_result(plan,directory,current,target,reason)
                     elif provider == "local_index":
                         # Current direct observations are already merged. Index
                         # only older public reports to recover overlooked links.
