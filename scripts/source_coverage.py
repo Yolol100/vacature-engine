@@ -170,6 +170,12 @@ def build_source_coverage(
         if pair[0]["source_id"] in high_order else len(high_order),
         pair[0]["source_id"],
     ))
+    google_retired = (config.get("vacancy_google_fallback_timing", "").startswith("retired_by_user")
+                      or "google-jobs" not in active_ids)
+    if google_retired:
+        for item, _ in public:
+            item["coverage_route"] = "registered_public_discovery"
+        public = []
     terms = _terms(config)
     xray_domains = list(dict.fromkeys(
         host for host in (_domain(part) for part in _csv(
@@ -179,7 +185,7 @@ def build_source_coverage(
         if isinstance(query, str) and 3 <= len(query.strip()) <= 300))
     # One query costs up to "pages" free searches; provider enforces a second
     # free account/quota/rate check before any request.
-    budget = min(max_google_queries, MAX_GOOGLE_QUERIES,
+    budget = 0 if google_retired else min(max_google_queries, MAX_GOOGLE_QUERIES,
                  MAX_GOOGLE_REQUESTS // max(1, pages))
     queries: list[dict[str, str]] = []
     seen_queries: set[str] = set()
@@ -212,7 +218,7 @@ def build_source_coverage(
         {"wordpress_ecosystem", "web_design_development"}.issubset(active_families)
         and bool(independent_web_terms) and bool(xray_domains) and budget >= 3
     )
-    source_slots = min(len(public), max(1, budget * 3 // 8)) if public and terms else 0
+    source_slots = min(len(public), max(1, budget * 3 // 8)) if public and terms and budget else 0
     legacy_slots = min(1, budget - source_slots) if seeds else 0
     xray_slots = (budget - source_slots - legacy_slots - int(reserve_web_query)
                   if xray_domains and terms else 0)

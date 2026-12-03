@@ -20,7 +20,8 @@ from .source_batch import (TERMS, MATCH, PublicReader, atomic_json, credential_q
                            now, query_keys, report, run_batch, textval, is_marketplace)
 
 ORDER = ("exa", "chatgpt_web_browser", "google", "searxng", "direct_sources", "local_index")
-EXTERNAL = ORDER[:3]
+EXTERNAL = ORDER[:3]  # Historical evidence attribution; no retired provider execution.
+RETIRED_PROVIDERS = frozenset({"google", "searxng"})
 STATUSES = {"completed", "blocked", "unavailable", "not_reached"}
 MAX_HITS = 2000
 
@@ -346,7 +347,7 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
             or type(page_cap) is not int or not 1 <= page_cap <= 20
             or type(target) is not int or not 1 <= target <= 50):
         raise ValueError("Invalid direct batch budget")
-    excluded = sorted(set(excluded) | set(plan.get("provider_exclusions", [])))
+    excluded = sorted(set(excluded) | set(plan.get("provider_exclusions", [])) | RETIRED_PROVIDERS)
     if any(p not in ORDER for p in excluded):
         raise ValueError("Unknown excluded provider")
     rows = plan["sources"]
@@ -355,22 +356,18 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
         raise ValueError("Invalid active source snapshot")
     if not active:
         raise ValueError("Current active Register required")
-    if any(s["source_id"]=="google-jobs" and s.get("reason")=="user_excluded_google" for s in rows):
-        excluded=sorted(set(excluded)|{"google"})
     if any(is_marketplace(t["base_url"]) or any(
             is_marketplace(row["base_url"]) for row in rows if row["source_id"] in t["source_ids"])
             for t in plan["tasks"]):
         raise ValueError("Rebuild provider-chain plan with marketplace exclusions")
-    # Snapshot only public paths. No arbitrary provider endpoints or secrets.
-    if searxng is not None and (not isinstance(searxng,dict) or set(searxng)!={"port","engines"}):
-        raise ValueError("Invalid local SearXNG configuration")
+    # Legacy provider options are inert. New runs never contact either retired route.
     historical_reports=tuple(Path(p).resolve() for p in historical_reports)
     historical_digests=[hashlib.sha256(_historical_bytes(p)).hexdigest() for p in historical_reports]
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "provider-chain.json"
     lock = directory / "provider-chain.lock"
-    signature = digest([plan["plan_sha256"], queries, excluded, allow_free_google, searxng,
+    signature = digest([plan["plan_sha256"], queries, excluded, "retired-provider-policy-v1",
                         [[str(p), h] for p,h in zip(historical_reports,historical_digests)], direct_batches, batch_size, page_cap, target])
     fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     try:
@@ -393,11 +390,11 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
             if pending and pending["provider"] != provider:
                 raise ValueError("Invalid pending stage")
             start = pending["started_at"] if pending else now()
-            if provider in excluded:
+            if provider in RETIRED_PROVIDERS:
+                value = _result("not_reached", "retired_by_user")
+            elif provider in excluded:
                 value = _result("not_reached", "excluded_by_caller")
-            elif provider == "google" and "google-jobs" not in active:
-                value = _result("not_reached", "google_source_not_active")
-            elif provider in EXTERNAL and not (provider == "google" and allow_free_google):
+            elif provider in EXTERNAL:
                 if response is not None:
                     try:
                         value = _checked_result(response, queries)
@@ -421,12 +418,7 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
                     state["pending"] = {"provider":provider,"started_at":start,"batches_started":0}
                     atomic_json(path,state)
                 try:
-                    if provider == "google":
-                        value = _google(queries, active)
-                    elif provider == "searxng":
-                        value = (searxng_search(queries, searxng["port"], searxng["engines"], excluded=excluded)
-                                 if searxng else _result("not_reached", "approved_local_instance_not_configured"))
-                    elif provider == "direct_sources":
+                    if provider == "direct_sources":
                         checkpoint = directory/"source-checkpoint.json"
                         current = _direct_checkpoint(plan,directory)
                         direct_reader = reader or PublicReader()
