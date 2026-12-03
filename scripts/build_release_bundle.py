@@ -71,7 +71,10 @@ def build_zip(path: Path, files: list[Path], epoch: int) -> None:
             info.compress_type = zipfile.ZIP_DEFLATED
             info.create_system = 3
             info.external_attr = 0o100644 << 16
-            archive.writestr(info, file_path.read_bytes())
+            info.file_size = file_path.stat().st_size
+            with file_path.open("rb") as source, archive.open(info, "w") as target:
+                for block in iter(lambda: source.read(1024 * 1024), b""):
+                    target.write(block)
 
 
 def package_verification_code(file_records: list[dict[str, str]]) -> str:
@@ -108,9 +111,14 @@ def main() -> int:
     relationships = []
     for index, file_path in enumerate(files, start=1):
         relative = file_path.relative_to(ROOT).as_posix()
-        data = file_path.read_bytes()
-        sha1 = hash_bytes(data, "sha1")
-        sha256 = hash_bytes(data, "sha256")
+        sha1_digest = hashlib.sha1()
+        sha256_digest = hashlib.sha256()
+        with file_path.open("rb") as handle:
+            for block in iter(lambda: handle.read(1024 * 1024), b""):
+                sha1_digest.update(block)
+                sha256_digest.update(block)
+        sha1 = sha1_digest.hexdigest()
+        sha256 = sha256_digest.hexdigest()
         spdx_id = f"SPDXRef-File-{index:04d}"
         records.append({"path": relative, "sha1": sha1, "sha256": sha256})
         spdx_files.append({
