@@ -31,6 +31,7 @@ from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree as ET
 
 from .registry_filter import required_registry_ids
+from .career_state import official_no_hiring_statement
 from .source_contract import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS
 
 RETIRED_SOURCE_IDS = frozenset({"google-jobs", "serpapi", "searxng"})
@@ -592,6 +593,7 @@ def parse_page(task,url,raw,meta,state):
     next_cursor=None
     complete=False
     listing=True
+    no_hiring=None
     if kind=="html":
         p=ListingHTML()
         p.feed(raw.decode("utf-8","replace"))
@@ -630,6 +632,7 @@ def parse_page(task,url,raw,meta,state):
         next_cursor=valid[0] if len(valid)==1 else None
         listing=bool(records)
         complete=False  # generic markup is not an exhaustive listing contract.
+        no_hiring=official_no_hiring_statement(task,url,raw,meta,state,records,p.next)
     elif kind=="personio":
         if re.search(br"<!\s*(?:DOCTYPE|ENTITY)", raw, re.I):
             raise StopScan("unsafe_xml")
@@ -836,7 +839,8 @@ def parse_page(task,url,raw,meta,state):
     if records and page_key in state["page_keys"]:
         raise StopScan("repeated_page","partial")
     found=[c for r in records if (c:=candidate(r,task)) is not None]
-    return {"records":len(records),"listing":listing,"complete":complete,"next":next_cursor,
+    return {**({"official_no_hiring_statement":no_hiring} if no_hiring else {}),
+            "records":len(records),"listing":listing,"complete":complete,"next":next_cursor,
             "page_key":page_key,"candidates":found,
             "remotejobs_total": (data["pagination"]["total"] if kind=="remotejobs" else None),
             "remotejobs_ids": remotejobs_ids}
@@ -1035,6 +1039,8 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                         raise StopScan("repeated_cursor","partial")
                     s["cursor_keys"].append(ck)
                 s["pages"].append({"url":url,"checked_at":now(),"status":meta["status"],"body_sha256":hashlib.sha256(raw).hexdigest(),"response_date":meta.get("date"),"cache_age":meta.get("age"),"record_count":obs["records"],"listing_content":obs["listing"]})
+                if obs.get("official_no_hiring_statement"):
+                    s["pages"][-1]["official_no_hiring_statement"]=obs["official_no_hiring_statement"]
                 s["candidates"].extend(obs["candidates"])
                 s["cursor"]=obs["next"]
                 if obs["complete"]:
@@ -1042,7 +1048,8 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                     s["reason"]="documented_end_of_query_or_tenant_listing"
                 elif obs["next"] is None:
                     s["status"]="partial" if obs["listing"] else "page_only"
-                    s["reason"]="bounded_feed_or_unproven_listing_end" if obs["listing"] else "page_has_no_proven_job_listing"
+                    s["reason"]=("official_no_active_hiring_statement_observed" if obs.get("official_no_hiring_statement") else
+                                 "bounded_feed_or_unproven_listing_end" if obs["listing"] else "page_has_no_proven_job_listing")
                 else:
                     s["page"]+=1
                     if len(s["pages"])>=page_limit:
@@ -1139,6 +1146,11 @@ def report(plan,state,*,target=7,web_queries=()):
             item={"source_id":row["source_id"],"status":status,"reason":"; ".join(reasons) or row.get("reason") or "batch_not_reached"}
             if attempted:
                 item["checked_at"]=max(s.get("finished_at",s.get("started_at")) for s in attempted)
+            observations=[{"url":page["url"],"checked_at":page["checked_at"],
+                           "body_sha256":page["body_sha256"],**page["official_no_hiring_statement"]}
+                          for task_state in tasks for page in task_state["pages"]
+                          if page.get("official_no_hiring_statement",{}).get("source_id")==row["source_id"]]
+            if observations:item["official_no_hiring_observations"]=observations
             sources.append(item)
     candidates={}
     for s in state["tasks"].values():
