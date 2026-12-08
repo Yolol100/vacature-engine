@@ -301,6 +301,14 @@ def routes_for(rows, specs, policy):
                 # Verified official public widget; legacy documented URL returns 302.
                 add(ids, "https://apply.workable.com/api/v1/widget/accounts/humanmade",
                     "workable", {"details":"true"}, "tenant_listing")
+            elif (account, spec.get("employer"), frozenset(ids)) in {
+                ("crowd-favorite", "Crowd Favorite", frozenset({"workable", "company-crowd-favorite"})),
+                ("awesomemotive", "Awesome Motive", frozenset({"workable", "company-awesome-motive"})),
+                ("defiant", "Defiant / Wordfence", frozenset({"workable", "company-wordfence"})),
+            }:
+                # Exact reviewed tenants; retain description-based discovery.
+                add(ids, f"https://apply.workable.com/api/v1/widget/accounts/{account}",
+                    "workable", {"details":"true"}, "tenant_listing")
             else:
                 add(ids, f"https://www.workable.com/api/accounts/{account}", "workable",
                     {"details":"true"}, "tenant_listing")
@@ -772,8 +780,20 @@ def parse_page(task,url,raw,meta,state):
                 account="rocket-dot-n-et" if rocket else safe_url(task["base_url"]).path.rsplit("/",1)[-1]
                 netguru=task["base_url"]=="https://apply.workable.com/api/v1/widget/accounts/netguru"
                 expected="Rocket.net" if rocket else "Human Made, makers of Altis DXP" if human else "Netguru" if netguru else None
+                if task["base_url"] == "https://apply.workable.com/api/v1/widget/accounts/crowd-favorite":
+                    expected = "Crowd Favorite"
+                elif task["base_url"] == "https://apply.workable.com/api/v1/widget/accounts/awesomemotive":
+                    expected = "Awesome Motive"
+                elif task["base_url"] == "https://apply.workable.com/api/v1/widget/accounts/defiant":
+                    expected = "Defiant, Inc. dba Wordfence"
                 if expected is not None and data.get("name")!=expected:
                     raise ValueError("workable_tenant_mismatch")
+                if task["base_url"] in {
+                    "https://apply.workable.com/api/v1/widget/accounts/crowd-favorite",
+                    "https://apply.workable.com/api/v1/widget/accounts/awesomemotive",
+                    "https://apply.workable.com/api/v1/widget/accounts/defiant",
+                } and any(not isinstance(row, dict) or not textval(row.get("full_description") or row.get("description")) for row in records):
+                    raise ValueError("workable_full_description_missing")
                 normalized=[]
                 seen=set()
                 for r in records:
@@ -799,6 +819,12 @@ def parse_page(task,url,raw,meta,state):
                 complete=not any(data.get(k) for k in ("next","next_page","nextPage","cursor","pagination","has_more","hasMore"))
             elif kind in ("greenhouse","ashby"):
                 complete=True
+                if kind == "greenhouse" and task["base_url"] == "https://boards-api.greenhouse.io/v1/boards/gitlab/jobs":
+                    ids = [str(row.get("id")) for row in records if isinstance(row, dict)]
+                    total = data.get("meta", {}).get("total") if isinstance(data.get("meta"), dict) else None
+                    if (type(total) is not int or total != len(records) or len(ids) != len(records)
+                            or len(set(ids)) != len(ids) or any(row.get("id") is None or not textval(row.get("title")) or not textval(row.get("content")) for row in records)):
+                        raise ValueError("gitlab_full_listing_identity_total_or_content")
                 if kind=="greenhouse" and isinstance(data.get("meta"),dict) and data["meta"].get("total") not in (None,len(records)):
                     complete=False
     if len(records)>20000 or any(not isinstance(x,dict) for x in records):
