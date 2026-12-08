@@ -1156,7 +1156,7 @@ def main(argv=None):
     parser.add_argument("--batch-size",type=int,default=32)
     parser.add_argument("--batches",type=int,default=None)
     parser.add_argument("--page-cap",type=int,default=6)
-    parser.add_argument("--target",type=int,default=7)
+    parser.add_argument("--target",type=int,default=None)
     parser.add_argument("--resume-partial",action="store_true")
     parser.add_argument("--retry-transient",action="store_true")
     parser.add_argument("--provider-chain",action="store_true",
@@ -1169,10 +1169,10 @@ def main(argv=None):
     parser.add_argument("--searxng-engine",action="append",default=[],help=argparse.SUPPRESS)
     parser.add_argument("--historical-report",type=Path,action="append",default=[])
     args=parser.parse_args(argv)
-    if args.batches is None:
-        args.batches = 20 if args.provider_chain else 1
-    if not 1<=args.batches<=20 or not 1<=args.target<=50:
-        parser.error("Invalid explicit run budget")
+    if args.batches is not None and not 1<=args.batches<=20:
+        parser.error("Invalid explicit batch budget")
+    if args.target is not None and not 1<=args.target<=50:
+        parser.error("Invalid explicit target")
     credentials=os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON","")
     if not credentials:
         raise RegistrySourceError("Current read-only Register access is required; no public sources queried")
@@ -1185,15 +1185,39 @@ def main(argv=None):
     config_rows=values("Config!A1:D2000")
     if not config_rows or config_rows[0][:2]!=["key","value"]:
         raise RegistrySourceError("Invalid current Config schema")
-    relevant={"max_posting_age_days","min_monthly_salary_eur","target_role_families","allowed_listing_languages","vacancy_search_mode","vacancy_search_stop_when_target_verified"}
+    required={"max_posting_age_days","min_monthly_salary_eur","target_role_families","allowed_listing_languages","vacancy_search_mode","vacancy_search_stop_when_target_verified"}
+    current_keys={"policy_version","vacancy_allowed_employer_regions","vacancy_income_classification_id",
+                  "allowed_work_locations","vacancy_require_verified_salary_for_final",
+                  "vacancy_browser_fallback_if_under_target","vacancy_external_browser_fallback_min_verified",
+                  "max_output_roles"}
+    relevant=required|current_keys
     policy={}
     for row in config_rows[1:]:
         if row and row[0] in relevant:
             if len(row)<2 or row[0] in policy:
                 raise RegistrySourceError("Invalid current Config entry")
             policy[row[0]]=row[1]
-    if set(policy)!=relevant or policy["vacancy_search_stop_when_target_verified"]!="FALSE" or policy["vacancy_search_mode"]!="exhaustive_all_active_sources":
+    if not required.issubset(policy) or policy["vacancy_search_stop_when_target_verified"]!="FALSE" or policy["vacancy_search_mode"]!="exhaustive_all_active_sources":
         raise RegistrySourceError("Current exhaustive search Config required")
+    from vacature_engine.current_search_policy import current_scope
+    try:
+        current = current_scope(policy)
+        if current:
+            target = int(policy["vacancy_external_browser_fallback_min_verified"])
+            if (not 5 <= target <= 50 or int(policy["max_output_roles"]) < target
+                    or float(policy["min_monthly_salary_eur"]) < 3000
+                    or not 1 <= int(policy["max_posting_age_days"]) <= 14
+                    or args.target not in (None, target)):
+                raise ValueError("Current hard policy cannot be weakened")
+            args.target = target
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RegistrySourceError("Current high-income Config is incomplete or inconsistent") from exc
+    if args.target is None:
+        args.target = 7
+    if args.batches is None:
+        args.batches = 20 if (current or args.provider_chain) else 1
+    if current and (args.provider_chain or args.public_query or args.historical_report):
+        parser.error("Current policy runs registered sources first; use current_discovery for the later external phase")
     excluded=["exa","chatgpt_web_browser","google","searxng"]
     if args.provider_chain and not args.public_query:
         parser.error("Supply public queries for the on-demand discovery chain")
@@ -1202,6 +1226,15 @@ def main(argv=None):
         policy["provider_chain"]=True
     manifest=Path(__file__).resolve().parents[2]/"source-specs.deploy.json"
     specs=json.loads(manifest.read_text(encoding="utf-8"))
+    if current:
+        from .current_discovery import registered_plan, registered_scan
+        plan=registered_plan(rows,specs,policy)
+        rep=registered_scan(plan,args.out_dir,target=args.target,batches=args.batches,
+                            batch_size=args.batch_size,page_cap=args.page_cap,
+                            retry_transient=args.retry_transient)
+        print(json.dumps({"source_counts":rep["source_counts"],"task_counts":rep["task_counts"],
+                          "candidate_count":len(rep["candidate_discovery"])}))
+        return 2  # No verified shortlist can be inferred from discovery.
     plan=routes_for(rows,specs,policy)
     args.out_dir.mkdir(parents=True,exist_ok=True)
     atomic_json(args.out_dir/"route-plan.json",plan)
