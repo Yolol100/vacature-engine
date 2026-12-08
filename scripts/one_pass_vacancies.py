@@ -1344,6 +1344,12 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
             mode=mode,
         ),
     }
+    if policy.high_income_required:
+        from vacature_engine.current_search_policy import external_browser_handoff
+        audit_report["external_browser_handoff"] = external_browser_handoff(
+            loop["evaluation"].get("final_recommendations", []), policy.max_output_roles,
+            all_active_attempted=source_visit_summary["all_active_sources_attempted"],
+        )
     # This queue is a proposed next step, not evidence of source completion.
     audit_report["source_recovery"] = build_source_recovery_handoff(
         tables["Bronnen"], audit_report["coverage"], all_attempts,

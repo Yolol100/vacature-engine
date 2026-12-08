@@ -38,6 +38,7 @@ def audit_deep_coverage(
     google_attempted: bool = False,
     google_unavailable: bool = False,
     browser_attempted: bool = False,
+    current_policy: bool = False,
 ) -> dict:
     """Audit actual listing/pagination evidence; never infer it from homepages.
 
@@ -55,6 +56,11 @@ def audit_deep_coverage(
     if any(type(x) is not bool for x in
            (google_attempted, google_unavailable, browser_attempted)):
         raise ValueError("fallback flags must be boolean")
+
+    if type(current_policy) is not bool:
+        raise ValueError("current_policy must be boolean")
+    if current_policy and (target_count < 5 or google_attempted or google_unavailable):
+        raise ValueError("Current policy requires five roles and no Google route")
 
     sources = {}
     for item in active_sources:
@@ -131,15 +137,16 @@ def audit_deep_coverage(
         "all_registered_attempted": attempted == len(sources),
         "listing_scanned_completely": counts["fully_scanned"],
         "source_status_counts": counts,
-        "coverage_claim": "complete" if not queue else "partial",
+        "coverage_claim": "complete" if not queue and not (current_policy and under_target) else "partial",
         "verified_count": verified_count,
         "target_count": target_count,
-        "google_search_required": under_target,
-        "google_fallback_status": ("attempted" if google_attempted else
+        "google_search_required": under_target and not current_policy,
+        "google_fallback_status": ("retired_by_user" if current_policy else
+                                   "attempted" if google_attempted else
                                    "unavailable" if google_unavailable else "not_run"),
-        "browser_fallback_required": under_target and google_done,
-        "browser_fallback_status": ("attempted" if browser_attempted else
-                                    "not_run"),
+        "browser_fallback_required": under_target and (current_policy or google_done),
+        "browser_fallback_status": ("attempted_unverified" if current_policy and browser_attempted
+                                    else "attempted" if browser_attempted else "not_run"),
         "browser_route_note": (
             "Chat-mode Browser connector reads tabs only; use supported public "
             "web search/open/click, or Cloud Browser in Work when available."
@@ -157,6 +164,8 @@ def main() -> None:
     parser.add_argument("--google-attempted", action="store_true")
     parser.add_argument("--google-unavailable", action="store_true")
     parser.add_argument("--browser-attempted", action="store_true")
+    parser.add_argument("--current-policy", action="store_true",
+                        help="Apply current no-Google external-browser handoff")
     parser.add_argument("--out", type=Path, required=True)
     opts = parser.parse_args()
     result = audit_deep_coverage(
@@ -165,7 +174,7 @@ def main() -> None:
         verified_count=opts.verified, target_count=opts.target,
         google_attempted=opts.google_attempted,
         google_unavailable=opts.google_unavailable,
-        browser_attempted=opts.browser_attempted,
+        browser_attempted=opts.browser_attempted, current_policy=opts.current_policy,
     )
     opts.out.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n",
                         encoding="utf-8")

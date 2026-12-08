@@ -20,6 +20,7 @@ from vacature_engine.simple import (
     CORE_FIT_ANCHORS, EVIDENCE_FIT_ANCHORS, WORKSTYLE_FIT_ANCHORS,
     VacancyPolicy, eligibility,
 )
+from vacature_engine.current_search_policy import assessment_fields
 from .official_page import verified_source_account
 from .requirement_match import has_positive_requirement_claim, valid_library_cv_source
 from .adapters.serpapi_google import _safe_candidate_url
@@ -511,8 +512,17 @@ def validate_assessment(
         return result
     # The user's live Config owns the stricter presentation requirement.
     # Keep backward-compatible scoring for other workflows unless opted in.
-    salary_fields: dict[str, float] = {}
-    if config.get("vacancy_require_verified_salary_for_final", "").strip().upper() == "TRUE":
+    salary_fields: dict[str, Any] = {}
+    if policy.high_income_required:
+        salary_fields, errors = assessment_fields(
+            assessment.get("search_policy_evidence"), visible=visible,
+            employer_url=employer["employer_url"], role_url=row["canonical_url"],
+            structured=info, today=today, floor=policy.min_monthly_salary_eur,
+        )
+        if errors:
+            result["missing"] = errors
+            return result
+    elif config.get("vacancy_require_verified_salary_for_final", "").strip().upper() == "TRUE":
         salary_status, salary_fields = _verified_first_party_salary(
             page, policy.min_monthly_salary_eur,
         )
