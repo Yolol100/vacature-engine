@@ -7,6 +7,8 @@ and verified results. A search hit or structured page is never a final match.
 from __future__ import annotations
 
 import argparse
+import copy
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import math
@@ -120,8 +122,15 @@ def registered_plan(rows, specs, config):
 
 
 def registered_scan(plan, directory, *, target=5, batches=20, batch_size=32,
-                    page_cap=6, retry_transient=False, reader=None):
-    """Trusted caller's bounded registered-only scan using one private checkpoint."""
+                    page_cap=6, retry_transient=False, reader=None, on_batch=None):
+    """Trusted caller's bounded registered-only scan using one private checkpoint.
+
+    Optional on_batch receives an isolated provisional candidate snapshot only
+    after the checkpoint/report is saved. It cannot change coverage or stop the
+    scan by returning a result; it must not perform writes to scan state.
+    """
+    if on_batch is not None and not callable(on_batch):
+        raise ValueError("on_batch must be callable")
     _bounded_count(target, 5, 50, "verified target")
     if (not isinstance(plan, dict) or plan.get("plan_sha256") != digest(
             {k: v for k, v in plan.items() if k != "plan_sha256"})
@@ -154,11 +163,67 @@ def registered_scan(plan, directory, *, target=5, batches=20, batch_size=32,
             "unverified_results_count_toward_target": False,
         }
         atomic_json(directory / "coverage_report.json", result)
+        if on_batch is not None:
+            on_batch(copy.deepcopy(result["candidate_discovery"]))
         checkpoint_digest = digest(state["tasks"])
         if checkpoint_digest == prior_digest:
             break
         prior_digest = checkpoint_digest
     return result
+
+
+def registered_scan_with_review(plan, directory, *, review_candidate,
+                                prior_role_urls, max_review_candidates=400, **scan_options):
+    """Overlap provisional, read-only specialist review with registered batches.
+
+    The trusted caller supplies an independently authorized review function and
+    history; no new provider or network permission is implied. Use a separate
+    review runtime/state, respecting the same host limits. The callback result
+    is private, provisional evidence, never a verified shortlist or coverage
+    assertion. Review failures are explicit and do not cancel discovery.
+    The entire registered phase still runs; the external phase and final
+    verification contract are unchanged.
+    """
+    if not callable(review_candidate) or "on_batch" in scan_options:
+        raise ValueError("A single trusted review callback is required")
+    _bounded_count(max_review_candidates, 1, 10000, "review queue cap")
+    prior = _unique_role_keys(prior_role_urls)
+    seen, pending, skipped = set(), [], {"history": 0, "deferred": 0, "non_exact": 0}
+    non_exact = set()
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        def enqueue(candidates):
+            for candidate in candidates:
+                url = _role_url(candidate.get("url"))
+                if url is None:
+                    identity = job_key(candidate)
+                    if identity not in non_exact:
+                        non_exact.add(identity)
+                        skipped["non_exact"] += 1
+                    continue
+                key = _role_key(url)
+                if key in seen:
+                    continue
+                seen.add(key)
+                if key in prior:
+                    skipped["history"] += 1
+                    continue
+                if len(pending) >= max_review_candidates:
+                    skipped["deferred"] += 1
+                    continue
+                candidate["url"] = url
+                pending.append((url, worker.submit(review_candidate, candidate)))
+
+        report = registered_scan(plan, directory, on_batch=enqueue, **scan_options)
+        outcomes = []
+        for url, future in pending:
+            try:
+                outcomes.append({"url": url, "status": "review_returned",
+                                 "evidence": future.result()})
+            except Exception as exc:
+                outcomes.append({"url": url, "status": "review_error",
+                                 "error_type": type(exc).__name__})
+    return report, {"status": "provisional_review_only", "outcomes": outcomes,
+                    "skipped": skipped, "verified_count": 0}
 
 
 def external_query_plan(report, *, reviewed_role_urls, registered_phase_closed,
