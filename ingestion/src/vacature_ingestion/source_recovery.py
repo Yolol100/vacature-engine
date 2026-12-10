@@ -45,6 +45,38 @@ OFFICIAL_BROWSER_HINTS = {
         "https://rankmath.com/hiring/",
         "https://rankmath.com/hiring/",
         "shared_careers_page_verify_individual_role"),
+    "company-fixmysite": (
+        "https://fixmysite.com/join-the-team/",
+        "https://fixmysite.com/join-the-team/",
+        "shared_careers_page_verify_individual_role"),
+    "company-themeco": (
+        "https://theme.co/careers",
+        "https://theme.co/careers",
+        "shared_careers_page_verify_individual_role"),
+    "company-fixrunner": (
+        "https://apply.fixrunner.org/open-positions/",
+        "https://apply.fixrunner.org/open-positions/",
+        "shared_careers_page_verify_individual_role"),
+    "company-ithemeland": (
+        "https://ithemelandco.com/hiring/",
+        "https://ithemelandco.com/hiring/",
+        "shared_careers_page_verify_individual_role"),
+    "company-wpbay": (
+        "https://wpbay.com/careers/",
+        "https://wpbay.com/careers/",
+        "shared_careers_page_verify_individual_role"),
+    "company-storeapps": (
+        "https://www.storeapps.org/careers/",
+        "https://www.storeapps.org/careers/",
+        "shared_careers_page_verify_individual_role"),
+    "company-superbthemes": (
+        "https://superbthemes.com/careers/",
+        "https://superbthemes.com/careers/",
+        "shared_careers_page_verify_individual_role"),
+    "company-mallard-claret": (
+        "https://mallardandclaret.com/careers/",
+        "https://mallardandclaret.com/careers/",
+        "shared_careers_page_verify_individual_role"),
 }
 
 DENIALS = frozenset({

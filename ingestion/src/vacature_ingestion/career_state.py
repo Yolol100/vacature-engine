@@ -17,6 +17,15 @@ DECLARATIONS = {
         "we currently have no open vacancies."),
     "https://www.wpbeaverbuilder.com/jobs/": (
         "company-beaver-builder", "no open positions at this time.", None),
+    "https://instawp.com/careers/": (
+        "company-instawp", "we're not actively hiring at the moment.",
+        "no open roles right now"),
+    "https://strategy11.com/careers/": (
+        "company-strategy11", "let's work together!",
+        "we don't have any open positions right now, but check back later."),
+    "https://upstatement.com/jobs": (
+        "company-upstatement", "jobs",
+        "we don't have any open positions right now, but check back soon."),
     "https://www.gravityforms.com/careers/": (
         "company-gravityforms", "not currently hiring.but you can submit for common roles to get on a list.",
         "not currently hiring."),
