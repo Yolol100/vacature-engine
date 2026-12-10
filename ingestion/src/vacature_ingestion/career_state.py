@@ -7,6 +7,12 @@ import re
 from html.parser import HTMLParser
 
 DECLARATIONS = {
+    "https://10clouds.com/careers/": (
+        "company-10clouds", "current opportunities",
+        "no open positions at the moment. check back soon!"),
+    "https://bejamas.com/careers": (
+        "company-bejamas", "open positions.(0)",
+        "we don't have an open role today. check back soon"),
     "https://www.elegantthemes.com/careers/": (
         "company-elegant-themes", "no open positions",
         "we don't have any open positions at this time"),

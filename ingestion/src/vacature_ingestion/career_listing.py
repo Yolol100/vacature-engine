@@ -33,6 +33,46 @@ SLUG = r"[a-z0-9][a-z0-9-]{0,239}"
 CAREER = r"/careers/" + SLUG + r"/?"
 JOB = r"/job/" + SLUG + r"/?"
 PROFILES = {
+    # Group board: the team.blue brand is not proof of the legal employer.
+    "https://careers.team.blue/": Profile(
+        "company-team-blue", "", r"/jobs/[0-9]{1,12}-" + SLUG,
+        sel("a", "no-company-style wrap-anywhere hyphens-auto"),
+        (sel("ul", "company-links"), sel("li", "group")),
+        parent=sel("div", "flex w-full flex-col"), trailing_slash=False),
+    "https://dailyremote.com/": Profile(
+        "dailyremote", "", r"/remote-job/" + SLUG + r"-[0-9]{1,12}",
+        sel("a"), (sel("div", "lst-feed"), sel("article", "lst-card js-card")),
+        parent=sel("h2", "lst-card__title"), trailing_slash=False),
+    "https://www.itjobs.pt/emprego": Profile(
+        "itjobs-pt", "", r"/oferta/[0-9]{1,12}/" + SLUG,
+        sel("a", "title"), (sel("ul", "list-unstyled listing"), sel("li")),
+        parent=sel("div", "list-title"), trailing_slash=False),
+    "https://remoteyeah.com/": Profile(
+        "remote-yeah", "", r"/jobs/remote-" + SLUG,
+        sel("a", "job-card-title"),
+        (sel("article", "job-card"), sel("div", "job-card-inner")),
+        parent=sel("div", "job-card-details"), trailing_slash=False),
+    "https://berrybell.ai/careers/": Profile(
+        "company-berrybell", "BerryBell", CAREER,
+        sel("a", "card group flex h-full flex-col"),
+        (sel("main"), sel("div", "grid gap-5 md:grid-cols-2"), sel("div", "bb-rise h-full")),
+        title_node=sel("h3", "mb-0 mt-4 font-bold")),
+    "https://www.boldare.com/career/offers/": Profile(
+        "company-boldare", "Boldare", r"/career/[A-Za-z0-9][A-Za-z0-9-]{0,239}/?",
+        sel("a", "link offer__container"),
+        (sel("div", "offers__container"), sel("div", "offers__container-row")),
+        title_node=sel("h3", "offer__detail--short")),
+    "https://cycles.agency/careers": Profile(
+        "company-cycles-agency", "Cycles", CAREER,
+        sel("a", "card link-card career w-inline-block"),
+        (sel("div", "grid-3-columns careers w-dyn-items"), sel("div", "w-dyn-item")),
+        title_node=sel("h3", "heading-h4-size mg-bottom-10px"), trailing_slash=False),
+    "https://ats.rippling.com/domaine-careers/jobs": Profile(
+        "company-domaine", "Domaine",
+        r"/domaine-careers/jobs/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}",
+        sel("a", "css-1f4uuoy epvls061"),
+        (sel("div", "css-oxhdrx"), sel("div", "css-aapqz6")),
+        trailing_slash=False),
     "https://inside.wpriders.com/careers/": Profile(
         "company-wpriders", "WPRiders", CAREER,
         sel("a", "careercardbig-con-title"),

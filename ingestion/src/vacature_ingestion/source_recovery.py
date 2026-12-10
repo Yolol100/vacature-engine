@@ -9,6 +9,22 @@ from collections import Counter
 # careers links. Shared group boards require exact employer verification.
 # Never use these entries without the matching active Register row.
 OFFICIAL_BROWSER_HINTS = {
+    "company-hostinger": (
+        "https://www.hostinger.com/career",
+        "https://www.hostinger.com/career",
+        "official_listing_review_linked_roles"),
+    "company-barrel": (
+        "https://www.barrelny.com/careers",
+        "https://www.barrelny.com/careers",
+        "shared_careers_page_verify_individual_role"),
+    "company-designity": (
+        "https://www.designity.com/careers",
+        "https://www.designity.com/careers",
+        "shared_careers_page_verify_individual_role"),
+    "company-directus": (
+        "https://directus.com/careers",
+        "https://directus.com/careers",
+        "shared_careers_page_verify_individual_role"),
     "company-automattic": (
         "https://automattic.com/work-with-us/jobs/",
         "https://automattic.com/work-with-us/jobs/",
@@ -82,7 +98,21 @@ OFFICIAL_BROWSER_HINTS = {
 # A separate board binding: no employer attribution, account action or
 # automatic request. Static HTML must remain unproven if the cards are hidden.
 PUBLIC_BOARD_BROWSER_HINTS = {
-    "four-day-week": ("https://4dayweek.io/jobs", "public_web+account_optional"),
+    # Registered URL, exact access mode, separately reviewed public target.
+    "four-day-week": ("https://4dayweek.io/jobs", "public_web+account_optional",
+        "https://4dayweek.io/jobs"),
+    "aworkado-nl-remote": ("https://aworkado.co/remote/software-engineering/netherlands", "public_web",
+        "https://aworkado.co/remote/software-engineering/netherlands"),
+    "consultant-nl-freelance": ("https://www.consultant.nl/freelance", "public_web",
+        "https://www.consultant.nl/freelance"),
+    "remote-com": ("https://remote.com/jobs", "public_web",
+        "https://remote.com/jobs/all"),
+    "remote-rebellion": ("https://remoterebellion.com/weekly-remote-jobs", "public_web",
+        "https://remoterebellion.com/weekly-remote-jobs"),
+    "remoteleaf": ("https://remoteleaf.com/", "public_web",
+        "https://remoteleaf.com/"),
+    "trulyremotework": ("https://trulyremotework.com/", "public_web",
+        "https://trulyremotework.com/"),
 }
 
 DENIALS = frozenset({
@@ -171,16 +201,19 @@ def annotate_recovery(plan, state, sources):
               and row.get("status") == "active"
               and row.get("source_type") == "job_board"
               and (row.get("base_url"), row.get("access_mode")) ==
-                  PUBLIC_BOARD_BROWSER_HINTS[sid]
+                  PUBLIC_BOARD_BROWSER_HINTS[sid][:2]
               and source["status"] == "unavailable"
               and reasons == {PAGE_GAP}
               and len(row["task_ids"]) == 1
               and specs[row["task_ids"][0]]["kind"] == "html"
               and specs[row["task_ids"][0]]["base_url"] == row["base_url"]
               and specs[row["task_ids"][0]]["source_ids"] == [sid]):
+            target = PUBLIC_BOARD_BROWSER_HINTS[sid][2]
             action.update(route="chatgpt_browser_review_required",
-                          public_url=row["base_url"],
-                          scope="rendered_public_board_verify_individual_role",
+                          public_url=target,
+                          scope=("rendered_public_board_verify_individual_role"
+                                 if target == row["base_url"] else
+                                 "public_linked_board_verify_individual_role"),
                           verify_exact_employer=True,
                           verify_original_publication=True,
                           no_redirect_replay=True)
