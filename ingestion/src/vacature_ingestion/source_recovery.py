@@ -150,6 +150,18 @@ OFFICIAL_BROWSER_HINTS = {
 # A separate board binding: no employer attribution, account action or
 # automatic request. Static HTML must remain unproven if the cards are hidden.
 PUBLIC_BOARD_BROWSER_HINTS = {
+    "undutchables": ("https://undutchables.nl/vacancies", "public_web", "https://undutchables.nl/vacancies"),
+    "alfred-is": ("https://alfred.is/", "public_web", "https://alfred.is/"),
+    "arbeidsplassen-no": ("https://arbeidsplassen.nav.no/stillinger", "public_web", "https://arbeidsplassen.nav.no/stillinger"),
+    "dou-ua-jobs": ("https://jobs.dou.ua/", "public_web", "https://jobs.dou.ua/"),
+    "eures": ("https://europa.eu/eures/portal/jv-se/home?lang=en", "public_web", "https://europa.eu/eures/portal/jv-se/home?lang=en"),
+    "hellowork-fr": ("https://www.hellowork.com/fr-fr/", "public_web", "https://www.hellowork.com/fr-fr/"),
+    "jobindex-dk": ("https://www.jobindex.dk/", "public_web", "https://www.jobindex.dk/jobsoegning"),
+    "jobnet-dk": ("https://jobnet.dk/", "public_web", "https://jobnet.dk/"),
+    "net-empregos-pt": ("https://www.net-empregos.com/", "public_web", "https://www.net-empregos.com/"),
+    "powertofly": ("https://powertofly.com/jobs", "public_web", "https://powertofly.com/jobs"),
+    "the-hub": ("https://thehub.io/jobs", "public_web", "https://thehub.io/jobs?countryCode=REMOTE&sorting=mostPopular"),
+    "together-abroad": ("https://www.togetherabroad.nl/jobs/", "public_web", "https://www.togetherabroad.nl/jobs/"),
     # Registered URL, exact access mode, separately reviewed public target.
     "four-day-week": ("https://4dayweek.io/jobs", "public_web+account_optional",
         "https://4dayweek.io/jobs"),
@@ -165,6 +177,11 @@ PUBLIC_BOARD_BROWSER_HINTS = {
         "https://remoteleaf.com/"),
     "trulyremotework": ("https://trulyremotework.com/", "public_web",
         "https://trulyremotework.com/"),
+}
+
+PUBLIC_DISCOVERY_BROWSER_HINTS = {
+    "jobdex-eu": ("https://jobdex.io/", "public_web", "https://jobdex.io/jobs"),
+    "openjobseu": ("https://openjobseu.org/", "public_web", "https://openjobseu.org/"),
 }
 
 DENIALS = frozenset({
@@ -249,18 +266,21 @@ def annotate_recovery(plan, state, sources):
                           verify_exact_employer=True,
                           verify_original_publication=True,
                           no_redirect_replay=True)
-        elif (sid in PUBLIC_BOARD_BROWSER_HINTS
+        elif (sid in (PUBLIC_BOARD_BROWSER_HINTS if row.get("source_type") == "job_board"
+                      else PUBLIC_DISCOVERY_BROWSER_HINTS if row.get("source_type") == "discovery"
+                      else {})
               and row.get("status") == "active"
-              and row.get("source_type") == "job_board"
               and (row.get("base_url"), row.get("access_mode")) ==
-                  PUBLIC_BOARD_BROWSER_HINTS[sid][:2]
+                  (PUBLIC_BOARD_BROWSER_HINTS if row.get("source_type") == "job_board"
+                   else PUBLIC_DISCOVERY_BROWSER_HINTS)[sid][:2]
               and source["status"] == "unavailable"
               and reasons == {PAGE_GAP}
               and len(row["task_ids"]) == 1
               and specs[row["task_ids"][0]]["kind"] == "html"
               and specs[row["task_ids"][0]]["base_url"] == row["base_url"]
               and specs[row["task_ids"][0]]["source_ids"] == [sid]):
-            target = PUBLIC_BOARD_BROWSER_HINTS[sid][2]
+            target = (PUBLIC_BOARD_BROWSER_HINTS if row.get("source_type") == "job_board"
+                      else PUBLIC_DISCOVERY_BROWSER_HINTS)[sid][2]
             action.update(route="chatgpt_browser_review_required",
                           public_url=target,
                           scope=("rendered_public_board_verify_individual_role"
