@@ -237,7 +237,53 @@ EXACT_REVIEW_HINTS = {
                           "https://www.remoterocketship.com/", "https://www.remoterocketship.com/"),
     "justremote": ("job_board", "https://justremote.co/remote-jobs", "public_web",
                    "https://justremote.co/remote-jobs", "https://justremote.co/remote-jobs-in-netherlands"),
+    # Public search forms and official career pages, not proof of fresh roles.
+    "arbeitsagentur-de": ("job_board", "https://www.arbeitsagentur.de/jobsuche/", "public_web",
+                         "https://www.arbeitsagentur.de/jobsuche/", "https://www.arbeitsagentur.de/jobsuche/"),
+    "vdab-be": ("job_board", "https://www.vdab.be/vindeenjob/vacatures", "public_web",
+                "https://www.vdab.be/vindeenjob/vacatures", "https://www.vdab.be/vindeenjob/vacatures"),
+    "leforem-be": ("job_board", "https://www.leforem.be/citoyens/offres-emploi.html", "public_web",
+                   "https://www.leforem.be/citoyens/offres-emploi.html",
+                   "https://www.leforem.be/recherche-offres/resultat-recherche-offre"),
+    "jobs-ch": ("job_board", "https://www.jobs.ch/en/", "public_web",
+                "https://www.jobs.ch/en/", "https://www.jobs.ch/en/vacancies/?term="),
+    "talent-com-nl": ("job_board", "https://nl.talent.com/", "public_web",
+                      "https://nl.talent.com/", "https://nl.talent.com/"),
+    "jobserve-nl": ("job_board", "https://www.jobserve.com/nl/en/Job-Search/", "public_web",
+                    "https://www.jobserve.com/nl/en/Job-Search/", "https://www.jobserve.com/nl/en/Job-Search/"),
+    "cord-tech": ("job_board", "https://cord.com/", "public_web+account_optional",
+                  "https://cord.com/", "https://cord.com/"),
+    "huzzle": ("discovery", "https://www.huzzle.com/", "public_web",
+                "https://www.huzzle.com/", "https://www.huzzle.com/talents"),
+    "findwork-dev": ("discovery", "https://findwork.dev/", "public_web",
+                      "https://findwork.dev/", "https://findwork.dev/"),
+    "company-accesstive": ("employer_direct", "https://accesstive.com/careers/", "official_careers",
+                           "https://accesstive.com/careers/", "https://accesstive.com/careers/"),
+    "sama-talent-careers": ("employer_direct", "https://samatalent.com/job/", "public_api",
+                           "https://samatalent.com/job/", "https://samatalent.com/job/"),
+    "company-10clouds": ("employer_direct", "https://10clouds.com/careers/", "official_careers",
+                         "https://10clouds.com/careers/", "https://10clouds.com/careers/"),
+    "company-3six5-digital": ("employer_direct", "https://www.3six5digital.co.uk/careers", "official_careers",
+                             "https://www.3six5digital.co.uk/careers", "https://www.3six5digital.co.uk/careers"),
 }
+
+# Published access limits: inspect only the visible free preview; no login,
+# subscription, alternate transport or claim of complete provider coverage.
+PUBLIC_PREVIEW_HINTS = {
+    "hiddenjobs": ("discovery", "https://hiddenjobs.dev/", "public_web", "https://hiddenjobs.dev/"),
+}
+
+# Actual public postings have been observed under these indexed ATS domains.
+# This is a controller query hint, never a request to an ATS API or a claim
+# of a current/eligible posting. Unrelated regions and role families still
+# require the normal specialist filters. No individual tenant is invented.
+PUBLIC_ATS_INDEX_HINTS = {
+    "join-ats": ("https://join.com/", "official_ats", "join.com/companies"),
+    "breezyhr": ("https://breezy.hr/", "official_ats", "breezy.hr"),
+    "manatal-ats": ("https://careers-page.com/", "official_ats", "careers-page.com"),
+    "jobylon-ats": ("https://emp.jobylon.com/jobs/", "public_api", "emp.jobylon.com/jobs"),
+}
+
 
 # These are exact registered employers associated with a public ATS tenant.
 # The ATS provider ledger remains not_reached: tenant subsets never prove
@@ -344,6 +390,16 @@ def annotate_recovery(plan, state, sources):
             action["route"] = "review_no_hiring_observation"
         elif not items:
             action["route"] = "exact_source_or_tenant_review_required"
+        elif (source["status"] == "unavailable" and reasons == {PAGE_GAP}
+              and sid in PUBLIC_PREVIEW_HINTS and row.get("status") == "active"
+              and (row.get("source_type"), row.get("base_url"), row.get("access_mode")) ==
+                  PUBLIC_PREVIEW_HINTS[sid][:3]
+              and exact_html_task(row, specs, PUBLIC_PREVIEW_HINTS[sid][3])):
+            action.update(route="public_preview_only_review", public_url=row["base_url"],
+                          scope="visible_free_preview_only", allow_login=False,
+                          allow_paid_access=False, provider_coverage_complete=False,
+                          verify_exact_employer=True, verify_original_publication=True,
+                          no_redirect_replay=True)
         elif (source["status"] == "unavailable" and reasons == {PAGE_GAP}
               and exact_review_hint(row, specs)):
             action.update(route="chatgpt_browser_review_required",
@@ -456,12 +512,45 @@ def annotate_recovery(plan, state, sources):
                           verify_exact_employer=True, verify_original_publication=True,
                           no_redirect_replay=True)
 
+    # Domain-bound public web searches require a fresh controller action.
+    # Retain not_reached and require employer identity, date, region and salary
+    # verification. No automated network work is added to the engine plan.
+    for sid, (registered, mode, domain) in PUBLIC_ATS_INDEX_HINTS.items():
+        row, source = rows.get(sid), by_id.get(sid)
+        if not row or not source:
+            continue
+        action = source["controller_recovery"]
+        if (row.get("status") != "active" or row.get("source_type") != "ats"
+                or (row.get("base_url"), row.get("access_mode")) != (registered, mode)
+                or row["task_ids"] or source["status"] != "not_reached"
+                or action["route"] != "exact_source_or_tenant_review_required"):
+            continue
+        action.update(route="review_public_ats_index", provider_coverage_complete=False,
+                      query_domain=domain,
+                      review_queries=[f"site:{domain} WordPress developer remote",
+                                      f"site:{domain} WooCommerce remote",
+                                      f"site:{domain} Elementor Gutenberg ACF remote"],
+                      requires_exact_posting=True, verify_exact_employer=True,
+                      verify_original_publication=True, verify_work_location=True,
+                      verify_salary=True, no_redirect_replay=True,
+                      allow_login=False, allow_paid_access=False)
+
     # Browser queue metadata is explicitly advisory; every source remains in
     # the ledger. No priority-based early stopping or automatic fetching.
     for source in sources:
         action = source["controller_recovery"]
         if action["route"] == "chatgpt_browser_review_required":
             row = rows[source["source_id"]]
+            if source["source_id"] in {"arbeitsagentur-de", "vdab-be", "leforem-be",
+                                       "jobs-ch", "talent-com-nl", "jobserve-nl", "findwork-dev"}:
+                action["review_surface"] = "public_search_form"
+                action["review_keywords"] = ["WordPress", "WooCommerce", "Elementor", "Gutenberg", "ACF"]
+            elif source["source_id"] == "cord-tech":
+                action["review_surface"] = "rendered_javascript_required"
+            elif source["source_id"] == "huzzle":
+                action["review_surface"] = "candidate_landing_requires_exact_posting"
+            action["allow_login"] = False
+            action["allow_paid_access"] = False
             action["review_key"] = source["source_id"]
             action["review_priority"] = (
                 "targeted_wordpress" if source["source_id"] in {
