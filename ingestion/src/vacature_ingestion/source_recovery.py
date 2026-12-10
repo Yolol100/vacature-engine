@@ -184,6 +184,27 @@ PUBLIC_DISCOVERY_BROWSER_HINTS = {
     "openjobseu": ("https://openjobseu.org/", "public_web", "https://openjobseu.org/"),
 }
 
+# Exact bounded HTML routes observed to paginate without recognized records.
+# A rel=next link alone is not sufficient evidence of a job-listing page.
+# Preserve the next cursor for controller review instead of repeatedly reading
+# unproven HTML. Positive listing evidence still allows ordinary pagination.
+UNPROVEN_PAGINATION_REASON = "unproven_html_pagination_cursor_preserved"
+UNPROVEN_PAGINATION_SOURCES = {
+    "secretremote": ("https://secretremote.com/", "discovery"),
+    "reed-uk": ("https://www.reed.co.uk/jobs", "job_board"),
+    "magnetme": ("https://magnet.me/nl-NL/vacatures", "job_board"),
+}
+
+
+def is_unproven_pagination_route(task):
+    ids = task.get("source_ids", [])
+    binding = UNPROVEN_PAGINATION_SOURCES.get(ids[0]) if len(ids) == 1 else None
+    return bool(binding and task.get("kind") == "html"
+                and task.get("scope") == "bounded_discovery"
+                and task.get("params") == {}
+                and task.get("base_url") == binding[0])
+
+
 DENIALS = frozenset({
     "http_401", "http_403", "http_429", "robots_disallow",
     "robots_unavailable_or_denied", "challenge_or_access_denied",
@@ -248,6 +269,22 @@ def annotate_recovery(plan, state, sources):
             action["route"] = "review_no_hiring_observation"
         elif not items:
             action["route"] = "exact_source_or_tenant_review_required"
+        elif (sid in UNPROVEN_PAGINATION_SOURCES
+              and row.get("status") == "active"
+              and (row.get("base_url"), row.get("source_type")) ==
+                  UNPROVEN_PAGINATION_SOURCES[sid]
+              and row.get("access_mode") == "public_web"
+              and source["status"] == "unavailable"
+              and reasons == {UNPROVEN_PAGINATION_REASON}
+              and len(items) == 1
+              and is_unproven_pagination_route(specs[row["task_ids"][0]])
+              and items[0].get("cursor") is not None):
+            action.update(route="chatgpt_browser_review_required",
+                          public_url=row["base_url"],
+                          scope="unproven_pagination_review_preserved_cursor",
+                          verify_exact_employer=True,
+                          verify_original_publication=True,
+                          no_redirect_replay=True)
         elif (hint and row.get("status") == "active"
               and row.get("source_type") == "employer_direct"
               and row.get("access_mode") == "official_careers"

@@ -33,7 +33,9 @@ from xml.etree import ElementTree as ET
 from .registry_filter import required_registry_ids
 from .career_state import official_no_hiring_statement
 from .career_listing import official_role_cards, exact_role_url
-from .source_recovery import annotate_recovery
+from .source_recovery import (
+    annotate_recovery, is_unproven_pagination_route, UNPROVEN_PAGINATION_REASON,
+)
 from .source_nodesk import nodesk_card_dates, nodesk_role_key
 from .source_contract import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS
 
@@ -1063,6 +1065,13 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                 if obs["complete"]:
                     s["status"]="complete_query"
                     s["reason"]="documented_end_of_query_or_tenant_listing"
+                elif not obs["listing"] and is_unproven_pagination_route(task):
+                    # A source-specific unproven HTML page with rel=next is
+                    # an open evidence gap, not a complete or empty listing.
+                    # Preserve the exact cursor and do not resume it blindly.
+                    s["page"]+=1
+                    s["status"]="partial"
+                    s["reason"]=UNPROVEN_PAGINATION_REASON
                 elif obs["next"] is None:
                     s["status"]="partial" if obs["listing"] else "page_only"
                     s["reason"]=("official_no_active_hiring_statement_observed" if obs.get("official_no_hiring_statement") else
@@ -1168,6 +1177,12 @@ def report(plan,state,*,target=7,web_queries=()):
                           for task_state in tasks for page in task_state["pages"]
                           if page.get("official_no_hiring_statement",{}).get("source_id")==row["source_id"]]
             if observations:item["official_no_hiring_observations"]=observations
+            cursors=[{"task_id":k,"cursor":state["tasks"][k].get("cursor"),
+                      "reason":UNPROVEN_PAGINATION_REASON}
+                     for k in row["task_ids"]
+                     if state["tasks"][k].get("reason")==UNPROVEN_PAGINATION_REASON
+                     and state["tasks"][k].get("cursor") is not None]
+            if cursors:item["next_cursors"]=cursors
             sources.append(item)
     candidates={}
     for s in state["tasks"].values():
