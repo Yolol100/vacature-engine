@@ -32,6 +32,7 @@ from xml.etree import ElementTree as ET
 
 from .registry_filter import required_registry_ids
 from .career_state import official_no_hiring_statement
+from .source_recovery import annotate_recovery
 from .source_contract import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS
 
 RETIRED_SOURCE_IDS = frozenset({"google-jobs", "serpapi", "searxng"})
@@ -1164,7 +1165,9 @@ def report(plan,state,*,target=7,web_queries=()):
     # Direct HTTP coverage is represented in sources/tasks, not browser visits.
     # Retain the legacy parameter for callers; it cannot authenticate evidence.
     excluded=set(plan.get("provider_exclusions",[]))
-    return {"schema_version":"2.1","run_id":state["run_id"],"started_at":state["started_at"],"finished_at":now(),
+    recovery = ({"controller_recovery_counts": annotate_recovery(plan, state, sources)}
+                if "provider_exclusions" in plan else {})
+    return {**recovery, "schema_version":"2.1","run_id":state["run_id"],"started_at":state["started_at"],"finished_at":now(),
         "registry_snapshot_sha256":plan["registry_snapshot_sha256"],"config_snapshot_sha256":plan["config_snapshot_sha256"],
         "active_source_ids":[x["source_id"] for x in sources],"sources":sources,"coverage_claim":"partial",
         "target_count":target,"verified_count":0,"shortlist":[],"review_complete":False,"candidate_discovery":list(candidates.values()),

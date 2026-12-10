@@ -21,6 +21,16 @@ The hydrate input is queue (the exact prepare output queue), approved_urls (exac
 
 Metrics for a later real run: registered unique source IDs accounted for, actual listing pagination completeness, exact unique roles before/after history suppression, detail requests and blockers, verified count, provider round evidence, wall time and actual token/cost where available. Do not invent a percentage saved.
 
+## Connector-first recovery for registered source gaps
+
+The registered report exposes a per-source `controller_recovery` recommendation and aggregate `controller_recovery_counts`. These are planning metadata only: no source status, pagination, candidate count, or network evidence is promoted. Finish the existing batches and inspect saved content/cursors first. A refusal (including changed DNS pin) never grants another provider permission to replay the same route. Unmapped ATS sources require exact employer/tenant evidence. The owner must independently check access and reverify the exact employer and original role dates before following a browser hint. A shared group careers site is not an employer identity. No automatic fetch, added API key, Register change, or NovaCloud egress expansion is implied.
+
+Public first-party route evidence: https://automattic.com/work-with-us/jobs/ ; https://wpengine.com/careers (links to its Workday board); https://wp-media.me/ (links to the shared Global SaaS Teamtailor site); https://saasglobal.teamtailor.com/jobs ; https://yoast.com/about-us/ (links to vacancies); https://wpmudev.com/careers/ ; https://onthegosystems.com/jobs/ . These fixed hints require matching active Register IDs and exact registered URLs. They must be rechecked for current ownership/availability; they do not certify live roles or complete coverage.
+
 ## Acceptance
 
 Existing final_review and current_search_policy remain ranking authority. External details are supplemental private evidence, not a bypass of registered ATS source ownership. The specialist validates external roles with the current skill report validator. Registered and external phases are separate from the final review, and user-visible shortlist counts only verified roles.
+
+## Optional overlapped specialist review
+
+A trusted private caller may invoke `registered_scan_with_review(plan, directory, review_candidate=..., prior_role_urls=...)`. It submits exact role URLs from saved batch reports to a single independent review worker while registered discovery continues. The existing default scan and source coverage remain unchanged. Provide a bounded, authorized read-only callback with independent state and provider limits; do not use the callback to initiate external discovery, write the Register, submit applications, or call a ChatGPT-native tool from an unsupported runtime. Exact history/role identities are deduplicated; generic URLs and queue-cap overflow remain in the final discovery report for specialist review. Callback exceptions remain provisional review errors. Results are returned privately and never counted as verified by the engine. Reconcile late source attribution and evidence against the final discovery report, apply every current policy gate, then perform the required external phase if necessary. No claim of live performance until equivalent real search runs have been measured.
