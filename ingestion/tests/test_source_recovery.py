@@ -65,6 +65,28 @@ class SourceRecoveryTests(unittest.TestCase):
                 self.assertNotIn("public_url", a)
                 self.assertFalse(a["automatic_fetch"])
 
+    def test_additional_rendered_listings_keep_denials_and_original_date_gates(self):
+        for sid, url in (
+                ("company-sitecare", "https://sitecare.com/careers/"),
+                ("company-brainstorm-force", "https://brainstormforce.com/join/")):
+            with self.subTest(source=sid):
+                rep, rows = ledger([employer(sid, url)],
+                                   {sid: ("page_only", "page_has_no_proven_job_listing")})
+                a = rows[sid]["controller_recovery"]
+                self.assertEqual(a["public_url"], url)
+                self.assertTrue(a["verify_original_publication"])
+                self.assertTrue(a["verify_exact_employer"])
+                self.assertEqual(rep["verified_count"], 0)
+                self.assertEqual(rep["network_pages"], 0)
+                for reason in ("http_403", "http_429", "robots_disallow",
+                               "connector_egress_dns_changed"):
+                    _, rows = ledger([employer(sid, url)],
+                                     {sid: ("blocked", reason)})
+                    self.assertNotIn("public_url", rows[sid]["controller_recovery"])
+                _, rows = ledger([employer(sid, url, mode="public_web")],
+                                 {sid: ("page_only", "page_has_no_proven_job_listing")})
+                self.assertNotIn("public_url", rows[sid]["controller_recovery"])
+
     def test_unknown_or_changed_binding_is_not_redirected(self):
         sid = "company-wp-media"
         for row in (employer(sid, "https://example.org/jobs"),
