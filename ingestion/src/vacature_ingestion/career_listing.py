@@ -34,6 +34,54 @@ SLUG = r"[a-z0-9][a-z0-9-]{0,239}"
 CAREER = r"/careers/" + SLUG + r"/?"
 JOB = r"/job/" + SLUG + r"/?"
 PROFILES = {
+    # Fourth batch: public board cards are discovery evidence, not employer attribution.
+    "https://www.getonbrd.com/jobs-remote": Profile(
+        "getonboard", "", r"/jobs/" + SLUG + r"/" + SLUG,
+        sel("a", "results-item tooltipster"),
+        (sel("div", "main-container"), sel("ul", "gb-results-list")),
+        title_node=sel("strong", "pr-3"), trailing_slash=False),
+    "https://www.jobbird.com/nl/dienstverband/thuiswerk": Profile(
+        "jobbird-thuiswerk", "", r"/nl/vacature/[0-9]{1,12}-" + SLUG,
+        sel("a", "job-search__result-list__result__title"),
+        (sel("h2", "fw-bold"),), trailing_slash=False),
+    "https://builtin.com/jobs": Profile(
+        "built-in", "", r"/job/" + SLUG + r"/[0-9]{1,12}",
+        sel("a", "card-alias-after-overlay text-break"),
+        (sel("div", "left-side-tile-item-3"),),
+        parent=sel("h2", "font-barlow fw-medium"), trailing_slash=False),
+    "https://www.ycombinator.com/jobs": Profile(
+        "yc-jobs", "", r"/companies/" + SLUG + r"/jobs/[A-Za-z0-9]{7}-" + SLUG,
+        sel("a", "font-semibold leading-tight text-linkColor"),
+        (sel("div", "flex flex-col justify-start gap-x-2 gap-y-2 md:flex-row"),),
+        parent=sel("div", "flex flex-col items-start gap-y-1"), trailing_slash=False),
+    "https://www.iamexpat.nl/career/jobs-netherlands": Profile(
+        "iamexpat", "", r"/career/jobs-netherlands/" + SLUG + r"/" + SLUG + r"/[A-Za-z0-9]{22}",
+        sel("a", "JobBoardItemCard_cardWrapper__zmd_i"),
+        (sel("div", "relative flex flex-col gap-[18px]"), sel("div", "flex flex-col gap-6 w-full")),
+        title_node=sel("span", "title-7 line-clamp-3 break-words"), trailing_slash=False),
+    "https://designbetter.com/jobs": Profile(
+        "designbetter-jobs", "", r"/jobs/[a-z0-9]{25}",
+        sel("a", "fg-board-link"), (sel("ol", "fg-board"), sel("div", "fg-board-row")),
+        parent=sel("h3", "fg-board-title"), trailing_slash=False),
+    "https://www.karriere.at/jobs": Profile(
+        "karriere-at", "", r"/jobs/[0-9]{1,12}",
+        sel("a", "m-jobsListItem__titleLink"), (sel("div", "m-jobsListItem__dataContainer"),),
+        parent=sel("h2", "m-jobsListItem__title"), trailing_slash=False),
+    "https://www.ifyoucouldjobs.com/": Profile(
+        "ifyoucouldjobs", "", r"/jobs/[0-9]{1,12}",
+        sel("a", "job-link"), (sel("article", "job-item"),),
+        title_node=sel("h2", "heading-2"), trailing_slash=False),
+    "https://www.youngcapital.nl/thuiswerk-vacatures": Profile(
+        "youngcapital-thuiswerk", "", r"/vacatures/[0-9]{1,12}-" + SLUG,
+        sel("a", "card__body job-opening__item"),
+        (sel("div", "job-opening-grouping-extended"), sel("div", "card--job-opening")),
+        title_node=sel("h3"), trailing_slash=False),
+    "https://remotehunt.app/jobs": Profile(
+        "remotehunt", "", r"/job/" + SLUG + r"-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}",
+        sel("a", "flex w-full flex-col rounded-xl border border-line"),
+        (sel("main"), sel("ul", "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3")),
+        title_node=sel("span", "font-display text-base font-bold leading-snug text-ink"),
+        trailing_slash=False),
     "https://encelyte.com/careers": Profile(
         "company-encelyte", "Encelyte", CAREER,
         sel("a", "group flex w-full scroll-mt-28 items-center justify-between"),
