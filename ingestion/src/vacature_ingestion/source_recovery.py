@@ -33,6 +33,14 @@ OFFICIAL_BROWSER_HINTS = {
         "https://onthegosystems.com/jobs/",
         "https://onthegosystems.com/jobs/",
         "rendered_official_listing_review"),
+    "company-sitecare": (
+        "https://sitecare.com/careers/",
+        "https://sitecare.com/careers/",
+        "rendered_official_listing_review"),
+    "company-brainstorm-force": (
+        "https://brainstormforce.com/join/",
+        "https://brainstormforce.com/join/",
+        "rendered_official_listing_review"),
 }
 
 DENIALS = frozenset({
