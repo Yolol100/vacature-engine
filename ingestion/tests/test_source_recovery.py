@@ -125,6 +125,35 @@ class SourceRecoveryTests(unittest.TestCase):
                          OFFICIAL_BROWSER_HINTS[sid][1])
         self.assertNotIn("public_url", rows["greenhouse"]["controller_recovery"])
 
+    def test_rendered_board_hint_preserves_scope_and_denials(self):
+        sid = "four-day-week"
+        url = "https://4dayweek.io/jobs"
+        row = {"source_id": sid, "source_name": "4dayweek",
+               "source_type": "job_board", "status": "active",
+               "access_mode": "public_web+account_optional", "base_url": url}
+        rep, rows = ledger([row], {sid: ("page_only", "page_has_no_proven_job_listing")})
+        a = rows[sid]["controller_recovery"]
+        self.assertEqual(a["public_url"], url)
+        self.assertEqual(a["scope"], "rendered_public_board_verify_individual_role")
+        self.assertEqual(rows[sid]["status"], "unavailable")
+        self.assertFalse(a["automatic_fetch"])
+        self.assertTrue(a["verify_exact_employer"])
+        self.assertTrue(a["verify_original_publication"])
+        self.assertEqual(a["network_requests"], 0)
+        self.assertEqual(a["coverage_effect"], "none")
+        self.assertEqual(rep["verified_count"], 0)
+        for reason in ("http_403", "http_429", "robots_disallow",
+                       "connector_egress_dns_changed"):
+            _, rows = ledger([row], {sid: ("blocked", reason)})
+            self.assertNotIn("public_url", rows[sid]["controller_recovery"])
+        for wrong in (dict(row, base_url=url+"/"),
+                      dict(row, source_type="employer_direct"),
+                      dict(row, access_mode="public_api")):
+            _, rows = ledger([wrong], {sid: ("page_only", "page_has_no_proven_job_listing")})
+            self.assertNotIn("public_url", rows[sid]["controller_recovery"])
+        _, rows = ledger([row], {})
+        self.assertNotIn("public_url", rows[sid]["controller_recovery"])
+
     def test_unmapped_eneba_keeps_ashby_refusal(self):
         provider = {"source_id": "ashby", "source_name": "Ashby", "source_type": "ats",
                     "status": "active", "access_mode": "public_api",

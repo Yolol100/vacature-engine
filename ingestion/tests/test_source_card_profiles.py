@@ -76,6 +76,15 @@ class SourceCardBatchTests(unittest.TestCase):
                                      (task(url),META,dict(STATE,page=2))):
                     self.assertEqual(official_role_cards(t,url,raw,meta,state),[])
 
+    def test_streamed_hidden_cards_are_not_static_listing_evidence(self):
+        url, href, markup = FIXTURES[5]
+        raw = ('<div hidden id="S:0">'+markup.format(url=href,title="Sales Manager")+'</div>').encode()
+        self.assertEqual(official_role_cards(task(url),url,raw,META,STATE),[])
+        out=parse_page(task(url),url,raw,META,STATE)
+        self.assertFalse(out["listing"])
+        self.assertFalse(out["complete"])
+        self.assertEqual(out["candidates"],[])
+
     def test_node_title_ambiguity_and_board_navigation(self):
         url="https://authenticjobs.com/"
         markup=FIXTURES[2][2]
