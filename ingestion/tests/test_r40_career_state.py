@@ -20,7 +20,7 @@ class CareerStateTests(unittest.TestCase):
     def parse(self, raw=None, t=None, url=URL, meta=None, state=None):
         return parse_page(t or task(URL),url,raw if raw is not None else body(URL),
                           meta if meta is not None else META,state if state is not None else STATE)
-    def test_exact_three(self):
+    def test_exact_registered_declarations(self):
         for u in DECLARATIONS:
             with self.subTest(u=u):
                 x=self.parse(body(u),task(u),u)
@@ -29,6 +29,25 @@ class CareerStateTests(unittest.TestCase):
                 self.assertFalse(x["complete"])
                 self.assertFalse(x["official_no_hiring_statement"]["proves_complete_listing"])
                 self.assertEqual(x["records"],0)
+    def test_additional_declarations_are_observations_only(self):
+        for u in ("https://melapress.com/careers/",
+                  "https://www.wpbeaverbuilder.com/jobs/"):
+            with self.subTest(url=u):
+                raw = body(u)
+                x = self.parse(raw, task(u), u)
+                obs = x["official_no_hiring_statement"]
+                self.assertFalse(obs["proves_complete_listing"])
+                self.assertFalse(obs["employer_exclusion"])
+                self.assertFalse(x["listing"])
+                self.assertFalse(x["complete"])
+                self.assertNotIn("official_no_hiring_statement",
+                    self.parse(b'<div hidden>'+raw+b'</div>', task(u), u))
+                self.assertNotIn("official_no_hiring_statement",
+                    self.parse(raw+b'<a href="/careers/wp-dev/">WordPress Developer</a>', task(u), u))
+        u = "https://melapress.com/careers/"
+        self.assertNotIn("official_no_hiring_statement",
+                         self.parse(b"<h2>Current vacancies</h2>", task(u), u))
+
     def test_wrong_source(self):
         t=task(URL);t["source_ids"]=["different-company"]
         self.assertNotIn("official_no_hiring_statement",self.parse(t=t))

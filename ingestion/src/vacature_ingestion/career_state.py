@@ -12,6 +12,11 @@ DECLARATIONS = {
         "we don't have any open positions at this time"),
     "https://webdevstudios.com/careers/": (
         "company-webdevstudios", "no opportunities yet", None),
+    "https://melapress.com/careers/": (
+        "company-melapress", "current vacancies",
+        "we currently have no open vacancies."),
+    "https://www.wpbeaverbuilder.com/jobs/": (
+        "company-beaver-builder", "no open positions at this time.", None),
     "https://www.gravityforms.com/careers/": (
         "company-gravityforms", "not currently hiring.but you can submit for common roles to get on a list.",
         "not currently hiring."),
