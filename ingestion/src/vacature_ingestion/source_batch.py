@@ -33,6 +33,7 @@ from xml.etree import ElementTree as ET
 from .registry_filter import required_registry_ids
 from .career_state import official_no_hiring_statement
 from .source_recovery import annotate_recovery
+from .source_nodesk import nodesk_card_dates, nodesk_role_key
 from .source_contract import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS
 
 RETIRED_SOURCE_IDS = frozenset({"google-jobs", "serpapi", "searxng"})
@@ -614,6 +615,8 @@ def parse_page(task,url,raw,meta,state):
                     items.extend(obj["@graph"][:200])
                 if isinstance(obj,dict) and "JobPosting" in (obj.get("@type") if isinstance(obj.get("@type"),list) else [obj.get("@type")]):
                     records.append(obj)
+        # Exact source card dates remain unverified provider hints; preserve every candidate.
+        card_dates=nodesk_card_dates(task,url,raw)
         for href,label in p.links[:4000]:
             label=textval(label,240)
             if ROLE.search(label) and MATCH.search(label):
@@ -624,7 +627,10 @@ def parse_page(task,url,raw,meta,state):
                     nav={"category","categories","job_category","job-category","tag","tags","search","filter","filters"}
                     if not (nav.intersection(part.casefold() for part in unquote(u.path).split("/"))
                             or any(navigation_query_key(k) for k in query_keys(u.query))):
-                        records.append({"title":label,"url":link})
+                        rec={"title":label,"url":link}
+                        if date_hint:=card_dates.get(nodesk_role_key(link)):
+                            rec["datePosted"]=date_hint
+                        records.append(rec)
         # Only explicitly marked pagination within the same listing path.
         nexts={linkval(n,url) for n in p.next}
         nexts.discard(None)
