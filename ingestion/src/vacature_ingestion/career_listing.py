@@ -27,12 +27,57 @@ class Profile:
     title_node: tuple | None = None
     open_node: tuple | None = None
     trailing_slash: bool = True
+    card_node: tuple | None = None
 
 
 SLUG = r"[a-z0-9][a-z0-9-]{0,239}"
 CAREER = r"/careers/" + SLUG + r"/?"
 JOB = r"/job/" + SLUG + r"/?"
 PROFILES = {
+    "https://encelyte.com/careers": Profile(
+        "company-encelyte", "Encelyte", CAREER,
+        sel("a", "group flex w-full scroll-mt-28 items-center justify-between"),
+        (sel("main"), sel("div", "overflow-hidden divide-y")),
+        title_node=sel("h3", "font-sans font-semibold text-white"), trailing_slash=False),
+    "https://infinum.com/careers/": Profile(
+        "company-infinum", "Infinum",
+        r"/careers/(?!(?:open-job-application|benefits)/?$)" + SLUG + r"/?",
+        sel("a", "job-item__link"),
+        (sel("ul", "block-jobs-filter__jobs-wrapper js-block-jobs-filter-container"),
+         sel("li", "job-item js-block-jobs-filter-job")),
+        title_node=sel("p", "job-item__title")),
+    "https://www.ivlcreatives.com/team/careers": Profile(
+        "company-ivl-creatives", "IVL Creatives", CAREER,
+        sel("a", "job_title_link w-inline-block"),
+        (sel("div", "open_positions_component w-dyn-items"), sel("div", "row w-dyn-item")),
+        title_node=sel("div", "text-size-large-n"), trailing_slash=False),
+    "https://parachutedesign.ca/careers/": Profile(
+        "company-parachute-design", "Parachute Design", CAREER,
+        sel("a", "smart-animation animation--from-bottom-fade"),
+        (sel("section", "career-intro-section"), sel("ul", "accordion-list")),
+        parent=sel("li")),
+    "https://www.sanity.io/careers": Profile(
+        "company-sanity", "Sanity", CAREER,
+        sel("a", "absolute inset-0"),
+        (sel("ul", "flex flex-col md:col-span-8"),
+         sel("li", "group relative border-t border-border-base py-24")),
+        title_node=sel("span", "sr-only"), trailing_slash=False),
+    "https://careers.thatworks.agency/": Profile(
+        "company-thatworks-agency", "That Works", r"/jobs/" + SLUG,
+        sel("a", "group flex items-center justify-between no-underline"),
+        (sel("main"), sel("div", "scroll-mt-24"), sel("aside", "bg-white shadow-panel")),
+        title_node=sel("h3", "font-semibold"), trailing_slash=False),
+    "https://careers.vaimo.com/jobs": Profile(
+        "company-vaimo", "Vaimo", r"/jobs/[0-9]{1,12}-" + SLUG,
+        sel("a", "@sm:line-clamp-2 flex wrap-anywhere"),
+        (sel("div", "jobs-list-container"), sel("ul", "company-links"), sel("li", "w-full")),
+        trailing_slash=False),
+    "https://saytar.net/careers/": Profile(
+        "company-saytar", "Saytar", r"/career/" + SLUG + r"/?",
+        sel("a", "elementor-button elementor-button-link elementor-size-sm"),
+        (sel("div", "e-con-inner"),),
+        title_node=sel("h3", "elementor-heading-title elementor-size-default"),
+        card_node=sel("div", "sx-card card-shadow")),
     # Group board: the team.blue brand is not proof of the legal employer.
     "https://careers.team.blue/": Profile(
         "company-team-blue", "", r"/jobs/[0-9]{1,12}-" + SLUG,
@@ -211,6 +256,89 @@ class _Cards(HTMLParser):
         del self.stack[i:]
 
 
+class _ContainerCards(_Cards):
+    """Bind a sibling title and detail link inside one exact observed card.
+
+    Only a single closed, visible heading and a single closed, exact role
+    anchor can supply evidence. No title inferred from a URL or CTA.
+    """
+    def handle_starttag(self, tag, attrs):
+        a = {}
+        for key, value in attrs:
+            a.setdefault(key, value)
+        cls = set((a.get("class") or "").split())
+        hidden = (tag in HIDDEN or "hidden" in a
+                  or (a.get("aria-hidden") or "").lower() == "true"
+                  or bool(re.search(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)\b",
+                                    a.get("style") or "", re.I))
+                  or bool(self.stack and self.stack[-1][2]))
+        node = (tag, cls, hidden)
+        p = self.profile
+        depth = len(self.stack)
+        c = self.card
+        if not hidden and matches(node, p.card_node):
+            if c is not None:
+                c["invalid"] = True
+            elif all(any(matches(n, a) for n in self.stack) for a in p.ancestors):
+                self.card = {"depth": depth, "urls": [], "title": [],
+                             "title_depth": None, "anchor_depth": None,
+                             "title_closed": 0, "anchor_closed": 0,
+                             "invalid": False}
+        elif c is not None and not hidden:
+            if matches(node, p.title_node):
+                if c["title_depth"] is not None or c["title_closed"]:
+                    c["invalid"] = True
+                else:
+                    c["title_depth"] = depth
+            if tag == "a":
+                url = exact_role_url(a.get("href"), self.base)
+                if not matches(node, p.anchor) or not url:
+                    c["invalid"] = True
+                else:
+                    c["urls"].append(url)
+                    if c["anchor_depth"] is not None or c["anchor_closed"]:
+                        c["invalid"] = True
+                    else:
+                        c["anchor_depth"] = depth
+        if tag not in VOID:
+            self.stack.append(node)
+
+    def handle_data(self, text):
+        c = self.card
+        if c and c["title_depth"] is not None and self.stack and not self.stack[-1][2]:
+            c["title"].append(text)
+
+    def handle_endtag(self, tag):
+        i = next((i for i in range(len(self.stack)-1, -1, -1)
+                  if self.stack[i][0] == tag), None)
+        if i is None:
+            return
+        c = self.card
+        if c:
+            if c["title_depth"] is not None and i <= c["title_depth"]:
+                if i == c["title_depth"] and i == len(self.stack)-1:
+                    c["title_closed"] += 1
+                else:
+                    c["invalid"] = True
+                c["title_depth"] = None
+            if c["anchor_depth"] is not None and i <= c["anchor_depth"]:
+                if i == c["anchor_depth"] and i == len(self.stack)-1:
+                    c["anchor_closed"] += 1
+                else:
+                    c["invalid"] = True
+                c["anchor_depth"] = None
+            if i <= c["depth"]:
+                title = re.sub(r"\s+", " ", "".join(c["title"])).strip()
+                valid = (i == c["depth"] and i == len(self.stack)-1
+                         and not c["invalid"] and len(c["urls"]) == 1
+                         and c["title_closed"] == c["anchor_closed"] == 1
+                         and 3 <= len(title) <= 240)
+                for url in c["urls"]:
+                    self.roles[url].add(title if valid else None)
+                self.card = None
+        del self.stack[i:]
+
+
 def official_role_cards(task, url, raw, meta, state):
     """Existing interface, now shared across reviewed employer and board profiles."""
     p = PROFILES.get(url)
@@ -220,11 +348,13 @@ def official_role_cards(task, url, raw, meta, state):
             or "text/html" not in str(meta.get("content_type", "")).lower()
             or state.get("page") != 1 or state.get("cursor") is not None):
         return []
-    parser = _Cards(url, p)
+    parser = (_ContainerCards if p.card_node else _Cards)(url, p)
     parser.feed(raw.decode("utf-8", "replace"))
     parser.close()
     if parser.card:
-        parser.roles[parser.card["url"]].add(None)
+        unfinished = parser.card["urls"] if p.card_node else [parser.card["url"]]
+        for u in unfinished:
+            parser.roles[u].add(None)
     # A board name is not the employer. Ambiguous duplicates stay unproven.
     return [{"title": next(iter(titles)), "url": u, "company": p.company}
             for u, titles in parser.roles.items()

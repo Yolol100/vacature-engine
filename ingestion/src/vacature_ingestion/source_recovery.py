@@ -9,6 +9,58 @@ from collections import Counter
 # careers links. Shared group boards require exact employer verification.
 # Never use these entries without the matching active Register row.
 OFFICIAL_BROWSER_HINTS = {
+    "company-flowout": (
+        "https://www.flowout.com/careers",
+        "https://www.flowout.com/careers",
+        "official_listing_review_linked_roles"),
+    "company-foursets": (
+        "https://www.foursets.com/careers",
+        "https://www.foursets.com/careers",
+        "shared_careers_page_verify_individual_role"),
+    "company-framer": (
+        "https://www.framer.com/careers/",
+        "https://www.framer.com/careers/",
+        "official_listing_review_linked_roles"),
+    "company-hygraph": (
+        "https://hygraph.recruitee.com/",
+        "https://hygraph.recruitee.com/",
+        "rendered_official_listing_review"),
+    "company-kortingscodeheld": (
+        "https://kortingscodeheld.nl/vacatures/",
+        "https://kortingscodeheld.nl/vacatures/",
+        "shared_careers_page_verify_individual_role"),
+    "company-mmg-studio": (
+        "https://www.mmg.studio/careers",
+        "https://www.mmg.studio/careers",
+        "shared_careers_page_verify_individual_role"),
+    "company-monterail": (
+        "https://www.monterail.com/careers",
+        "https://www.monterail.com/careers",
+        "shared_careers_page_verify_individual_role"),
+    "company-proof-of-work-studio": (
+        "https://proofofwork.studio/jobs",
+        "https://proofofwork.studio/jobs",
+        "shared_careers_page_verify_individual_role"),
+    "company-refokus": (
+        "https://www.refokus.com/careers",
+        "https://www.refokus.com/careers",
+        "shared_careers_page_verify_individual_role"),
+    "company-shopware": (
+        "https://careers.shopware.com/en/",
+        "https://careers.shopware.com/en/",
+        "official_listing_review_linked_roles"),
+    "company-storyblok": (
+        "https://www.storyblok.com/jobs",
+        "https://www.storyblok.com/jobs",
+        "rendered_official_listing_review"),
+    "company-sylius": (
+        "https://sylius.com/company/join/",
+        "https://sylius.com/company/join/",
+        "official_listing_review_linked_roles"),
+    "company-walterions": (
+        "https://walterions.io/career/",
+        "https://walterions.io/career/",
+        "shared_careers_page_verify_individual_role"),
     "company-hostinger": (
         "https://www.hostinger.com/career",
         "https://www.hostinger.com/career",
