@@ -12,6 +12,11 @@ DECLARATIONS = {
         "we don't have any open positions at this time"),
     "https://webdevstudios.com/careers/": (
         "company-webdevstudios", "no opportunities yet", None),
+    "https://melapress.com/careers/": (
+        "company-melapress", "current vacancies",
+        "we currently have no open vacancies."),
+    "https://www.wpbeaverbuilder.com/jobs/": (
+        "company-beaver-builder", "no open positions at this time.", None),
     "https://www.gravityforms.com/careers/": (
         "company-gravityforms", "not currently hiring.but you can submit for common roles to get on a list.",
         "not currently hiring."),
@@ -29,6 +34,7 @@ class StaticHeadingReader(HTMLParser):
         self.stack = []
         self.headings = []
         self.text = []
+        self.melapress_markers = []
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -37,8 +43,14 @@ class StaticHeadingReader(HTMLParser):
                   bool(re.search(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)\b",
                                  str(a.get("style") or ""), re.I)))
         hidden = hidden or bool(self.stack and self.stack[-1][1])
+        classes = set((a.get("class") or "").split())
+        melapress_marker = (tag == "p" and "mls-current-vacancies-not-found" in classes
+                            and any(t == "section" and "wp-block-mls-block-current-vacancies" in cls
+                                    for t, _, _, cls in self.stack))
         if tag not in VOID:
-            self.stack.append((tag, hidden, [] if tag in HEADINGS and not hidden else None))
+            self.stack.append((tag, hidden,
+                               [] if (tag in HEADINGS or melapress_marker) and not hidden else None,
+                               classes))
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
@@ -49,16 +61,19 @@ class StaticHeadingReader(HTMLParser):
         if self.stack and self.stack[-1][1]:
             return
         self.text.append(text.strip())
-        for _, _, pieces in self.stack:
+        for _, _, pieces, _ in self.stack:
             if pieces is not None:
                 pieces.append(text)
 
     def handle_endtag(self, tag):
         for i in range(len(self.stack)-1, -1, -1):
             if self.stack[i][0] == tag:
-                for _, _, pieces in self.stack[i:]:
+                for t, _, pieces, _ in self.stack[i:]:
                     if pieces is not None:
-                        self.headings.append(fold("".join(pieces)))
+                        if t in HEADINGS:
+                            self.headings.append(fold("".join(pieces)))
+                        elif t == "p" and tag == "p" and self.stack[i][0] == "p":
+                            self.melapress_markers.append(fold("".join(pieces)))
                 del self.stack[i:]
                 return
 
@@ -78,6 +93,8 @@ def official_no_hiring_statement(task, url, raw, meta, state, records, next_link
     if heading.replace(". ", ".") not in normalized:
         return None
     if supporting and fold(supporting) not in fold(" ".join(reader.text)):
+        return None
+    if sid == "company-melapress" and reader.melapress_markers != [fold(supporting)]:
         return None
     # Deliberately never promote the generic HTML route to a complete listing.
     return {"source_id":sid, "kind":"official_no_active_hiring_statement",

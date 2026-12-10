@@ -32,6 +32,7 @@ from xml.etree import ElementTree as ET
 
 from .registry_filter import required_registry_ids
 from .career_state import official_no_hiring_statement
+from .career_listing import official_role_cards, exact_role_url
 from .source_recovery import annotate_recovery
 from .source_nodesk import nodesk_card_dates, nodesk_role_key
 from .source_contract import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS
@@ -631,6 +632,15 @@ def parse_page(task,url,raw,meta,state):
                         if date_hint:=card_dates.get(nodesk_role_key(link)):
                             rec["datePosted"]=date_hint
                         records.append(rec)
+        # Recognize real official role cards even when their titles are not
+        # WordPress-related. Candidate filtering stays in candidate().
+        cards=official_role_cards(task,url,raw,meta,state)
+        if cards:
+            existing_role_urls={exact_role_url(linkval(r.get(k),url),url)
+                                for r in records for k in ("url","absolute_url","detail_url","link","jobUrl")}
+            for rec in cards:
+                if rec["url"] not in existing_role_urls:
+                    records.append(rec)
         # Only explicitly marked pagination within the same listing path.
         nexts={linkval(n,url) for n in p.next}
         nexts.discard(None)

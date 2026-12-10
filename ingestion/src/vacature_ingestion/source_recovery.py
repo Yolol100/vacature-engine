@@ -41,6 +41,10 @@ OFFICIAL_BROWSER_HINTS = {
         "https://brainstormforce.com/join/",
         "https://brainstormforce.com/join/",
         "rendered_official_listing_review"),
+    "company-rank-math": (
+        "https://rankmath.com/hiring/",
+        "https://rankmath.com/hiring/",
+        "shared_careers_page_verify_individual_role"),
 }
 
 DENIALS = frozenset({

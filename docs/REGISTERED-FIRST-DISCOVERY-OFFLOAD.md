@@ -38,3 +38,7 @@ A trusted private caller may invoke `registered_scan_with_review(plan, directory
 ### NoDesk listing dates
 
 For the exact active `nodesk-wordpress` listing, recover the visible card's machine-readable date from the same unambiguous role card. Dates are provider hints, not employer publication or proof that a role is open. Retain every original candidate and unchanged coverage. Both observed white cards and indigo archive-style cards use the same exact role/date binding. Colour is not proof of expiry. Missing, invalid or conflicting dates remain unknown; no extra role-page request, permanent blacklist or extra network permission is introduced.
+
+### Official career card evidence
+
+The exact active WPRiders and Pressable careers URLs now recognize their observed visible role-card structures and same-origin role paths, even when titles are outside WordPress. This is listing-content evidence only, not complete pagination or eligibility. Existing WordPress candidate filtering remains in place; no role-page request is added. Hidden, ambiguous and mismatched cards do not supply this evidence. Melapress and Beaver Builder's explicit no-open-position declarations are recorded as provisional observations, never complete coverage or permanent exclusion. Rank Math's shared official hiring page is a controller review hint, not an individual role URL or verified original date. Recheck each observation in subsequent runs.
