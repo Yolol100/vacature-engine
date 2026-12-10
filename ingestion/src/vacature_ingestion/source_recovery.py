@@ -1,0 +1,127 @@
+"""Read-only controller handoff for registered discovery gaps.
+
+These exact public links are routing hints, not a second source register,
+network permission, coverage evidence, or a reason to replay a refusal.
+"""
+from collections import Counter
+
+# Exact source/registered-URL bindings, checked against employer-published
+# careers links. Shared group boards require exact employer verification.
+# Never use these entries without the matching active Register row.
+OFFICIAL_BROWSER_HINTS = {
+    "company-automattic": (
+        "https://automattic.com/work-with-us/jobs/",
+        "https://automattic.com/work-with-us/jobs/",
+        "official_employer_listing"),
+    "company-wp-engine": (
+        "https://wpengine.com/careers/",
+        "https://wpengine.wd1.myworkdayjobs.com/WP_Engine",
+        "official_linked_ats_listing"),
+    "company-wp-media": (
+        "https://wp-media.me/",
+        "https://saasglobal.teamtailor.com/jobs",
+        "shared_group_listing_verify_exact_employer"),
+    "company-yoast": (
+        "https://yoast.com/careers/",
+        "https://yoast.com/jobs/",
+        "official_employer_listing"),
+    "company-wpmu-dev": (
+        "https://wpmudev.com/careers/",
+        "https://wpmudev.com/careers/",
+        "rendered_official_listing_review"),
+    "company-onthegosystems": (
+        "https://onthegosystems.com/jobs/",
+        "https://onthegosystems.com/jobs/",
+        "rendered_official_listing_review"),
+}
+
+DENIALS = frozenset({
+    "http_401", "http_403", "http_429", "robots_disallow",
+    "robots_unavailable_or_denied", "challenge_or_access_denied",
+    "terms_disallow", "provider_refused",
+    "connector_egress_host_not_approved", "connector_egress_dns_changed",
+    "nonpublic_dns", "unsafe_url", "literal_ip",
+})
+PAGE_GAP = "page_has_no_proven_job_listing"
+REDIRECTS = frozenset("http_"+str(code)+"_no_redirect_or_retry"
+                      for code in (301, 302, 303, 307, 308))
+TERMINAL = frozenset({"complete_query", "partial", "blocked",
+                      "unavailable", "page_only"})
+
+
+def annotate_recovery(plan, state, sources):
+    """Annotate existing ledger entries without changing any status or count.
+
+    A pending or refused task is never routed to a different search provider.
+    Only exact active bindings can suggest a published browser URL. Unknown
+    routes need specialist evidence, not guessed tenants.
+    """
+    rows = {row["source_id"]: row for row in plan["sources"]}
+    specs = {t["task_id"]: t for t in plan["tasks"]}
+    tasks = state["tasks"]
+    counts = Counter()
+    def refused(sid):
+        row = rows.get(sid)
+        return bool(row and any(
+            tasks[k]["status"] == "blocked" or
+            tasks[k].get("reason") in DENIALS
+            for k in row["task_ids"]))
+
+    for source in sources:
+        sid = source["source_id"]
+        row = rows[sid]
+        items = [tasks[k] for k in row["task_ids"]]
+        reasons = {s.get("reason") for s in items}
+        reason = source.get("reason")
+        hint = OFFICIAL_BROWSER_HINTS.get(sid)
+        # Every entry is a recommendation, not a performed action.
+        action = {"state": "not_run", "coverage_effect": "none",
+                  "network_requests": 0, "automatic_fetch": False,
+                  "requires_controller_review": True}
+        if reason in {"retired_by_user", "excluded_marketplace"}:
+            action["route"] = "do_not_reactivate"
+        elif (sid == "eneba-ashby-careers" and
+              row.get("base_url") == "https://jobs.ashbyhq.com/eneba" and
+              refused("ashby")):
+            action["route"] = "provider_refused_do_not_retry"
+        elif refused(sid) or reason in DENIALS or source["status"] == "blocked":
+            action["route"] = ("network_policy_review_required"
+                               if reasons & {"connector_egress_dns_changed",
+                                             "connector_egress_host_not_approved"}
+                               else "provider_refused_do_not_retry")
+        elif items and any(s["status"] not in TERMINAL for s in items):
+            action["route"] = "existing_engine_batch_pending"
+        elif source.get("pagination_complete") is True:
+            action["route"] = "content_available_review_candidates"
+        elif source["status"] == "checked_content":
+            action["route"] = "review_saved_content_and_cursors"
+        elif source.get("official_no_hiring_observations"):
+            action["route"] = "review_no_hiring_observation"
+        elif not items:
+            action["route"] = "exact_source_or_tenant_review_required"
+        elif (hint and row.get("status") == "active"
+              and row.get("source_type") == "employer_direct"
+              and row.get("access_mode") == "official_careers"
+              and row.get("base_url") == hint[0]
+              and source["status"] == "unavailable"
+              and (reasons == {PAGE_GAP}
+                   or (sid == "company-wp-engine"
+                       and reasons and reasons <= REDIRECTS)
+                   or (sid == "company-automattic"
+                       and reasons == {"http_404_no_redirect_or_retry"}
+                       and len(row["task_ids"]) == 1
+                       and specs[row["task_ids"][0]]["base_url"] ==
+                       "https://boards-api.greenhouse.io/v1/boards/automatticcareers/jobs"))):
+            action.update(route="chatgpt_browser_review_required",
+                          public_url=hint[1], scope=hint[2],
+                          verify_exact_employer=True,
+                          verify_original_publication=True,
+                          no_redirect_replay=True)
+        elif reason == PAGE_GAP:
+            # No automatic URL extraction from arbitrary markup or error bodies.
+            action["route"] = "manual_listing_evidence_review_required"
+        else:
+            action["route"] = "review_transport_or_source_gap"
+        counts[action["route"]] += 1
+        source["controller_recovery"] = action
+    return dict(counts)

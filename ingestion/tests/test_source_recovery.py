@@ -1,0 +1,123 @@
+"""Offline proof that gap handoff preserves coverage and denial gates."""
+import copy
+import unittest
+
+from vacature_ingestion.source_batch import routes_for, initial_state, report
+from vacature_ingestion.source_recovery import OFFICIAL_BROWSER_HINTS
+
+
+POLICY = {"max_posting_age_days": 14, "target_role_families": "wordpress_ecosystem",
+          "provider_chain": True}
+
+
+def employer(sid, url, mode="official_careers", status="active"):
+    return {"source_id": sid, "source_name": sid, "source_type": "employer_direct",
+            "base_url": url, "access_mode": mode, "status": status}
+
+
+def ledger(rows, outcomes, specs=()):
+    p = routes_for(rows, specs, POLICY)
+    st = initial_state(p)
+    for t in p["tasks"]:
+        for sid in t["source_ids"]:
+            if sid in outcomes:
+                status, reason = outcomes[sid]
+                st["tasks"][t["task_id"]].update(status=status, reason=reason,
+                    attempted_at=st["started_at"], finished_at=st["started_at"])
+    before = copy.deepcopy(st)
+    rep = report(p, st, target=5)
+    assert st == before
+    return rep, {s["source_id"]: s for s in rep["sources"]}
+
+
+class SourceRecoveryTests(unittest.TestCase):
+    def test_known_bindings_are_browser_hints_not_coverage(self):
+        for sid, (registered, target, scope) in OFFICIAL_BROWSER_HINTS.items():
+            with self.subTest(sid=sid):
+                rep, rows = ledger([employer(sid, registered)],
+                                   {sid: ("page_only", "page_has_no_proven_job_listing")})
+                s = rows[sid]
+                self.assertEqual(s["status"], "unavailable")
+                a = s["controller_recovery"]
+                self.assertEqual(a["route"], "chatgpt_browser_review_required")
+                self.assertEqual(a["public_url"], target)
+                self.assertEqual(a["scope"], scope)
+                self.assertFalse(a["automatic_fetch"])
+                self.assertTrue(a["verify_exact_employer"])
+                self.assertEqual(a["network_requests"], 0)
+                self.assertEqual(a["coverage_effect"], "none")
+                self.assertEqual(rep["verified_count"], 0)
+                self.assertEqual(rep["shortlist"], [])
+                self.assertEqual(rep["network_pages"], 0)
+                self.assertEqual(rep["coverage_claim"], "partial")
+
+    def test_refusal_and_network_pin_do_not_produce_browser_url(self):
+        sid = "company-wpmu-dev"
+        for reason in ("http_401", "http_403", "http_429", "robots_disallow",
+                       "robots_unavailable_or_denied", "challenge_or_access_denied",
+                       "connector_egress_dns_changed", "connector_egress_host_not_approved"):
+            with self.subTest(reason=reason):
+                _, rows = ledger([employer(sid, OFFICIAL_BROWSER_HINTS[sid][0])],
+                                 {sid: ("blocked", reason)})
+                a = rows[sid]["controller_recovery"]
+                self.assertIn(a["route"], {"provider_refused_do_not_retry",
+                                          "network_policy_review_required"})
+                self.assertNotIn("public_url", a)
+                self.assertFalse(a["automatic_fetch"])
+
+    def test_unknown_or_changed_binding_is_not_redirected(self):
+        sid = "company-wp-media"
+        for row in (employer(sid, "https://example.org/jobs"),
+                    employer("unknown-employer", "https://wp-media.me/"),
+                    employer(sid, "https://wp-media.me/", mode="public_web")):
+            with self.subTest(row=row):
+                _, rows = ledger([row], {row["source_id"]: ("page_only",
+                                                    "page_has_no_proven_job_listing")})
+                self.assertNotIn("public_url", rows[row["source_id"]]["controller_recovery"])
+
+    def test_pending_retired_and_transport_are_not_replayed(self):
+        sid = "company-wp-engine"
+        row = employer(sid, OFFICIAL_BROWSER_HINTS[sid][0])
+        _, rows = ledger([row], {})
+        self.assertEqual(rows[sid]["controller_recovery"]["route"],
+                         "existing_engine_batch_pending")
+        _, rows = ledger([row], {sid: ("unavailable", "timeout_or_reset")})
+        self.assertNotIn("public_url", rows[sid]["controller_recovery"])
+        _, rows = ledger([row], {sid: ("unavailable", "http_307_no_redirect_or_retry")})
+        self.assertEqual(rows[sid]["controller_recovery"]["public_url"],
+                         "https://wpengine.wd1.myworkdayjobs.com/WP_Engine")
+        _, rows = ledger([dict(row, status="retired"),
+                          employer("other", "https://example.org/jobs")], {})
+        self.assertNotIn(sid, rows)
+
+    def test_automattic_404_uses_independent_exact_official_listing(self):
+        sid = "company-automattic"
+        provider = {"source_id": "greenhouse", "source_name": "Greenhouse",
+                    "source_type": "ats", "status": "active",
+                    "access_mode": "public_api", "base_url": "https://boards.greenhouse.io"}
+        spec = {"source_id": "greenhouse", "adapter": "greenhouse",
+                "account": "automatticcareers", "options": {"registry_source_id": sid}}
+        _, rows = ledger([provider, employer(sid, OFFICIAL_BROWSER_HINTS[sid][0])],
+                         {sid: ("unavailable", "http_404_no_redirect_or_retry")}, [spec])
+        self.assertEqual(rows[sid]["controller_recovery"]["public_url"],
+                         OFFICIAL_BROWSER_HINTS[sid][1])
+        self.assertNotIn("public_url", rows["greenhouse"]["controller_recovery"])
+
+    def test_unmapped_eneba_keeps_ashby_refusal(self):
+        provider = {"source_id": "ashby", "source_name": "Ashby", "source_type": "ats",
+                    "status": "active", "access_mode": "public_api",
+                    "base_url": "https://jobs.ashbyhq.com"}
+        eneba = employer("eneba-ashby-careers", "https://jobs.ashbyhq.com/eneba",
+                         mode="official_ats")
+        spec = {"source_id": "ashby", "adapter": "ashby", "account": "fixture"}
+        _, rows = ledger([provider, eneba], {"ashby": ("blocked", "robots_unavailable_or_denied")}, [spec])
+        a = rows["eneba-ashby-careers"]["controller_recovery"]
+        self.assertEqual(a["route"], "provider_refused_do_not_retry")
+        self.assertNotIn("public_url", a)
+        _, rows = ledger([provider, eneba], {}, [])
+        self.assertEqual(rows["eneba-ashby-careers"]["controller_recovery"]["route"],
+                         "exact_source_or_tenant_review_required")
+
+
+if __name__ == "__main__":
+    unittest.main()

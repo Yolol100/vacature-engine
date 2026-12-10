@@ -21,6 +21,12 @@ The hydrate input is queue (the exact prepare output queue), approved_urls (exac
 
 Metrics for a later real run: registered unique source IDs accounted for, actual listing pagination completeness, exact unique roles before/after history suppression, detail requests and blockers, verified count, provider round evidence, wall time and actual token/cost where available. Do not invent a percentage saved.
 
+## Connector-first recovery for registered source gaps
+
+The registered report exposes a per-source `controller_recovery` recommendation and aggregate `controller_recovery_counts`. These are planning metadata only: no source status, pagination, candidate count, or network evidence is promoted. Finish the existing batches and inspect saved content/cursors first. A refusal (including changed DNS pin) never grants another provider permission to replay the same route. Unmapped ATS sources require exact employer/tenant evidence. The owner must independently check access and reverify the exact employer and original role dates before following a browser hint. A shared group careers site is not an employer identity. No automatic fetch, added API key, Register change, or NovaCloud egress expansion is implied.
+
+Public first-party route evidence: https://automattic.com/work-with-us/jobs/ ; https://wpengine.com/careers (links to its Workday board); https://wp-media.me/ (links to the shared Global SaaS Teamtailor site); https://saasglobal.teamtailor.com/jobs ; https://yoast.com/about-us/ (links to vacancies); https://wpmudev.com/careers/ ; https://onthegosystems.com/jobs/ . These fixed hints require matching active Register IDs and exact registered URLs. They must be rechecked for current ownership/availability; they do not certify live roles or complete coverage.
+
 ## Acceptance
 
 Existing final_review and current_search_policy remain ranking authority. External details are supplemental private evidence, not a bypass of registered ATS source ownership. The specialist validates external roles with the current skill report validator. Registered and external phases are separate from the final review, and user-visible shortlist counts only verified roles.
