@@ -14,7 +14,11 @@ def task(url):
 def body(url):
     h = DECLARATIONS[url][1]
     supporting = DECLARATIONS[url][2] or ""
-    return ("<html><body><h2>"+h+"</h2><p>"+supporting+"</p></body></html>").encode()
+    paragraph = "<p>"+supporting+"</p>"
+    if url == "https://melapress.com/careers/":
+        paragraph = ('<section class="wp-block-mls-block-current-vacancies">'
+                     '<p class="mls-current-vacancies-not-found">'+supporting+'</p></section>')
+    return ("<html><body><h2>"+h+"</h2>"+paragraph+"</body></html>").encode()
 URL = "https://www.elegantthemes.com/careers/"
 class CareerStateTests(unittest.TestCase):
     def parse(self, raw=None, t=None, url=URL, meta=None, state=None):
@@ -47,6 +51,10 @@ class CareerStateTests(unittest.TestCase):
         u = "https://melapress.com/careers/"
         self.assertNotIn("official_no_hiring_statement",
                          self.parse(b"<h2>Current vacancies</h2>", task(u), u))
+        self.assertNotIn("official_no_hiring_statement",
+                         self.parse(b"<h2>Current vacancies</h2><p>We currently have no open vacancies.</p>", task(u), u))
+        self.assertNotIn("official_no_hiring_statement",
+                         self.parse(body(u).replace(b'<p class=', b'<p hidden class='), task(u), u))
 
     def test_wrong_source(self):
         t=task(URL);t["source_ids"]=["different-company"]

@@ -634,11 +634,13 @@ def parse_page(task,url,raw,meta,state):
                         records.append(rec)
         # Recognize real official role cards even when their titles are not
         # WordPress-related. Candidate filtering stays in candidate().
-        existing_role_urls={exact_role_url(linkval(r.get(k),url),url)
-                            for r in records for k in ("url","absolute_url","detail_url","link","jobUrl")}
-        for rec in official_role_cards(task,url,raw,meta,state):
-            if rec["url"] not in existing_role_urls:
-                records.append(rec)
+        cards=official_role_cards(task,url,raw,meta,state)
+        if cards:
+            existing_role_urls={exact_role_url(linkval(r.get(k),url),url)
+                                for r in records for k in ("url","absolute_url","detail_url","link","jobUrl")}
+            for rec in cards:
+                if rec["url"] not in existing_role_urls:
+                    records.append(rec)
         # Only explicitly marked pagination within the same listing path.
         nexts={linkval(n,url) for n in p.next}
         nexts.discard(None)
