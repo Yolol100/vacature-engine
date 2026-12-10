@@ -45,6 +45,44 @@ OFFICIAL_BROWSER_HINTS = {
         "https://rankmath.com/hiring/",
         "https://rankmath.com/hiring/",
         "shared_careers_page_verify_individual_role"),
+    "company-fixmysite": (
+        "https://fixmysite.com/join-the-team/",
+        "https://fixmysite.com/join-the-team/",
+        "shared_careers_page_verify_individual_role"),
+    "company-themeco": (
+        "https://theme.co/careers",
+        "https://theme.co/careers",
+        "shared_careers_page_verify_individual_role"),
+    "company-fixrunner": (
+        "https://apply.fixrunner.org/open-positions/",
+        "https://apply.fixrunner.org/open-positions/",
+        "shared_careers_page_verify_individual_role"),
+    "company-ithemeland": (
+        "https://ithemelandco.com/hiring/",
+        "https://ithemelandco.com/hiring/",
+        "shared_careers_page_verify_individual_role"),
+    "company-wpbay": (
+        "https://wpbay.com/careers/",
+        "https://wpbay.com/careers/",
+        "shared_careers_page_verify_individual_role"),
+    "company-storeapps": (
+        "https://www.storeapps.org/careers/",
+        "https://www.storeapps.org/careers/",
+        "shared_careers_page_verify_individual_role"),
+    "company-superbthemes": (
+        "https://superbthemes.com/careers/",
+        "https://superbthemes.com/careers/",
+        "shared_careers_page_verify_individual_role"),
+    "company-mallard-claret": (
+        "https://mallardandclaret.com/careers/",
+        "https://mallardandclaret.com/careers/",
+        "shared_careers_page_verify_individual_role"),
+}
+
+# A separate board binding: no employer attribution, account action or
+# automatic request. Static HTML must remain unproven if the cards are hidden.
+PUBLIC_BOARD_BROWSER_HINTS = {
+    "four-day-week": ("https://4dayweek.io/jobs", "public_web+account_optional"),
 }
 
 DENIALS = frozenset({
@@ -126,6 +164,23 @@ def annotate_recovery(plan, state, sources):
                        "https://boards-api.greenhouse.io/v1/boards/automatticcareers/jobs"))):
             action.update(route="chatgpt_browser_review_required",
                           public_url=hint[1], scope=hint[2],
+                          verify_exact_employer=True,
+                          verify_original_publication=True,
+                          no_redirect_replay=True)
+        elif (sid in PUBLIC_BOARD_BROWSER_HINTS
+              and row.get("status") == "active"
+              and row.get("source_type") == "job_board"
+              and (row.get("base_url"), row.get("access_mode")) ==
+                  PUBLIC_BOARD_BROWSER_HINTS[sid]
+              and source["status"] == "unavailable"
+              and reasons == {PAGE_GAP}
+              and len(row["task_ids"]) == 1
+              and specs[row["task_ids"][0]]["kind"] == "html"
+              and specs[row["task_ids"][0]]["base_url"] == row["base_url"]
+              and specs[row["task_ids"][0]]["source_ids"] == [sid]):
+            action.update(route="chatgpt_browser_review_required",
+                          public_url=row["base_url"],
+                          scope="rendered_public_board_verify_individual_role",
                           verify_exact_employer=True,
                           verify_original_publication=True,
                           no_redirect_replay=True)
