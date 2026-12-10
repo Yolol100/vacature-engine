@@ -205,6 +205,81 @@ def is_unproven_pagination_route(task):
                 and task.get("base_url") == binding[0])
 
 
+# Browser-only recovery targets from published, source-bound listing routes.
+# The registration, engine task and access mode must all match. A public
+# listing link is not proof of a current open role or complete pagination.
+EXACT_REVIEW_HINTS = {
+    # (source_type, registered_url, access_mode, actual engine task, review_url)
+    "company-godaddy": ("employer_direct", "https://careers.godaddy/", "official_careers",
+                        "https://careers.godaddy/jobs/search", "https://careers.godaddy/jobs/search"),
+    "company-xwp": ("employer_direct", "https://xwp.co/about/careers/", "official_careers",
+                    "https://xwp.co/about/careers/", "https://xwp.co/about/careers/"),
+    "company-xfive": ("employer_direct", "https://www.xfive.co/jobs", "official_careers",
+                      "https://www.xfive.co/jobs", "https://www.xfive.co/jobs"),
+    "company-wpzoom": ("employer_direct", "https://www.wpzoom.com/careers/", "official_careers",
+                       "https://www.wpzoom.com/careers/", "https://www.wpzoom.com/careers/"),
+    "company-codeable": ("employer_direct", "https://codeable.applytojob.com/", "official_careers",
+                         "https://codeable.applytojob.com/", "https://codeable.applytojob.com/"),
+    "company-liquid-web": ("employer_direct", "https://www.liquidweb.com/careers/", "official_careers",
+                           "https://www.liquidweb.com/careers/", "https://www.liquidweb.com/careers/"),
+    "company-caballero": ("employer_direct", "https://www.caballero.lv/career/", "official_careers",
+                          "https://www.caballero.lv/career/", "https://www.caballero.lv/career/"),
+    "smashing-jobs": ("job_board", "https://www.smashingmagazine.com/jobs/", "public_web",
+                      "https://www.smashingmagazine.com/jobs/", "https://www.smashingmagazine.com/jobs/"),
+    "dynamite-jobs": ("job_board", "https://dynamitejobs.com/skill/remote-wordpress-jobs", "public_web",
+                      "https://dynamitejobs.com/skill/remote-wordpress-jobs",
+                      "https://dynamitejobs.com/skill/remote-wordpress-jobs"),
+    "post-status-jobs": ("wordpress_discovery", "https://poststatus.com/jobs/", "public_web",
+                         "https://poststatus.com/jobs/", "https://poststatus.com/jobs/"),
+    "remote-io-europe": ("job_board", "https://remote.io/remote-jobs/europe", "public_web",
+                         "https://remote.io/remote-jobs/europe", "https://remote.io/remote-jobs/europe"),
+    "remote-rocketship": ("job_board", "https://www.remoterocketship.com/", "public_web",
+                          "https://www.remoterocketship.com/", "https://www.remoterocketship.com/"),
+    "justremote": ("job_board", "https://justremote.co/remote-jobs", "public_web",
+                   "https://justremote.co/remote-jobs", "https://justremote.co/remote-jobs-in-netherlands"),
+}
+
+# These are exact registered employers associated with a public ATS tenant.
+# The ATS provider ledger remains not_reached: tenant subsets never prove
+# whole-provider coverage. Reference an existing employer review instead of
+# generating another fetch. Never supply a guessed tenant or replay a refusal.
+REGISTERED_TENANT_REVIEW = {
+    "recruitee": ("https://recruitee.com/", "public_api+auth_uncertain", (
+        ("company-hygraph", "https://hygraph.recruitee.com/", "https://hygraph.recruitee.com/"),
+        ("company-xfive", "https://www.xfive.co/jobs", "https://www.xfive.co/jobs"),
+    )),
+    "jazzhr": ("https://www.jazzhr.com/", "official_ats", (
+        ("company-codeable", "https://codeable.applytojob.com/", "https://codeable.applytojob.com/"),
+    )),
+    "jobvite": ("https://jobs.jobvite.com/", "official_ats", (
+        ("company-liquid-web", "https://www.liquidweb.com/careers/", "https://www.liquidweb.com/careers/"),
+    )),
+    "rippling-ats": ("https://ats.rippling.com/", "official_ats", (
+        ("company-domaine", "https://ats.rippling.com/domaine-careers/jobs",
+         "https://ats.rippling.com/domaine-careers/jobs"),
+    )),
+}
+
+
+def exact_html_task(row, specs, url):
+    ids = row.get("task_ids", [])
+    if len(ids) != 1:
+        return False
+    task = specs[ids[0]]
+    return (task.get("kind") == "html" and task.get("scope") == "bounded_discovery"
+            and task.get("source_ids") == [row["source_id"]]
+            and task.get("params") == {} and task.get("base_url") == url)
+
+
+def exact_review_hint(row, specs):
+    hint = EXACT_REVIEW_HINTS.get(row["source_id"])
+    if (hint and row.get("status") == "active"
+            and (row.get("source_type"), row.get("base_url"), row.get("access_mode")) == hint[:3]
+            and exact_html_task(row, specs, hint[3])):
+        return hint[4]
+    return None
+
+
 DENIALS = frozenset({
     "http_401", "http_403", "http_429", "robots_disallow",
     "robots_unavailable_or_denied", "challenge_or_access_denied",
@@ -269,6 +344,14 @@ def annotate_recovery(plan, state, sources):
             action["route"] = "review_no_hiring_observation"
         elif not items:
             action["route"] = "exact_source_or_tenant_review_required"
+        elif (source["status"] == "unavailable" and reasons == {PAGE_GAP}
+              and exact_review_hint(row, specs)):
+            action.update(route="chatgpt_browser_review_required",
+                          public_url=exact_review_hint(row, specs),
+                          scope="exact_registered_listing_review",
+                          verify_exact_employer=True,
+                          verify_original_publication=True,
+                          no_redirect_replay=True)
         elif (sid in UNPROVEN_PAGINATION_SOURCES
               and row.get("status") == "active"
               and (row.get("base_url"), row.get("source_type")) ==
@@ -331,6 +414,59 @@ def annotate_recovery(plan, state, sources):
             action["route"] = "manual_listing_evidence_review_required"
         else:
             action["route"] = "review_transport_or_source_gap"
-        counts[action["route"]] += 1
+        # A targeted public search supplement is not a replacement for the
+        # original cursor/listing. It requires the same controller verification.
+        if (sid == "reed-uk" and action["route"] == "chatgpt_browser_review_required"
+                and action.get("scope") == "unproven_pagination_review_preserved_cursor"):
+            action["review_search_url"] = "https://www.reed.co.uk/jobs/wordpress-jobs"
         source["controller_recovery"] = action
+
+    # Second pass uses the completed employer recovery annotations, independent
+    # of Register order. No new requests, candidates, statuses or source rows.
+    by_id = {source["source_id"]: source for source in sources}
+    for sid, (registered, mode, bindings) in REGISTERED_TENANT_REVIEW.items():
+        row, source = rows.get(sid), by_id.get(sid)
+        if not row or not source:
+            continue
+        action = source["controller_recovery"]
+        if (row.get("status") != "active" or row.get("source_type") != "ats"
+                or (row.get("base_url"), row.get("access_mode")) != (registered, mode)
+                or row["task_ids"] or source["status"] != "not_reached"
+                or action["route"] != "exact_source_or_tenant_review_required"):
+            continue
+        related = []
+        for employer_id, employer_url, task_url in bindings:
+            employer, evidence = rows.get(employer_id), by_id.get(employer_id)
+            if (not employer or not evidence or employer.get("status") != "active"
+                    or employer.get("source_type") != "employer_direct"
+                    or employer.get("access_mode") != "official_careers"
+                    or employer.get("base_url") != employer_url
+                    or not exact_html_task(employer, specs, task_url)
+                    or refused(employer_id)):
+                continue
+            review = evidence["controller_recovery"]["route"]
+            if review not in {"chatgpt_browser_review_required", "review_saved_content_and_cursors",
+                              "content_available_review_candidates", "review_no_hiring_observation"}:
+                continue
+            related.append({"source_id": employer_id, "reuse_route": review})
+        if related:
+            action.update(route="review_registered_tenant_evidence",
+                          related_sources=related, reuse_existing_review=True,
+                          provider_coverage_complete=False,
+                          verify_exact_employer=True, verify_original_publication=True,
+                          no_redirect_replay=True)
+
+    # Browser queue metadata is explicitly advisory; every source remains in
+    # the ledger. No priority-based early stopping or automatic fetching.
+    for source in sources:
+        action = source["controller_recovery"]
+        if action["route"] == "chatgpt_browser_review_required":
+            row = rows[source["source_id"]]
+            action["review_key"] = source["source_id"]
+            action["review_priority"] = (
+                "targeted_wordpress" if source["source_id"] in {
+                    "reed-uk", "dynamite-jobs", "post-status-jobs"}
+                else "registered_employer" if row.get("source_type") == "employer_direct"
+                else "registered_public_listing")
+        counts[action["route"]] += 1
     return dict(counts)
