@@ -46,6 +46,8 @@ _DEPLOY_ENDPOINTS = {
         "https://jobs.wordpress.net/job_category/support/feed/",
     ("wordpressjobs", "plugin-development"):
         "https://jobs.wordpress.net/job_category/plugin-development/feed/",
+    ("wordpressjobs", "performance"):
+        "https://jobs.wordpress.net/job_category/performance/feed/",
     ("weworkremotely", "programming"):
         "https://weworkremotely.com/categories/remote-programming-jobs.rss",
     ("weworkremotely", "design"):
@@ -290,9 +292,9 @@ class SourceSpecTests(unittest.TestCase):
     def test_official_wordpress_jobs_rss_only_through_register_owned_source(self):
         specs = _load("source-specs.deploy.json")
         feeds = [s for s in specs if s.get("adapter") == "wordpressjobs"]
-        self.assertEqual(len(feeds), 5)
+        self.assertEqual(len(feeds), 6)
         self.assertEqual({s["account"] for s in feeds},
-                         {"development", "design", "general", "support", "plugin-development"})
+                         {"development", "design", "general", "support", "plugin-development", "performance"})
         self.assertTrue(all(s["source_id"] == "wordpress-jobs" for s in feeds))
         self.assertTrue(all(s["source_type"] == "wordpress_discovery" for s in feeds))
         self.assertTrue(all(s["endpoint"] ==

@@ -85,5 +85,58 @@ class WordPressJobsAdapterTests(unittest.TestCase):
         self.assertEqual(select_free_specs(raw, t, cfg, limit=5), [])
 
 
+    def test_all_pinned_deploy_wordpress_categories_use_exact_rss(self):
+        import json
+        from pathlib import Path
+
+        manifest = Path(__file__).resolve().parents[1] / "source-specs.deploy.json"
+        feeds = [r for r in json.loads(manifest.read_text(encoding="utf-8"))
+                 if r["adapter"] == "wordpressjobs"]
+        self.assertEqual({r["account"] for r in feeds},
+                         {"development", "design", "general", "support",
+                          "plugin-development", "performance"})
+        adapter = WordPressJobsAdapter()
+        for feed in feeds:
+            with self.subTest(account=feed["account"]):
+                client = Mock()
+                client.get_text.return_value = "<rss><channel/></rss>"
+                self.assertEqual(adapter.fetch(client, self.spec(
+                    feed["account"], feed["endpoint"])), [])
+                client.get_text.assert_called_once_with(
+                    feed["endpoint"],
+                    headers={"Accept": "application/rss+xml,application/xml,text/xml;q=0.9"})
+                self.assertFalse(adapter.complete_snapshot)
+        client = Mock()
+        with self.assertRaises(ValueError):
+            adapter.fetch(client, self.spec("writing"))
+        with self.assertRaises(ValueError):
+            adapter.fetch(client, self.spec(
+                "performance", "https://jobs.wordpress.net/job_category/design/feed/"))
+        client.get_text.assert_not_called()
+
+    def test_performance_route_is_register_gated(self):
+        from vacature_ingestion.source_batch import routes_for
+
+        row = {"source_id": "wordpress-jobs", "source_name": "WordPress Jobs",
+               "source_type": "job_board", "base_url": "https://jobs.wordpress.net/",
+               "access_mode": "public_web", "status": "active"}
+        other = {"source_id": "fixture-employer", "source_name": "Fixture",
+                 "source_type": "employer_direct", "base_url": "https://example.org/careers",
+                 "access_mode": "official_careers", "status": "active"}
+        spec = {"source_id": "wordpress-jobs", "source_type": "wordpress_discovery",
+                "adapter": "wordpressjobs", "account": "performance",
+                "endpoint": "https://jobs.wordpress.net/job_category/performance/feed/",
+                "options": {"discovery_only": True}}
+        policy = {"max_posting_age_days": 14, "target_role_families": "wordpress_ecosystem",
+                  "provider_chain": True}
+        plan = routes_for([row, other], [spec], policy)
+        feeds = [t for t in plan["tasks"] if t["base_url"] == spec["endpoint"]]
+        self.assertEqual(len(feeds), 1)
+        self.assertEqual(feeds[0]["kind"], "rss")
+        self.assertEqual(feeds[0]["source_ids"], ["wordpress-jobs"])
+        row["status"] = "retired"
+        plan = routes_for([row, other], [spec], policy)
+        self.assertFalse(any(t["base_url"] == spec["endpoint"] for t in plan["tasks"]))
+
 if __name__ == "__main__":
     unittest.main()
