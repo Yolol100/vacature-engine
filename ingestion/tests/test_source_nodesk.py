@@ -38,6 +38,29 @@ class NoDeskDateTests(unittest.TestCase):
         self.assertTrue(all(c["verification_status"]=="discovery_only" for c in candidates.values()))
         self.assertFalse(out["complete"])
 
+    def test_archived_style_cards_keep_exact_dates_without_claiming_expiry(self):
+        normal = card("new", "2026-12-08T08:00:00")
+        archived = card("older", "2021-03-04T15:44:32").replace(
+            "b--indigo-050 bg-white", "b--indigo-100 bg-indigo-050")
+        unrelated = card("unrelated", "2026-12-09T08:00:00").replace(
+            "b--indigo-050 bg-white", "bg-indigo-050")
+        raw = page(normal, archived, unrelated)
+        dates = nodesk_card_dates(TASK, LISTING, raw)
+        self.assertEqual(dates, {URL+"new/": "2026-12-08T08:00:00",
+                                 URL+"older/": "2021-03-04T15:44:32"})
+        out = parse_page(TASK, LISTING, raw, {"status": 200},
+                         {"page_keys": [], "cursor": None})
+        candidates = {c["url"]: c for c in out["candidates"]}
+        self.assertEqual(len(candidates), 3)
+        self.assertEqual(candidates[URL+"older/"]["provider_date"],
+                         "2021-03-04T15:44:32")
+        self.assertEqual(candidates[URL+"unrelated/"]["provider_date"], "")
+        self.assertTrue(all(c["verification_status"] == "discovery_only"
+                            for c in candidates.values()))
+        duplicate = card("older", "2026-12-09T08:00:00")
+        self.assertNotIn(URL+"older/", nodesk_card_dates(
+            TASK, LISTING, page(archived, duplicate)))
+
     def test_conflicts_missing_and_nested_cards_do_not_transfer_dates(self):
         raw=page(card("same","2025-09-30T08:00:00"),card("same","2026-12-08T08:00:00"),
                  card("invalid","2026-02-31T08:00:00"),

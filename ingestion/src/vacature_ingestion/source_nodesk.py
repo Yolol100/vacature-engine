@@ -28,7 +28,8 @@ class _Cards(HTMLParser):
         if (self.card is None and tag == "li" and self.stack
                 and self.stack[-1][0] == "ul"
                 and {"list", "mv0", "pl0"} <= self.stack[-1][1]
-                and {"dt-s", "dt-ns", "bg-white", "pa3", "w-100"} <= cls):
+                and {"dt-s", "dt-ns", "pa3", "w-100"} <= cls
+                and ("bg-white" in cls or {"bg-indigo-050", "b--indigo-100"} <= cls)):
             self.card = {"depth": len(self.stack), "urls": [], "dates": []}
         c = self.card
         if c and not any(t == "li" for t, _ in self.stack[c["depth"]+1:]):

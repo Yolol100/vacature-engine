@@ -37,4 +37,4 @@ A trusted private caller may invoke `registered_scan_with_review(plan, directory
 
 ### NoDesk listing dates
 
-For the exact active `nodesk-wordpress` listing, recover the visible card's machine-readable date from the same unambiguous role card. Dates are provider hints, not employer publication or proof that a role is open. Retain every original candidate and unchanged coverage. Missing, invalid or conflicting dates remain unknown; no extra role-page request, permanent blacklist or extra network permission is introduced.
+For the exact active `nodesk-wordpress` listing, recover the visible card's machine-readable date from the same unambiguous role card. Dates are provider hints, not employer publication or proof that a role is open. Retain every original candidate and unchanged coverage. Both observed white cards and indigo archive-style cards use the same exact role/date binding. Colour is not proof of expiry. Missing, invalid or conflicting dates remain unknown; no extra role-page request, permanent blacklist or extra network permission is introduced.
