@@ -2,7 +2,7 @@
 import unittest
 from vacature_ingestion.career_listing import PROFILES, official_role_cards
 from vacature_ingestion.career_state import official_no_hiring_statement
-from vacature_ingestion.source_batch import parse_page, routes_for
+from vacature_ingestion.source_batch import initial_state, parse_page, report, routes_for
 
 META = {"status": 200, "content_type": "text/html"}
 STATE = {"page": 1, "cursor": None, "page_keys": []}
@@ -68,10 +68,19 @@ class AllSourcesShapeTests(unittest.TestCase):
                  "access_mode":"public_web", "base_url":url, "status":"active"}
                 for sid, url in raw.items()]
         plan = routes_for(rows, [], {"max_posting_age_days": 14,
-                                    "target_role_families": "wordpress_ecosystem"})
+                                    "target_role_families": "wordpress_ecosystem", "provider_chain": True})
         findings = {row["source_id"]: row for row in plan["sources"]}
         self.assertEqual(set(findings), set(raw))
         self.assertEqual([row["source_ids"] for row in plan["tasks"]], [["control"]])
         for sid in tuple(raw)[:3]:
             self.assertEqual(findings[sid]["reason"], "provider_terms_no_automated_collection")
         self.assertEqual(findings["remote-com"]["reason"], "provider_catalog_closed")
+        result = report(plan, initial_state(plan))
+        for row in result["sources"]:
+            if row["source_id"] == "control":
+                continue
+            self.assertEqual(row["status"], "not_reached")
+            recovery = row["controller_recovery"]
+            self.assertEqual(recovery["route"], "do_not_reactivate")
+            self.assertFalse(recovery["automatic_fetch"])
+            self.assertNotIn("public_url", recovery)
