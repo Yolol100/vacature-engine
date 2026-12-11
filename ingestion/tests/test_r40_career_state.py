@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from vacature_ingestion.source_batch import parse_page, run_batch, report, routes_for
-from vacature_ingestion.career_state import DECLARATIONS
+from vacature_ingestion.career_state import DECLARATIONS, HYGRAPH_CAREERS
 
 META = {"status":200,"content_type":"text/html; charset=utf-8"}
 STATE = {"page":1,"cursor":None,"page_keys":[]}
@@ -18,6 +18,9 @@ def body(url):
     if url == "https://melapress.com/careers/":
         paragraph = ('<section class="wp-block-mls-block-current-vacancies">'
                      '<p class="mls-current-vacancies-not-found">'+supporting+'</p></section>')
+    if url == HYGRAPH_CAREERS:
+        return ('<div data-scroll-point="section-jobs-c88dea0d"><h3>'+h+'</h3>'
+                '<div class="sc-745l0q-0 other">'+supporting+'</div></div>').encode()
     return ("<html><body><h2>"+h+"</h2>"+paragraph+"</body></html>").encode()
 URL = "https://www.elegantthemes.com/careers/"
 class CareerStateTests(unittest.TestCase):
@@ -55,6 +58,20 @@ class CareerStateTests(unittest.TestCase):
                          self.parse(b"<h2>Current vacancies</h2><p>We currently have no open vacancies.</p>", task(u), u))
         self.assertNotIn("official_no_hiring_statement",
                          self.parse(body(u).replace(b'<p class=', b'<p hidden class='), task(u), u))
+
+    def test_hygraph_only_observes_visible_jobs_section(self):
+        u=HYGRAPH_CAREERS
+        raw=body(u)
+        cases=[raw.replace(b'data-scroll-point=',b'class='),
+               raw.replace(b'sc-745l0q-0',b'talent-pool'),
+               raw.replace(b'<div class=',b'<div hidden class='),
+               raw.replace(b'open positions.',b'open positions. Browse our jobs'),
+               raw+raw,
+               raw[:-6]+b'<a href="/o/engineer">Engineer</a></div>',
+               raw+b'<script type="application/ld+json">{"@type":"JobPosting","title":"Engineer"}</script>']
+        for case in cases:
+            with self.subTest(case=case):
+                self.assertNotIn("official_no_hiring_statement",self.parse(case,task(u),u))
 
     def test_wrong_source(self):
         t=task(URL);t["source_ids"]=["different-company"]

@@ -6,7 +6,13 @@ authority to exclude an employer. Do not use cached declarations in new runs.
 import re
 from html.parser import HTMLParser
 
+HYGRAPH_CAREERS = "https://hygraph.recruitee.com/"
+HYGRAPH_JOBS_SECTION = "section-jobs-c88dea0d"
+HYGRAPH_EMPTY_CLASS = "sc-745l0q-0"
+
 DECLARATIONS = {
+    HYGRAPH_CAREERS: (
+        "company-hygraph", "job openings", "currently we don't have any open positions."),
     "https://poststatus.com/jobs/": (
         "post-status-jobs", "open wordpress vacancies", "there are currently no vacancies."),
     "https://www.wpzoom.com/careers/": (
@@ -59,12 +65,15 @@ def fold(text):
     return re.sub(r"\s+", " ", text).strip().casefold().replace("’", "'")
 
 class StaticHeadingReader(HTMLParser):
-    def __init__(self):
+    def __init__(self, *, read_hygraph=False):
         super().__init__(convert_charrefs=True)
         self.stack = []
         self.headings = []
         self.text = []
         self.melapress_markers = []
+        self.read_hygraph = read_hygraph
+        self.hygraph_markers = []
+        self.hygraph_active_link = False
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -76,11 +85,20 @@ class StaticHeadingReader(HTMLParser):
         classes = set((a.get("class") or "").split())
         melapress_marker = (tag == "p" and "mls-current-vacancies-not-found" in classes
                             and any(t == "section" and "wp-block-mls-block-current-vacancies" in cls
-                                    for t, _, _, cls in self.stack))
+                                    for t, _, _, cls, _, _ in self.stack))
+        hygraph_section = (self.read_hygraph and tag == "div"
+                           and a.get("data-scroll-point") == HYGRAPH_JOBS_SECTION)
+        hygraph_in_section = self.read_hygraph and any(n[4] for n in self.stack)
+        hygraph_marker = (hygraph_in_section and tag == "div"
+                          and HYGRAPH_EMPTY_CLASS in classes)
+        if (hygraph_in_section and not hidden and tag == "a" and
+                re.match(r"(?:(?:https:)?//hygraph\.recruitee\.com)?/(?:l/[a-z-]+/)?o/[^/?#]+",
+                         a.get("href") or "", re.I)):
+            self.hygraph_active_link = True
         if tag not in VOID:
-            self.stack.append((tag, hidden,
-                               [] if (tag in HEADINGS or melapress_marker) and not hidden else None,
-                               classes))
+            capture = tag in HEADINGS or melapress_marker or hygraph_marker
+            self.stack.append((tag, hidden, [] if capture and not hidden else None,
+                               classes, hygraph_section, hygraph_marker))
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
@@ -91,19 +109,21 @@ class StaticHeadingReader(HTMLParser):
         if self.stack and self.stack[-1][1]:
             return
         self.text.append(text.strip())
-        for _, _, pieces, _ in self.stack:
+        for _, _, pieces, _, _, _ in self.stack:
             if pieces is not None:
                 pieces.append(text)
 
     def handle_endtag(self, tag):
         for i in range(len(self.stack)-1, -1, -1):
             if self.stack[i][0] == tag:
-                for t, _, pieces, _ in self.stack[i:]:
+                for j, (t, _, pieces, _, _, hygraph_marker) in enumerate(self.stack[i:], i):
                     if pieces is not None:
                         if t in HEADINGS:
                             self.headings.append(fold("".join(pieces)))
-                        elif t == "p" and tag == "p" and self.stack[i][0] == "p":
+                        elif t == "p" and tag == "p":
                             self.melapress_markers.append(fold("".join(pieces)))
+                        elif j == i and hygraph_marker:
+                            self.hygraph_markers.append(fold("".join(pieces)))
                 del self.stack[i:]
                 return
 
@@ -116,7 +136,7 @@ def official_no_hiring_statement(task, url, raw, meta, state, records, next_link
             or state.get("page") != 1 or state.get("cursor") is not None
             or records or next_links):
         return None
-    reader = StaticHeadingReader()
+    reader = StaticHeadingReader(read_hygraph=url == HYGRAPH_CAREERS)
     reader.feed(raw.decode("utf-8", "replace"))
     sid, heading, supporting = spec
     normalized = [h.replace(". ", ".") for h in reader.headings]
@@ -125,6 +145,9 @@ def official_no_hiring_statement(task, url, raw, meta, state, records, next_link
     if supporting and fold(supporting) not in fold(" ".join(reader.text)):
         return None
     if sid == "company-melapress" and reader.melapress_markers != [fold(supporting)]:
+        return None
+    if url == HYGRAPH_CAREERS and (
+            reader.hygraph_active_link or reader.hygraph_markers != [fold(supporting)]):
         return None
     # Deliberately never promote the generic HTML route to a complete listing.
     return {"source_id":sid, "kind":"official_no_active_hiring_statement",
