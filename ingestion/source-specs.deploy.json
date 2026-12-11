@@ -835,5 +835,31 @@
       "query": "webflow",
       "discovery_only": true
     }
+  },
+  {
+    "source_id": "greenhouse",
+    "source_type": "ats",
+    "adapter": "greenhouse",
+    "account": "wikimedia",
+    "employer": "Wikimedia Foundation",
+    "listing_language": "en",
+    "max_jobs": 20000,
+    "options": {
+      "registry_source_id": "company-wikimedia-foundation",
+      "original_date_detail_limit": 8
+    }
+  },
+  {
+    "source_id": "lever",
+    "source_type": "ats",
+    "adapter": "lever",
+    "account": "brafton",
+    "employer": "Brafton",
+    "listing_language": "en",
+    "max_jobs": 100,
+    "options": {
+      "registry_source_id": "company-brafton",
+      "page_size": 100
+    }
   }
 ]
