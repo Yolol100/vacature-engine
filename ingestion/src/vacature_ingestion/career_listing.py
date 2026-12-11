@@ -29,12 +29,28 @@ class Profile:
     trailing_slash: bool = True
     card_node: tuple | None = None
     role_origin: str | None = None
+    redundant_anchor: tuple | None = None
 
 
 SLUG = r"[a-z0-9][a-z0-9-]{0,239}"
 CAREER = r"/careers/" + SLUG + r"/?"
 JOB = r"/job/" + SLUG + r"/?"
 PROFILES = {
+    "https://wp-media.me/": Profile(
+        "company-wp-media", "WP Media", r"/jobs/[0-9]{1,12}-" + SLUG,
+        sel("a", "job-item"), (sel("section", "main-section section-gray-light section-with-shadow"),),
+        title_node=sel("h3", "job-title"), trailing_slash=False,
+        role_origin="https://saasglobal.teamtailor.com"),
+    "https://www.mmg.studio/careers": Profile(
+        "company-mmg-studio", "MMG Studio", CAREER,
+        sel("a", "button is-link w-inline-block"), (sel("div", "careers-cms_list w-dyn-items"),),
+        title_node=sel("h3", "heading-style-h5"), card_node=sel("div", "careers-card_wrapper"),
+        trailing_slash=False, redundant_anchor=sel("a", "absolute-link w-inline-block")),
+    "https://www.monterail.com/careers": Profile(
+        "company-monterail", "Monterail", CAREER,
+        sel("a", "button button--primary button--white"), (),
+        title_node=sel("h3", "font-dr text-24"), trailing_slash=False,
+        card_node=sel("div", "flex flex-col items-start gap-24 border-b border-gray-700 py-32")),
     "https://sitecare.com/careers/": Profile(
         "company-sitecare", "SiteCare", r"/apply/[A-Za-z0-9]{10}/[A-Za-z0-9][A-Za-z0-9-]{0,180}",
         sel("a", "wp-block-button__link wp-element-button"), (sel("div", "sitecare-careers"),),
@@ -423,7 +439,7 @@ class _ContainerCards(_Cards):
                 self.card = {"depth": depth, "urls": [], "title": [],
                              "title_depth": None, "anchor_depth": None,
                              "title_closed": 0, "anchor_closed": 0,
-                             "invalid": False}
+                             "redundant_seen": False, "invalid": False}
         elif c is not None and not hidden:
             if matches(node, p.title_node):
                 if c["title_depth"] is not None or c["title_closed"]:
@@ -432,7 +448,14 @@ class _ContainerCards(_Cards):
                     c["title_depth"] = depth
             if tag == "a":
                 url = exact_role_url(a.get("href"), self.base)
-                if not matches(node, p.anchor) or not url:
+                if p.redundant_anchor and matches(node, p.redundant_anchor):
+                    # A single reviewed redundant link may only repeat the exact
+                    # primary target. It contributes no additional record.
+                    if (not url or c["urls"] != [url] or c["anchor_closed"] != 1
+                            or c["redundant_seen"]):
+                        c["invalid"] = True
+                    c["redundant_seen"] = True
+                elif not matches(node, p.anchor) or not url:
                     c["invalid"] = True
                 else:
                     c["urls"].append(url)
