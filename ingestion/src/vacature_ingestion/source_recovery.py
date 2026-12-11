@@ -369,7 +369,8 @@ def annotate_recovery(plan, state, sources):
         action = {"state": "not_run", "coverage_effect": "none",
                   "network_requests": 0, "automatic_fetch": False,
                   "requires_controller_review": True}
-        if reason in {"retired_by_user", "excluded_marketplace"}:
+        if reason in {"retired_by_user", "excluded_marketplace",
+                      "provider_terms_no_automated_collection", "provider_catalog_closed"}:
             action["route"] = "do_not_reactivate"
         elif (sid == "eneba-ashby-careers" and
               row.get("base_url") == "https://jobs.ashbyhq.com/eneba" and
