@@ -573,6 +573,14 @@ _INLINE = {
         sel("div","elementor-loop-container elementor-grid"),
         sel("div","e-loop-item jobs type-jobs status-publish"), section_id="positions",
         title_parent=sel("div","elementor-widget-theme-post-title")),
+    "https://www.storeapps.org/careers/": _InlineProfile(
+        "company-storeapps", "StoreApps", sel("section", "wide"),
+        sel("div", "row"), sel("div", "column one-half"),
+        title_parent=sel("aside")),
+    "https://buddydevelopers.com/career/": _InlineProfile(
+        "company-buddydevelopers", "BuddyDevelopers", sel("section", "section bg-white"),
+        sel("div", "grid grid-cols-1 md:grid-cols-2 gap-6 mb-14 max-w-4xl mx-auto"),
+        sel("div", "card p-8 flex flex-col")),
     "https://theme.co/careers": _InlineProfile(
         "company-themeco", "Themeco", sel("section", "tco-careers-section"),
         sel("ul", "tco-careers-available-positions"), sel("li"),
