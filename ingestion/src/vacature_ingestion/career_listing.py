@@ -568,6 +568,11 @@ _INLINE = {
         "company-wpbay", "WPBay", sel("section","wpbay-careers"), sel("div","wpbay-grid"),
         sel("article","wpbay-role"), count=sel("span","wpbay-count"),
         count_pattern=r"([0-9]{1,3}) positions"),
+    "https://walterions.io/career/": _InlineProfile(
+        "company-walterions", "Walterions", sel("div","elementor-element"),
+        sel("div","elementor-loop-container elementor-grid"),
+        sel("div","e-loop-item jobs type-jobs status-publish"), section_id="positions",
+        title_parent=sel("div","elementor-widget-theme-post-title")),
     "https://superbthemes.com/careers/": _InlineProfile(
         "company-superbthemes", "SuperbThemes", sel("div","superbthemes-careers-page-inner"),
         sel("div","superbthemes-job-wrapper"), sel("div","superbthemes-job"),
@@ -609,10 +614,13 @@ class _InlinePositions(HTMLParser):
                 elif parent[2]=="list" and matches(node,p.card):
                     kind = "card"
                     self.card_count += 1
-                elif tag=="h3" and (parent[2]=="card" and not p.title_parent or
-                        p.title_parent and matches(parent[0],p.title_parent)
-                        and len(self.stack)>=2 and self.stack[-2][2]=="card"):
-                    kind = "title"
+                elif tag=="h3" and "card" in context:
+                    card_index = next(i for i in range(len(self.stack)-1,-1,-1)
+                                      if self.stack[i][2]=="card")
+                    if (not p.title_parent and parent[2]=="card"
+                            or p.title_parent and any(matches(n[0],p.title_parent)
+                                                     for n in self.stack[card_index+1:])):
+                        kind = "title"
                 elif p.count and matches(node,p.count) and "card" not in context:
                     kind = "size"
                 elif p.marker and parent[2]=="section" and matches(node,p.marker):
