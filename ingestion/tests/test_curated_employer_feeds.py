@@ -8,6 +8,9 @@ from vacature_ingestion.source_batch import routes_for
 SPEC = Path(__file__).resolve().parents[1] / "source-specs.deploy.json"
 POLICY = {"max_posting_age_days": 14, "target_role_families": "wordpress_ecosystem", "provider_chain": True}
 CASES = (
+    ("company-storyblok", "Storyblok", "https://www.storyblok.com/jobs",
+     "greenhouse", "https://boards.greenhouse.io/", "https://boards-api.greenhouse.io/v1/boards/storyblok/jobs",
+     {"content": "true"}),
     ("company-wikimedia-foundation", "Wikimedia Foundation", "https://wikimediafoundation.org/jobs/",
      "greenhouse", "https://job-boards.greenhouse.io/", "https://boards-api.greenhouse.io/v1/boards/wikimedia/jobs",
      {"content": "true"}),

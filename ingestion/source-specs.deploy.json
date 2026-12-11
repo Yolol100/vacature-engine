@@ -861,5 +861,18 @@
       "registry_source_id": "company-brafton",
       "page_size": 100
     }
+  },
+  {
+    "source_id": "greenhouse",
+    "source_type": "ats",
+    "adapter": "greenhouse",
+    "account": "storyblok",
+    "employer": "Storyblok",
+    "listing_language": "en",
+    "max_jobs": 20000,
+    "options": {
+      "registry_source_id": "company-storyblok",
+      "original_date_detail_limit": 8
+    }
   }
 ]
