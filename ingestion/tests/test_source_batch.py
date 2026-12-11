@@ -466,6 +466,29 @@ class TenantBatchFollowupTests(unittest.TestCase):
         with self.assertRaises(StopScan):
             parse_page(task,new,b"<p>Access denied</p>",meta,state)
 
+    def test_hostinger_scans_only_proven_numbered_public_pagination(self):
+        plan=plan_for(row("company-hostinger","https://www.hostinger.com/career","employer_direct","official_careers"))
+        task=plan["tasks"][0]; state=initial_state(plan)["tasks"][task["task_id"]]
+        url=task_url(task,state)
+        def card(n, attr=""):
+            style="display:none;" if n>=10 else ""
+            return (f'<div class="careers-positions-section__position" data-qa="careers-page-positions-section-position-item-{n}" style="{style}" {attr}>'
+                    '<a class="careers-positions-section__position-item" href="https://jobs.ashbyhq.com/hostinger/'
+                    f'12345678-1234-1234-1234-{n:012x}"><div class="careers-positions-section__position-title">WordPress Developer {n}</div></a></div>')
+        pagination=''.join(f'<button class="templates-pagination__button" data-qa="pagination-page-{n}" aria-label="{n}">{n}</button>' for n in (1,2))
+        plain=''.join(card(n) for n in range(11))
+        meta={"status":200,"content_type":"text/html"}
+        def get(html):
+            return parse_page(task,url,html.encode(),meta,state)
+        self.assertEqual(get(plain)["records"],10)
+        result=get(plain+pagination)
+        self.assertEqual(result["records"],11)
+        self.assertFalse(result["complete"])
+        private=''.join(card(n, 'aria-hidden="true"' if n==10 else "") for n in range(11))
+        self.assertEqual(get(private+pagination)["records"],10)
+        self.assertEqual(get(plain.replace("display:none;","visibility:hidden;")+pagination)["records"],10)
+        self.assertEqual(get(plain.replace("position-item-10","position-item-11")+pagination)["records"],10)
+
     def test_godaddy_route_exact_and_bounded(self):
         p=routes_for([row("company-godaddy","https://careers.godaddy/","employer_direct","official_careers")],[],POLICY)
         task=p["tasks"][0]
