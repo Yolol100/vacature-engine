@@ -58,3 +58,32 @@ class InlineProof(TestCase):
         self.assertFalse(r["sources"][0]["pagination_complete"])
         self.assertEqual(r["candidate_discovery"], [])
         self.assertEqual(r["verified_count"], 0)
+
+
+class ExtraInlineProof(TestCase):
+    def extract(self, key, url, payload):
+        task={"base_url":url,"kind":"html","source_ids":[key]}
+        return official_inline_card_records(task,url,payload.encode(),META,{"page":1,"cursor":None})
+
+    def test_wpbay_ignores_marketplace_promotion_and_uses_visible_count(self):
+        url="https://wpbay.com/careers/"
+        payload=("""<section class="wpbay-careers"><h3>Sell plugins</h3>
+            <span class="wpbay-count">1 positions</span><div class="wpbay-grid">
+            <article class="wpbay-role"><h3>Full Stack WordPress Developer</h3></article>
+            </div></section>""")
+        r=self.extract("company-wpbay",url,payload)
+        self.assertEqual(r,[{"title":"Full Stack WordPress Developer","company":"WPBay"}])
+        self.assertEqual(self.extract("company-wpbay",url,payload.replace("1 positions","2 positions")),[])
+        self.assertEqual(self.extract("other",url,payload),[])
+
+    def test_superbthemes_counts_only_exact_role_section_after_marker(self):
+        url="https://superbthemes.com/careers/"
+        payload=("""<div class="superbthemes-careers-page-inner"><h3>Open positions</h3>
+            <div class="superbthemes-job-wrapper"><div class="superbthemes-job">
+            <div class="superbthemes-job-description"><h3>Gutenberg-Focused Designer</h3></div>
+            <a href="mailto:test@example.invalid">Apply</a></div></div></div>
+            <div class="superbthemes-careers-page-inner"><h3>About us</h3></div>""")
+        r=self.extract("company-superbthemes",url,payload)
+        self.assertEqual(r,[{"title":"Gutenberg-Focused Designer","company":"SuperbThemes"}])
+        self.assertEqual(self.extract("company-superbthemes",url,payload.replace("Open positions","Other")),[])
+        self.assertEqual(self.extract("company-superbthemes",url,payload.replace('class="superbthemes-job"','hidden class="superbthemes-job"')),[])
