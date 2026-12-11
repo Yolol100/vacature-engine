@@ -63,7 +63,7 @@ OFFICIAL_BROWSER_HINTS = {
         "shared_careers_page_verify_individual_role"),
     "company-hostinger": (
         "https://www.hostinger.com/career",
-        "https://www.hostinger.com/career",
+        "https://www.hostinger.com/careers",
         "official_listing_review_linked_roles"),
     "company-barrel": (
         "https://www.barrelny.com/careers",
@@ -430,6 +430,11 @@ def annotate_recovery(plan, state, sources):
               and row.get("base_url") == hint[0]
               and source["status"] == "unavailable"
               and (reasons == {PAGE_GAP}
+                   # Suggest a read-only review of the independently verified
+                   # same-origin listing, never replay the observed redirect.
+                   or (sid == "company-hostinger"
+                       and reasons == {"http_301_no_redirect_or_retry"}
+                       and exact_html_task(row, specs, hint[0]))
                    or (sid == "company-wp-engine"
                        and reasons and reasons <= REDIRECTS)
                    or (sid == "company-automattic"

@@ -112,6 +112,36 @@ class SourceRecoveryTests(unittest.TestCase):
                           employer("other", "https://example.org/jobs")], {})
         self.assertNotIn(sid, rows)
 
+    def test_hostinger_permanent_redirect_is_review_only_and_exact(self):
+        sid = "company-hostinger"
+        old = "https://www.hostinger.com/career"
+        target = "https://www.hostinger.com/careers"
+        rep, rows = ledger([employer(sid, old)],
+                           {sid: ("unavailable", "http_301_no_redirect_or_retry")})
+        result = rows[sid]
+        hint = result["controller_recovery"]
+        self.assertEqual(result["status"], "unavailable")
+        self.assertEqual(hint["route"], "chatgpt_browser_review_required")
+        self.assertEqual(hint["public_url"], target)
+        self.assertTrue(hint["no_redirect_replay"])
+        self.assertTrue(hint["verify_exact_employer"])
+        self.assertTrue(hint["verify_original_publication"])
+        self.assertFalse(hint["automatic_fetch"])
+        self.assertEqual(hint["coverage_effect"], "none")
+        self.assertEqual(rep["network_pages"], 0)
+        self.assertEqual(rep["verified_count"], 0)
+        for url, mode, status, reason in (
+                (old, "official_careers", "blocked", "http_403"),
+                (old, "official_careers", "blocked", "connector_egress_dns_changed"),
+                (old, "official_careers", "blocked", "robots_disallow"),
+                (old, "official_careers", "unavailable", "http_302_no_redirect_or_retry"),
+                (old + "/", "official_careers", "unavailable", "http_301_no_redirect_or_retry"),
+                (old, "public_web", "unavailable", "http_301_no_redirect_or_retry")):
+            with self.subTest(url=url, mode=mode, state=status, reason=reason):
+                _, rows = ledger([employer(sid, url, mode)],
+                                 {sid: (status, reason)})
+                self.assertNotIn("public_url", rows[sid]["controller_recovery"])
+
     def test_automattic_404_uses_independent_exact_official_listing(self):
         sid = "company-automattic"
         provider = {"source_id": "greenhouse", "source_name": "Greenhouse",
