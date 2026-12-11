@@ -28,12 +28,21 @@ class Profile:
     open_node: tuple | None = None
     trailing_slash: bool = True
     card_node: tuple | None = None
+    role_origin: str | None = None
 
 
 SLUG = r"[a-z0-9][a-z0-9-]{0,239}"
 CAREER = r"/careers/" + SLUG + r"/?"
 JOB = r"/job/" + SLUG + r"/?"
 PROFILES = {
+    # The employer publishes these exact tenant links on its own career page.
+    "https://www.hostinger.com/careers": Profile(
+        "company-hostinger", "Hostinger",
+        r"/hostinger/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",
+        sel("a", "careers-positions-section__position-item"),
+        (sel("div", "careers-positions-section__position"),),
+        title_node=sel("div", "careers-positions-section__position-title"),
+        trailing_slash=False, role_origin="https://jobs.ashbyhq.com"),
     # Fourth batch: public board cards are discovery evidence, not employer attribution.
     "https://www.getonbrd.com/jobs-remote": Profile(
         "getonboard", "", r"/jobs/" + SLUG + r"/" + SLUG,
@@ -212,11 +221,13 @@ BINDINGS = {url: (p.source_id, p.company) for url, p in PROFILES.items()}
 
 
 def exact_role_url(href, base):
-    """Only the reviewed same-origin role path, no query, fragment or redirect."""
+    """Only the reviewed role origin and path, without query, fragment or redirect."""
     profile = PROFILES.get(base)
     if not profile or not isinstance(href, str):
         return None
-    origin = "https://" + urlsplit(base).netloc
+    origin = profile.role_origin or ("https://" + urlsplit(base).netloc)
+    if profile.role_origin and not href.startswith(origin + "/"):
+        return None
     path = href[len(origin):] if href.startswith(origin + "/") else href
     if not re.fullmatch(profile.path, path):
         return None
@@ -227,10 +238,48 @@ def matches(node, selector):
     return node[0] == selector[0] and selector[1] <= node[1]
 
 
+_HOSTINGER_PAGE = "https://www.hostinger.com/careers"
+
+
+class _HostingerPages(HTMLParser):
+    """Recognize Hostinger's client-side masking of its public numbered cards."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.cards = []
+        self.buttons = []
+
+    def handle_starttag(self, tag, attrs):
+        a = {}
+        for key, value in attrs:
+            a.setdefault(key, value)
+        cls = set((a.get("class") or "").split())
+        qa = a.get("data-qa") or ""
+        if tag == "div" and "careers-positions-section__position" in cls:
+            slot = re.fullmatch(r"careers-page-positions-section-position-item-([0-9]{1,3})", qa)
+            if slot:
+                self.cards.append((int(slot[1]), qa, a.get("style") or ""))
+        if tag == "button" and "templates-pagination__button" in cls:
+            page = re.fullmatch(r"pagination-page-([1-9][0-9]?)", qa)
+            if page and a.get("aria-label") == page[1]:
+                self.buttons.append(int(page[1]))
+
+    def masked_slots(self):
+        count = len(self.cards)
+        if (not 10 < count <= 100
+                or [slot for slot, _, _ in self.cards] != list(range(count))
+                or self.buttons != list(range(1, (count + 9) // 10 + 1))
+                or any(style != ("" if slot < 10 else "display:none;")
+                       for slot, _, style in self.cards)):
+            return frozenset()
+        return frozenset(qa for slot, qa, _ in self.cards if slot >= 10)
+
+
 class _Cards(HTMLParser):
-    def __init__(self, base, profile):
+    def __init__(self, base, profile, public_page_slots=frozenset()):
         super().__init__(convert_charrefs=True)
         self.base, self.profile = base, profile
+        self.public_page_slots = public_page_slots
         self.stack = []
         self.card = None
         self.roles = defaultdict(set)
@@ -241,10 +290,14 @@ class _Cards(HTMLParser):
         for key, value in attrs:
             a.setdefault(key, value)
         cls = set((a.get("class") or "").split())
+        known_public_slot = (tag == "div" and self.base == _HOSTINGER_PAGE
+                             and "careers-positions-section__position" in cls
+                             and a.get("data-qa") in self.public_page_slots
+                             and a.get("style") == "display:none;")
         hidden = (tag in HIDDEN or "hidden" in a
                   or (a.get("aria-hidden") or "").lower() == "true"
-                  or bool(re.search(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)\b",
-                                    a.get("style") or "", re.I))
+                  or (not known_public_slot and bool(re.search(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)\b",
+                                    a.get("style") or "", re.I)))
                   or bool(self.stack and self.stack[-1][2]))
         node = (tag, cls, hidden)
         p = self.profile
@@ -396,8 +449,15 @@ def official_role_cards(task, url, raw, meta, state):
             or "text/html" not in str(meta.get("content_type", "")).lower()
             or state.get("page") != 1 or state.get("cursor") is not None):
         return []
-    parser = (_ContainerCards if p.card_node else _Cards)(url, p)
-    parser.feed(raw.decode("utf-8", "replace"))
+    text = raw.decode("utf-8", "replace")
+    if url == _HOSTINGER_PAGE:
+        pages = _HostingerPages()
+        pages.feed(text)
+        pages.close()
+        parser = _Cards(url, p, pages.masked_slots())
+    else:
+        parser = (_ContainerCards if p.card_node else _Cards)(url, p)
+    parser.feed(text)
     parser.close()
     if parser.card:
         unfinished = parser.card["urls"] if p.card_node else [parser.card["url"]]
