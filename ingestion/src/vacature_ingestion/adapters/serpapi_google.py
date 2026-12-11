@@ -142,7 +142,7 @@ class SerpApiGoogleAdapter(Adapter):
         if spec.endpoint:
             raise ValueError("Custom provider endpoints are not accepted")
 
-    def fetch(self, client, spec: SourceSpec) -> list[dict]:
+    def fetch(self, client, spec: SourceSpec, *, on_page=None) -> list[dict]:
         self._validate_spec(spec)
         key = os.environ.get("SERPAPI_API_KEY", "").strip()
         if not key:
@@ -207,6 +207,8 @@ class SerpApiGoogleAdapter(Adapter):
                         # The official empty response is not a search failure.
                         # Do not infer a vacancy closure from this empty page.
                         exhausted.add(query)
+                        if on_page is not None:
+                            on_page(query, list(results))
                         continue
                     raise FetchError("provider_error", "Search provider returned an error; stopping")
                 organic = payload.get("organic_results")
@@ -229,10 +231,14 @@ class SerpApiGoogleAdapter(Adapter):
                         })
                         added += 1
                         if len(results) >= spec.max_jobs:
+                            if on_page is not None:
+                                on_page(query, list(results))
                             return results
                 if not organic:
                     # A temporarily duplicate page is not proof that later pages are empty.
                     exhausted.add(query)
+                if on_page is not None:
+                    on_page(query, list(results))
             if len(exhausted) == len(queries):
                 break
         return results

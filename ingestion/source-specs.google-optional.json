@@ -9,11 +9,11 @@
     "retries": 0,
     "options": {
       "queries": [
-        "(site:apply.bruntworkcareers.co/jobs/ OR site:storejobs.dev OR site:careers.thatworks.agency/jobs/) (WordPress OR WooCommerce OR Shopify OR \"Web Designer\" OR \"Front-End Developer\") remote",
-        "(site:jobs.ashbyhq.com OR site:job-boards.greenhouse.io) (WordPress OR WooCommerce OR \"web designer\" OR Shopify OR frontend) (remote OR worldwide OR Europe)",
-        "(site:jobs.lever.co OR site:apply.workable.com) (WordPress OR WooCommerce OR Elementor OR \"web designer\" OR Shopify) (remote OR anywhere OR Europe)",
-        "site:jobs.wordpress.net/job (WordPress OR WooCommerce OR Elementor OR designer OR developer) remote",
-        "(\"Website Designer\" OR \"Web Designer\" OR \"Front-End Developer\" OR \"Shopify Developer\") (\"fully remote\" OR \"work from anywhere\") (part-time OR contract OR freelance OR remote)",
+        "(site:apply.bruntworkcareers.co/jobs/ OR site:storejobs.dev OR site:careers.thatworks.agency/jobs/) (WordPress OR WooCommerce OR Elementor) remote",
+        "(site:jobs.ashbyhq.com OR site:job-boards.greenhouse.io) (WordPress OR WooCommerce OR Gutenberg OR ACF) (remote OR worldwide OR Europe)",
+        "(site:jobs.lever.co OR site:apply.workable.com) (WordPress OR WooCommerce OR Elementor) (remote OR anywhere OR Europe)",
+        "site:jobs.wordpress.net/job (WordPress OR WooCommerce OR Elementor) remote",
+        "(\"WordPress Web Designer\" OR \"WordPress Front-End Developer\" OR \"WordPress Plugin Developer\") (\"fully remote\" OR \"work from anywhere\") (part-time OR contract OR freelance OR remote)",
         "(\"Elementor Developer\" OR \"WordPress Support\" OR \"WordPress Web Designer\") (remote OR anywhere OR Europe OR EMEA)"
       ],
       "max_pages": 2,

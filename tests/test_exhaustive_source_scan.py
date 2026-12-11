@@ -16,7 +16,7 @@ from scripts.one_pass_vacancies import (
     run_once, _bounded_exhaustive_config, screen_review_candidates,
 )
 from scripts.source_coverage import complete_source_coverage
-from test_one_pass_vacancies import ROOT, tables
+from test_one_pass_vacancies import ROOT, tables, current_tables
 
 
 class ExhaustiveScanTests(unittest.TestCase):
@@ -163,7 +163,7 @@ class ExhaustiveScanTests(unittest.TestCase):
             run_once(t, ROOT, "check")
 
     def test_run_once_full_source_ledger_does_not_claim_220_job_scans(self):
-        t = tables()
+        t = current_tables()
         t["Config"] += [
             {"key": "vacancy_search_mode", "value": "exhaustive_all_active_sources"},
             {"key": "vacancy_search_stop_when_target_verified", "value": "FALSE"},
@@ -172,9 +172,9 @@ class ExhaustiveScanTests(unittest.TestCase):
             {"source_id": f"company-fake-{i}", "status": "active",
              "source_type": "employer_direct",
              "base_url": f"https://example.org/jobs/{i}", "priority": "medium"}
-            for i in range(213)
+            for i in range(214)
         ]
-        self.assertEqual(len(t["Bronnen"]), 220)
+        self.assertEqual(sum(r["status"] == "active" for r in t["Bronnen"]), 220)
         runner = Mock()
         def fake_run(spec):
             return SourceRunResult(

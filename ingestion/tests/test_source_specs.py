@@ -46,6 +46,8 @@ _DEPLOY_ENDPOINTS = {
         "https://jobs.wordpress.net/job_category/support/feed/",
     ("wordpressjobs", "plugin-development"):
         "https://jobs.wordpress.net/job_category/plugin-development/feed/",
+    ("wordpressjobs", "performance"):
+        "https://jobs.wordpress.net/job_category/performance/feed/",
     ("weworkremotely", "programming"):
         "https://weworkremotely.com/categories/remote-programming-jobs.rss",
     ("weworkremotely", "design"):
@@ -290,9 +292,9 @@ class SourceSpecTests(unittest.TestCase):
     def test_official_wordpress_jobs_rss_only_through_register_owned_source(self):
         specs = _load("source-specs.deploy.json")
         feeds = [s for s in specs if s.get("adapter") == "wordpressjobs"]
-        self.assertEqual(len(feeds), 5)
+        self.assertEqual(len(feeds), 6)
         self.assertEqual({s["account"] for s in feeds},
-                         {"development", "design", "general", "support", "plugin-development"})
+                         {"development", "design", "general", "support", "plugin-development", "performance"})
         self.assertTrue(all(s["source_id"] == "wordpress-jobs" for s in feeds))
         self.assertTrue(all(s["source_type"] == "wordpress_discovery" for s in feeds))
         self.assertTrue(all(s["endpoint"] ==
@@ -312,7 +314,7 @@ class SourceSpecTests(unittest.TestCase):
         self.assertEqual(1, len(google))
         self.assertEqual("google-jobs", google[0].get("source_id"))
 
-    def test_google_queries_cover_wordpress_webdesign_shopify_and_remote(self):
+    def test_google_queries_cover_current_wordpress_scope_and_remote(self):
         google = _load("source-specs.google-optional.json")
         options = google[0].get("options", {})
         queries = options.get("queries", [])
@@ -322,13 +324,14 @@ class SourceSpecTests(unittest.TestCase):
         combined = "\n".join(queries).casefold()
         for keyword in (
             "woocommerce", "elementor", "wordpress support",
-            "shopify", "web designer", "front-end developer",
+            "gutenberg", "acf", "web designer", "front-end developer",
             "site:apply.bruntworkcareers.co/jobs/", "site:storejobs.dev",
             "site:careers.thatworks.agency/jobs/", "part-time",
         ):
             with self.subTest(keyword=keyword):
                 self.assertIn(keyword, combined)
         self.assertNotIn("ai workflow automation", combined)
+        self.assertNotIn("shopify", combined)
 
 
     def test_deploy_config_has_safe_hosts_schema_and_register_bindings(self):

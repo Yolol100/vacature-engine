@@ -6,6 +6,7 @@ from urllib.parse import urlencode, urlsplit
 
 from .base import Adapter, source_job_id
 from ..models import SourceSpec
+from ..source_contract import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS
 from ..normalize import clean_text, html_to_text
 
 
@@ -195,7 +196,7 @@ class PublicFeedsAdapter(Adapter):
             # A malformed authority must be quarantinable without leaking its URL.
             raise ValueError("Unexpected public feed job URL: malformed") from error
         # The official .com feed also links to Arbeitnow's documented UK site.
-        allowed_hosts = {base_host, "arbeitnow.com", "www.arbeitnow.co.uk"} if source == "arbeitnow-api" else {base_host}
+        allowed_hosts = PUBLIC_JOB_HOSTS[source]
         # Keep the strict host gate. Distinguish a small, fixed family of
         # failures without echoing provider-controlled URLs to public CI logs.
         if target.scheme != "https" or target.username or target.password:
