@@ -21,16 +21,13 @@ def _outer_message_parts(message):
     if (len(content_types) != 1 or message.defects
             or any(getattr(header, "defects", ()) for header in content_types)):
         raise ValueError("malformed MIME Content-Type or outer container")
-    if message.get_content_maintype() == "message":
+    if message.get_content_maintype() == "message" or (
+        message.get_content_disposition() == "attachment" and message.is_multipart()
+    ):
         yield message
         return
     if message.is_multipart():
         for part in message.iter_parts():
-            if part.get_content_maintype() == "message" or (
-                part.get_content_disposition() == "attachment" and part.is_multipart()
-            ):
-                yield part
-                continue
             yield from _outer_message_parts(part)
     else:
         yield message

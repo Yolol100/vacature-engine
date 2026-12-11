@@ -184,8 +184,9 @@ class MailArtifactTests(unittest.TestCase):
         raw = draft()
         root_header = b"Content-Type: multipart/mixed;"
         self.assertIn(root_header, raw)
+        headers, body = raw.split(b"\n\n", 1)
         with self.assertRaisesRegex(ValueError, "malformed MIME"):
-            self.check(raw.replace(root_header, b"Content-Type: text/plain\n" + root_header, 1))
+            self.check(headers + b"\nContent-Type: text/plain\n\n" + body)
         part_header = b"Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document"
         self.assertIn(part_header, raw)
         with self.assertRaisesRegex(ValueError, "malformed MIME"):
@@ -206,3 +207,14 @@ class MailArtifactTests(unittest.TestCase):
         self.assertNotEqual(damaged, valid)
         with self.assertRaisesRegex(ValueError, "malformed MIME"):
             self.check(damaged)
+
+    def test_duplicate_content_type_on_attached_container_fails(self):
+        outer = BytesParser(policy=policy.default).parsebytes(draft())
+        attached = EmailMessage()
+        attached.set_content("Encapsulated unrelated draft.")
+        outer.add_attachment(attached)
+        container = outer.get_payload()[-1]
+        # set_raw preserves malformed external input for this synthetic test.
+        container.set_raw("Content-Type", "text/plain")
+        with self.assertRaisesRegex(ValueError, "malformed MIME"):
+            self.check(outer.as_bytes())
