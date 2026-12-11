@@ -31,7 +31,7 @@ FIXTURES = [
 ]
 HINT_IDS = ("alfred-is","arbeidsplassen-no","dou-ua-jobs","eures","hellowork-fr","jobindex-dk",
             "jobnet-dk","net-empregos-pt","powertofly","the-hub","together-abroad","undutchables")
-DISCOVERY_IDS = ("jobdex-eu", "openjobseu")
+DISCOVERY_IDS = ("openjobseu",)
 
 
 def task(url):
