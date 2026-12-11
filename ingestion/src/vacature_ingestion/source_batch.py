@@ -32,7 +32,7 @@ from xml.etree import ElementTree as ET
 
 from .registry_filter import required_registry_ids
 from .career_state import official_no_hiring_statement
-from .career_listing import official_role_cards, exact_role_url
+from .career_listing import official_role_cards, exact_role_url, official_inline_card_records
 from .source_recovery import (
     annotate_recovery, is_unproven_pagination_route, UNPROVEN_PAGINATION_REASON,
 )
@@ -671,6 +671,9 @@ def parse_page(task,url,raw,meta,state):
             for rec in cards:
                 if rec["url"] not in existing_role_urls:
                     records.append(rec)
+        # Exact first-party inline cards supply counts, not synthetic URLs.
+        if not records:
+            records = official_inline_card_records(task,url,raw,meta,state)
         # Only explicitly marked pagination within the same listing path.
         nexts={linkval(n,url) for n in p.next}
         nexts.discard(None)
