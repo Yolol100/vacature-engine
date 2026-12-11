@@ -28,12 +28,21 @@ class Profile:
     open_node: tuple | None = None
     trailing_slash: bool = True
     card_node: tuple | None = None
+    role_origin: str | None = None
 
 
 SLUG = r"[a-z0-9][a-z0-9-]{0,239}"
 CAREER = r"/careers/" + SLUG + r"/?"
 JOB = r"/job/" + SLUG + r"/?"
 PROFILES = {
+    # The employer publishes these exact tenant links on its own career page.
+    "https://www.hostinger.com/careers": Profile(
+        "company-hostinger", "Hostinger",
+        r"/hostinger/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}",
+        sel("a", "careers-positions-section__position-item"),
+        (sel("div", "careers-positions-section__position"),),
+        title_node=sel("div", "careers-positions-section__position-title"),
+        trailing_slash=False, role_origin="https://jobs.ashbyhq.com"),
     # Fourth batch: public board cards are discovery evidence, not employer attribution.
     "https://www.getonbrd.com/jobs-remote": Profile(
         "getonboard", "", r"/jobs/" + SLUG + r"/" + SLUG,
@@ -212,11 +221,13 @@ BINDINGS = {url: (p.source_id, p.company) for url, p in PROFILES.items()}
 
 
 def exact_role_url(href, base):
-    """Only the reviewed same-origin role path, no query, fragment or redirect."""
+    """Only the reviewed role origin and path, without query, fragment or redirect."""
     profile = PROFILES.get(base)
     if not profile or not isinstance(href, str):
         return None
-    origin = "https://" + urlsplit(base).netloc
+    origin = profile.role_origin or ("https://" + urlsplit(base).netloc)
+    if profile.role_origin and not href.startswith(origin + "/"):
+        return None
     path = href[len(origin):] if href.startswith(origin + "/") else href
     if not re.fullmatch(profile.path, path):
         return None

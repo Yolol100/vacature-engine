@@ -357,6 +357,13 @@ def routes_for(rows, specs, policy):
     for sid,row in active.items():
         if sid in RETIRED_SOURCE_IDS or source_tasks[sid] or sid in FIXED:
             continue
+        if (sid == "company-hostinger" and row["source_type"] == "employer_direct"
+                and row["base_url"] == "https://www.hostinger.com/career"
+                and row["access_mode"] == "official_careers"):
+            # Independently verified canonical employer listing, not redirect
+            # replay. The regular reader still applies the same access policy.
+            add([sid], "https://www.hostinger.com/careers", "html")
+            continue
         if row["source_type"] == "ats":
             # Generic ATS marketing site is not an all-employer vacancy catalog.
             continue
@@ -637,7 +644,10 @@ def parse_page(task,url,raw,meta,state):
         # Recognize real official role cards even when their titles are not
         # WordPress-related. Candidate filtering stays in candidate().
         cards=official_role_cards(task,url,raw,meta,state)
-        if cards:
+        if (task.get("source_ids") == ["company-hostinger"]
+                and task.get("base_url") == url == "https://www.hostinger.com/careers"):
+            records = cards
+        elif cards:
             existing_role_urls={exact_role_url(linkval(r.get(k),url),url)
                                 for r in records for k in ("url","absolute_url","detail_url","link","jobUrl")}
             for rec in cards:

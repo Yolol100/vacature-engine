@@ -15,8 +15,8 @@ def employer(sid, url, mode="official_careers", status="active"):
             "base_url": url, "access_mode": mode, "status": status}
 
 
-def ledger(rows, outcomes, specs=()):
-    p = routes_for(rows, specs, POLICY)
+def ledger(rows, outcomes, specs=(), planner=routes_for):
+    p = planner(rows, specs, POLICY)
     st = initial_state(p)
     for t in p["tasks"]:
         for sid in t["source_ids"]:
@@ -116,8 +116,15 @@ class SourceRecoveryTests(unittest.TestCase):
         sid = "company-hostinger"
         old = "https://www.hostinger.com/career"
         target = "https://www.hostinger.com/careers"
+        def legacy_plan(rows, specs, policy):
+            plan = routes_for(rows, specs, policy)
+            for task in plan["tasks"]:
+                if task["source_ids"] == [sid] and task["base_url"] == target:
+                    task["base_url"] = old
+            return plan
         rep, rows = ledger([employer(sid, old)],
-                           {sid: ("unavailable", "http_301_no_redirect_or_retry")})
+                           {sid: ("unavailable", "http_301_no_redirect_or_retry")},
+                           planner=legacy_plan)
         result = rows[sid]
         hint = result["controller_recovery"]
         self.assertEqual(result["status"], "unavailable")

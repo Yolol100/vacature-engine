@@ -440,6 +440,32 @@ class TenantBatchFollowupTests(unittest.TestCase):
         for payload in ([{**r,"hostedUrl":"https://jobs.lever.co/other/"+rid}],[r,r]):
             with self.assertRaises(ValueError):parse_page(task,task_url(task,state),encoded(payload),{},state)
 
+    def test_hostinger_exact_canonical_listing_and_visible_cards(self):
+        old="https://www.hostinger.com/career"
+        new="https://www.hostinger.com/careers"
+        source=row("company-hostinger",old,"employer_direct","official_careers")
+        plan=plan_for(source)
+        task=plan["tasks"][0]; state=initial_state(plan)["tasks"][task["task_id"]]
+        self.assertEqual(task_url(task,state),new)
+        for bad in (row("company-hostinger",old,"employer_direct","public_web"),
+                    row("company-hostinger",old+"/","employer_direct","official_careers"),
+                    row("another-company",old,"employer_direct","official_careers")):
+            self.assertNotEqual(plan_for(bad)["tasks"][0]["base_url"],new)
+        href="https://jobs.ashbyhq.com/hostinger/12345678-1234-1234-1234-123456789abc"
+        card='<div class="careers-positions-section__position"><a class="careers-positions-section__position-item" href="{}"><div class="careers-positions-section__position-title">WordPress Developer</div></a></div>'
+        raw=(card.format(href)+card.format("https://jobs.ashbyhq.com/other/12345678-1234-1234-1234-123456789abc")
+             +card.format(href+"?redirect=1")+'<a href="/marketing">WordPress Developer</a>').encode()
+        meta={"status":200,"content_type":"text/html"}
+        result=parse_page(task,new,raw,meta,state)
+        self.assertTrue(result["listing"])
+        self.assertFalse(result["complete"])
+        self.assertEqual(result["records"],1)
+        self.assertEqual([x["url"] for x in result["candidates"]],[href])
+        self.assertEqual(result["candidates"][0]["verification_status"],"discovery_only")
+        self.assertFalse(parse_page(task,new,raw,{"status":403,"content_type":"text/html"},state)["listing"])
+        with self.assertRaises(StopScan):
+            parse_page(task,new,b"<p>Access denied</p>",meta,state)
+
     def test_godaddy_route_exact_and_bounded(self):
         p=routes_for([row("company-godaddy","https://careers.godaddy/","employer_direct","official_careers")],[],POLICY)
         task=p["tasks"][0]
