@@ -616,6 +616,28 @@ def candidate(record,task):
         "verification_status":"discovery_only"}
 
 
+def empty_employer_feed(task, url, meta, state, records, *, clean_empty_xml=False):
+    """Only a known scoped public feed, never the whole provider or employer."""
+    if records or meta.get("status") != 200 or state.get("page") != 1 or state.get("cursor") is not None:
+        return None
+    content_type = str(meta.get("content_type", "")).partition(";")[0].strip().lower()
+    ids = task.get("source_ids") or []
+    if (task["kind"] == "wpjson" and ids == ["company-elementor"] and content_type == "application/json"
+            and task["base_url"] == "https://elementor.careers/wp-json/wp/v2/internal-jobs"
+            and url == task["base_url"] + "?per_page=100&page=1" and meta.get("x_wp_total_pages") == "0"):
+        return {"source_id": "company-elementor", "scope": "public_internal_jobs_feed",
+                "evidence_kind": "empty_json_with_zero_total_pages"}
+    if (task["kind"] == "personio" and clean_empty_xml
+            and "company-syde" in ids and set(ids) <= {"company-syde", "personio"}
+            and content_type in {"text/xml", "application/xml"}
+            and task["base_url"] == "https://syde.jobs.personio.com/xml"
+            and task.get("scope") == "tenant_language_listing"
+            and task.get("params") == {"language": "en"} and url == task["base_url"] + "?language=en"):
+        return {"source_id": "company-syde", "scope": "public_english_employer_feed",
+                "evidence_kind": "empty_validated_personio_xml"}
+    return None
+
+
 def parse_page(task,url,raw,meta,state):
     kind=task["kind"]
     records=[]
@@ -896,7 +918,10 @@ def parse_page(task,url,raw,meta,state):
     if records and page_key in state["page_keys"]:
         raise StopScan("repeated_page","partial")
     found=[c for r in records if (c:=candidate(r,task)) is not None]
+    empty_feed = empty_employer_feed(task,url,meta,state,records,clean_empty_xml=(
+        kind=="personio" and not root.attrib and not (root.text or "").strip()))
     return {**({"official_no_hiring_statement":no_hiring} if no_hiring else {}),
+            **({"empty_employer_feed":empty_feed} if empty_feed else {}),
             "records":len(records),"listing":listing,"complete":complete,"next":next_cursor,
             "page_key":page_key,"candidates":found,
             "remotejobs_total": (data["pagination"]["total"] if kind=="remotejobs" else None),
@@ -1098,6 +1123,8 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                 s["pages"].append({"url":url,"checked_at":now(),"status":meta["status"],"body_sha256":hashlib.sha256(raw).hexdigest(),"response_date":meta.get("date"),"cache_age":meta.get("age"),"record_count":obs["records"],"listing_content":obs["listing"]})
                 if obs.get("official_no_hiring_statement"):
                     s["pages"][-1]["official_no_hiring_statement"]=obs["official_no_hiring_statement"]
+                if obs.get("empty_employer_feed"):
+                    s["pages"][-1]["empty_employer_feed"]=obs["empty_employer_feed"]
                 s["candidates"].extend(obs["candidates"])
                 s["cursor"]=obs["next"]
                 if obs["complete"]:
@@ -1231,6 +1258,14 @@ def report(plan,state,*,target=7,web_queries=()):
             sources.append(item)
         if any(p["record_count"]>0 for p in pages):
             outcome="records_observed"
+        elif (len(tasks)==len(pages)==1
+              and pages[0].get("empty_employer_feed",{}).get("source_id")==row["source_id"]
+              and tasks[0]["status"] in {"complete_query","partial"}):
+            outcome="empty_scoped_feed"
+            p=pages[0]
+            sources[-1]["empty_feed_observation"]={
+                "url":p["url"],"checked_at":p["checked_at"],"body_sha256":p["body_sha256"],
+                **p["empty_employer_feed"]}
         elif complete and pages and all(s["pages"] and all(
                 p["listing_content"] and p["record_count"]==0 for p in s["pages"]) for s in tasks):
             outcome="empty_tenant_listing"
