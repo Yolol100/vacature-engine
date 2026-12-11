@@ -537,3 +537,92 @@ def official_role_cards(task, url, raw, meta, state):
     return [{"title": next(iter(titles)), "url": u, "company": p.company}
             for u, titles in parser.roles.items()
             if len(titles) == 1 and None not in titles]
+
+
+# This employer publishes roles inline, without unique vacancy links. These
+# cards only establish a listing observation, never a candidate or freshness.
+MALLARD_CAREERS = "https://mallardandclaret.com/careers/"
+
+
+class _MallardPositions(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack = []
+        self.counts = []
+        self.titles = []
+        self.sections = 0
+        self.card_count = 0
+
+    def handle_starttag(self, tag, attrs):
+        a = {}
+        for k, v in attrs:
+            a.setdefault(k, v)
+        cls = set((a.get("class") or "").split())
+        hidden = (tag in HIDDEN or "hidden" in a
+                  or (a.get("aria-hidden") or "").casefold() == "true"
+                  or bool(re.search(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)\b",
+                                    a.get("style") or "", re.I))
+                  or bool(self.stack and self.stack[-1][1]))
+        context = {n[2] for n in self.stack}
+        kind = None
+        if not hidden:
+            if tag == "section" and a.get("id") == "open-positions" and "open-positions" in cls:
+                kind = "section"
+                self.sections += 1
+            elif "section" in context:
+                parent = self.stack[-1][2]
+                if tag == "ul" and "open-positions__list" in cls:
+                    kind = "list"
+                elif tag == "li" and parent == "list" and "open-positions__list__item" in cls:
+                    kind = "card"
+                    self.card_count += 1
+                elif tag == "h3" and parent == "card":
+                    kind = "title"
+                elif tag == "span" and "open-positions__count" in cls and "card" not in context:
+                    kind = "size"
+        if tag not in VOID:
+            self.stack.append((tag, hidden, kind, []))
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in VOID:
+            self.handle_endtag(tag)
+
+    def handle_data(self, data):
+        if self.stack and not self.stack[-1][1]:
+            for _, _, kind, pieces in self.stack:
+                if kind in {"title", "size"}:
+                    pieces.append(data)
+
+    def handle_endtag(self, tag):
+        for i in range(len(self.stack)-1, -1, -1):
+            t, _, kind, pieces = self.stack[i]
+            if t == tag:
+                value = re.sub(r"\s+", " ", "".join(pieces)).strip()
+                if kind == "title" and self.stack[i-1][2] == "card":
+                    self.stack[i-1][3].append(value)
+                elif kind == "card":
+                    self.titles.append(value if len(pieces) == 1 else "")
+                elif kind == "size":
+                    self.counts.append(value)
+                del self.stack[i:]
+                return
+
+
+def official_inline_card_records(task, url, raw, meta, state):
+    if (task.get("base_url") != url or url != MALLARD_CAREERS
+            or task.get("kind") != "html" or task.get("source_ids") != ["company-mallard-claret"]
+            or task.get("params") or state.get("page") != 1 or state.get("cursor") is not None
+            or meta.get("status") != 200
+            or "text/html" not in str(meta.get("content_type","")).lower()):
+        return []
+    parser = _MallardPositions()
+    parser.feed(raw.decode("utf-8", "replace"))
+    count = parser.card_count
+    if (parser.sections != 1 or len(parser.counts) != 1
+            or re.fullmatch(r"\([0-9]{1,3}\)", parser.counts[0]) is None
+            or not 0 < count <= 100 or int(parser.counts[0][1:-1]) != count
+            or len(parser.titles) != count or len({fold(t) for t in parser.titles}) != count
+            or any(not 3 <= len(t) <= 180 for t in parser.titles)):
+        return []
+    return [{"title": t, "company": "Mallard & Claret"} for t in parser.titles]
