@@ -224,6 +224,14 @@ def routes_for(rows, specs, policy):
         raise ValueError("No active sources")
     marketplace_ids = {sid for sid, row in active.items()
                        if policy.get("provider_chain") is True and is_marketplace(row["base_url"])}
+    # Voluntarily keep restricted or discontinued sites visible for auditing,
+    # but do not schedule HTTP collection against them.
+    source_holds = {
+        "jobdex-eu": "provider_terms_no_automated_collection",
+        "remote-rocketship": "provider_terms_no_automated_collection",
+        "jobspresso": "provider_terms_no_automated_collection",
+        "remote-com": "provider_catalog_closed",
+    }
     tasks = {}
     source_tasks = defaultdict(list)
     def add(ids, base, kind, params=None, scope="bounded_discovery"):
@@ -237,7 +245,7 @@ def routes_for(rows, specs, policy):
         if (policy.get("provider_chain") is True
                 and (ids & marketplace_ids or is_marketplace(base))):
             return
-        if ids & RETIRED_SOURCE_IDS:
+        if ids & RETIRED_SOURCE_IDS or ids.intersection(source_holds):
             return
         if not ids:
             return
@@ -376,7 +384,7 @@ def routes_for(rows, specs, policy):
     for sid,row in active.items():
         route_ids = source_tasks[sid]
         source_rows.append({**row,"task_ids":route_ids,
-            "reason":"retired_by_user" if sid in RETIRED_SOURCE_IDS else "excluded_marketplace" if sid in marketplace_ids else None if route_ids else "exact_listing_or_tenant_search_required"})
+            "reason":"retired_by_user" if sid in RETIRED_SOURCE_IDS else "excluded_marketplace" if sid in marketplace_ids else source_holds.get(sid) or (None if route_ids else "exact_listing_or_tenant_search_required")})
     # Prioritize precise WordPress routes, not a specific employer.
     order = sorted(tasks, key=lambda k: (0 if tasks[k]["kind"] in {"himalayas","jobicy","remoshift","jsonfeed","remotejobs","rss","wpjson"} else 1 if tasks[k]["kind"] in {"ashby","greenhouse","lever","workable","personio"} else 2,k))
     plan = {"sources":source_rows,"tasks":[tasks[k] for k in order],
