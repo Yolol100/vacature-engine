@@ -73,6 +73,63 @@ class FreeDiscoveryTests(unittest.TestCase):
             with self.subTest(url=url):
                 self.assertIsNone(_safe_candidate_url(url))
 
+    def test_google_navigation_links_cannot_masquerade_as_job_urls(self):
+        # Three live google.com/goto hits reached the specialist queue before
+        # this regression guard. Redirect wrappers have no role identity.
+        for link in (
+            "https://www.google.com/goto",
+            "https://www.google.com/goto/",
+            "https://WWW.GOOGLE.COM/GOTO?job=wordpress",
+            "https://google.com/goto/redirect?url=https://jobs.lever.co/acme/42",
+            "https://www.google.com/url?q=https%3A%2F%2Fjobs.lever.co%2Facme%2F42",
+            "https://www.google.nl/url?url=https://jobs.lever.co/acme/42",
+            "https://www.google.co.uk/aclk?adurl=https://jobs.lever.co/acme/42",
+            "https://m.google.com/goto?url=https://jobs.lever.co/acme/42",
+            "https://www.google.com./goto?job=wordpress",
+            "https://www.google.nl/%75rl?url=https://jobs.lever.co/acme/42",
+            "https://www.google.com/%2575rl?url=https://jobs.lever.co/acme/42",
+            "https://docs.google.com/aclk?adurl=https://jobs.lever.co/acme/42",
+        ):
+            with self.subTest(link=link):
+                self.assertIsNone(_safe_candidate_url(link))
+        for link in (
+            "https://jobs.lever.co/acme/42",
+            "https://www.google.com/about/careers/applications/jobs/results/12345",
+            "https://careers.google.com/jobs/results/12345",
+            "https://example.org/goto/job/42",
+            "https://google.com/gotoaway/wordpress-role",
+        ):
+            with self.subTest(valid=link):
+                self.assertIsNotNone(_safe_candidate_url(link))
+
+    @patch("vacature_ingestion.adapters.serpapi_google._get_json")
+    def test_google_redirects_filtered_before_discovery_normalization(self, get):
+        get.side_effect = [free_account(), {"organic_results": [
+            {"title": "WordPress Developer", "link": "https://www.google.com/goto"},
+            {"title": "WordPress Developer",
+             "link": "https://www.google.com/url?q=https://jobs.lever.co/acme/42"},
+            {"title": "WordPress Developer", "link": "https://google.co.uk/aclk"},
+            {"title": "WordPress Developer", "link": "https://jobs.lever.co/acme/42"},
+        ]}]
+        adapter = SerpApiGoogleAdapter()
+        with patch.dict(os.environ, {"SERPAPI_API_KEY": "test"}):
+            raw = adapter.fetch(None, spec(max_pages=1, max_requests_per_run=1))
+        self.assertEqual(get.call_count, 2)
+        self.assertEqual([row["url"] for row in raw], ["https://jobs.lever.co/acme/42"])
+        self.assertIsNone(adapter.normalize_record(
+            {"title": "WordPress Developer", "url": "https://www.google.com/goto"},
+            spec(), "2026-11-23T00:00:00Z"))
+        normalized = adapter.normalize_records(raw, spec(), now="2026-11-23T00:00:00Z")
+        self.assertEqual(len(normalized), 1)
+        self.assertEqual(normalized[0]["canonical_url"], "https://jobs.lever.co/acme/42")
+
+    @patch("vacature_ingestion.adapters.serpapi_google._get_json")
+    def test_missing_explicit_query_plan_fails_before_provider_call(self, get):
+        with patch.dict(os.environ, {"SERPAPI_API_KEY": "test"}):
+            with self.assertRaisesRegex(ValueError, "queries"):
+                SerpApiGoogleAdapter().fetch(None, spec(queries=None))
+        get.assert_not_called()
+
     def test_no_api_key_is_safe_failure(self):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(FetchError) as error:
@@ -253,15 +310,15 @@ class FreeDiscoveryTests(unittest.TestCase):
             runner.close()
 
 
-    def test_chatgpt_only_discovery_not_in_github_actions(self):
+    def test_only_offline_ci_remains(self):
         root = Path(__file__).resolve().parents[2]
-        workflow_files = sorted(p.name for p in (root / ".github/workflows").glob("*.yml"))
-        self.assertEqual(["ingestion-tests.yml"], workflow_files)
-        ci = (root / ".github/workflows/ingestion-tests.yml").read_text(encoding="utf-8")
+        workflows = root / ".github/workflows"
+        self.assertEqual(["ingestion-tests.yml"], sorted(p.name for p in workflows.glob("*.yml")))
+        ci = (workflows / "ingestion-tests.yml").read_text(encoding="utf-8")
         self.assertIn("pull_request:", ci)
         self.assertIn("contents: read", ci)
         self.assertNotIn("schedule:", ci)
-        self.assertNotIn("one_pass_vacancies.py", ci)
+        self.assertFalse((root / "automation").exists())
 
     @patch("vacature_ingestion.adapters.serpapi_google._get_json")
     def test_repeating_query_terms_do_not_spend_extra_requests(self, get):
@@ -656,7 +713,12 @@ class FreeDiscoveryTests(unittest.TestCase):
                     continue
                 action = line.split("uses:", 1)[1].split("#", 1)[0].strip()
                 with self.subTest(workflow=path.name, action=action):
-                    self.assertRegex(action, r"^actions/[a-z-]+@[0-9a-f]{40}$")
+                    # GitHub-maintained CodeQL subactions are allowed, but must
+                    # satisfy the same immutable full-commit pin requirement.
+                    self.assertRegex(
+                        action,
+                        r"^(?:actions/[a-z-]+|github/codeql-action/(?:init|analyze))@[0-9a-f]{40}$",
+                    )
 
 
 

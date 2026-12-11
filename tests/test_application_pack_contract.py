@@ -19,9 +19,16 @@ class ApplicationPackContractTests(unittest.TestCase):
             "Do not output `Baetem`",
             "Keep named projects, cases and repository lists out of the CV",
             "Never guess a case slug or repository URL",
-            "no auto-submit/send",
+            "Preparation is the default; no sending by this engine",
+            "separately explicitly authorized exact batch",
         ]
         for marker in required:
+            with self.subTest(marker=marker):
+                self.assertIn(marker, text)
+
+    def test_authorized_execution_contract_preserves_gates(self):
+        text = (ROOT / "docs" / "FORM-APPLICATION-PACK.md").read_text(encoding="utf-8")
+        for marker in ["application_pack_mode=authorized_batch_submit","vacancy_pack_no_auto_send=FALSE","A policy edit is not batch authorization","Do not bypass login, CAPTCHA","attachment SHA-256","Never blindly retry","submission_unknown","The engine and CI never send applications"]:
             with self.subTest(marker=marker):
                 self.assertIn(marker, text)
 

@@ -17,7 +17,7 @@ class AdapterTests(unittest.TestCase):
 
     def test_ashby_maps_published_remote_salary(self):
         spec = SourceSpec("ashby", "ats", "ashby", "Acme", "Acme")
-        row = {"id":"abc","title":"WordPress Engineer","location":"Remote","descriptionPlain":"Build WP","publishedAt":"2026-09-01T00:00:00Z","isRemote":True,"jobUrl":"https://jobs.ashbyhq.com/Acme/abc","compensation":{"scrapeableCompensationSalarySummary":"$80K - $100K","summaryComponents":[]}}
+        row = {"id":"abc","title":"WordPress Engineer","location":"Remote","descriptionPlain":"Build WP","publishedAt":"2026-09-01T00:00:00Z","isRemote":True,"workplaceType":"Remote","jobUrl":"https://jobs.ashbyhq.com/Acme/abc","compensation":{"scrapeableCompensationSalarySummary":"$80K - $100K","summaryComponents":[]}}
         out = ADAPTERS["ashby"].normalize_records([row], spec)[0]
         self.assertTrue(out["remote"])
         self.assertEqual(out["salary"]["summary"], "$80K - $100K")
@@ -72,6 +72,154 @@ class AdapterTests(unittest.TestCase):
         self.assertTrue(out["remote"])
         self.assertEqual(out["listing_language"],"en")
         self.assertIn("Build WordPress products.",out["description"])
+
+    def test_himalayas_nl_pagination_continues_short_pages_and_obeys_cap(self):
+        from unittest.mock import patch
+        from urllib.parse import parse_qs, urlsplit
+        class Client:
+            def __init__(self): self.params = []
+            def get_json(self, url):
+                params = parse_qs(urlsplit(url).query)
+                self.params.append(params)
+                return {"jobs": [{"guid": str(len(self.params))}]}
+        client = Client()
+        spec = SourceSpec("himalayas", "discovery_api", "himalayas", "shopify",
+                          max_jobs=100, options={"query": "shopify", "country": "NL", "max_pages": 3})
+        with patch("vacature_ingestion.adapters.himalayas.time.sleep"):
+            rows = ADAPTERS["himalayas"].fetch(client, spec)
+        self.assertEqual(3, len(rows))
+        self.assertEqual(["1", "2", "3"], [p["page"][0] for p in client.params])
+        self.assertTrue(all(p["country"] == ["NL"] for p in client.params))
+        self.assertFalse(ADAPTERS["himalayas"].is_complete_snapshot(spec, rows))
+
+    def test_himalayas_browse_uses_current_documented_cursor(self):
+        from unittest.mock import patch
+        from urllib.parse import parse_qs, urlsplit
+        class Client:
+            def __init__(self): self.cursors = []
+            def get_json(self, url):
+                q = parse_qs(urlsplit(url).query)
+                if "offset" in q:
+                    raise AssertionError("deprecated offset must not be sent")
+                cursor = q.get("cursor", [None])[0]
+                self.cursors.append(cursor)
+                start = {None: 0, "page-2": 20, "page-3": 40}[cursor]
+                end = min(start + int(q["limit"][0]), 45)
+                return {"jobs": [{"guid": str(n)} for n in range(start, end)],
+                        "nextCursor": {20: "page-2", 40: "page-3"}.get(end)}
+        client = Client()
+        spec = SourceSpec("himalayas", "discovery_api", "himalayas", "global",
+                          max_jobs=60)
+        with patch("vacature_ingestion.adapters.himalayas.time.sleep"):
+            rows = ADAPTERS["himalayas"].fetch(client, spec)
+        self.assertEqual([None, "page-2", "page-3"], client.cursors)
+        self.assertEqual(45, len(rows))
+
+    def test_himalayas_missing_location_is_not_worldwide_and_epoch_is_iso(self):
+        spec = SourceSpec("himalayas", "discovery_api", "himalayas", "global")
+        row = {"guid": "h1", "title": "Shopify Developer",
+               "applicationLink": "https://himalayas.app/jobs/shopify",
+               "pubDate": 1795000000, "timezoneRestriction": ["UTC+1"],
+               "category": ["Engineering"]}
+        out = ADAPTERS["himalayas"].normalize_records([row], spec)[0]
+        self.assertEqual("Remote", out["location"])
+        self.assertEqual("2026-11-18T11:06:40+00:00", out["published_at"])
+        self.assertEqual(["UTC+1"], out["source_metadata"]["timezone_restrictions"])
+        self.assertEqual(["Engineering"], out["source_metadata"]["categories"])
+
+    def test_himalayas_malformed_payload_is_not_empty_success(self):
+        class Client:
+            def get_json(self, url): return {"error": "invalid"}
+        spec = SourceSpec("himalayas", "discovery_api", "himalayas", "global",
+                          options={"query": "wordpress"})
+        with self.assertRaisesRegex(ValueError, "jobs must be a list"):
+            ADAPTERS["himalayas"].fetch(Client(), spec)
+
+    def test_jobicy_uses_current_documented_count_limit(self):
+        from urllib.parse import parse_qs, urlsplit
+        class Client:
+            def get_json(self, url):
+                self.params = parse_qs(urlsplit(url).query)
+                return {"jobs": []}
+        client = Client()
+        spec = SourceSpec("jobicy-api", "discovery_api", "jobicy", "shopify",
+                          max_jobs=200, options={"tag": "shopify"})
+        ADAPTERS["jobicy"].fetch(client, spec)
+        self.assertEqual(["100"], client.params["count"])
+        self.assertEqual(["shopify"], client.params["tag"])
+
+    def test_jobicy_current_public_route_and_page_count(self):
+        from urllib.parse import urlsplit
+        class Client:
+            def __init__(self, payload): self.payload = payload
+            def get_json(self, url):
+                self.url = url
+                return self.payload
+        spec = SourceSpec("jobicy-api", "discovery_api", "jobicy", "global")
+        good = Client({"success": True, "statusCode": 200, "jobCount": 1,
+                       "jobs": [{"id": 1}], "nextCursor": None, "hasMore": False})
+        self.assertEqual(1, len(ADAPTERS["jobicy"].fetch(good, spec)))
+        self.assertEqual("/api/jobs", urlsplit(good.url).path)
+        bad = Client({"success": True, "jobCount": 2, "jobs": [{"id": 1}]})
+        with self.assertRaisesRegex(ValueError, "jobCount"):
+            ADAPTERS["jobicy"].fetch(bad, spec)
+
+    def test_jobicy_denial_in_successful_http_payload_does_not_fallback(self):
+        class Client:
+            def get_json(self, url):
+                return {"success": False, "statusCode": 429, "jobs": []}
+            def get_text(self, url, headers=None):
+                raise AssertionError("rate-limit response must not switch routes")
+        spec = SourceSpec("jobicy-api", "discovery_api", "jobicy", "global",
+                          options={"rss_fallback_url": "https://jobicy.com/jobs/feed"})
+        with self.assertRaises(FetchError):
+            ADAPTERS["jobicy"].fetch(Client(), spec)
+
+    def test_jobicy_cursor_keeps_filters_and_deduplicates(self):
+        from unittest.mock import patch
+        from urllib.parse import parse_qs, urlsplit
+        class Client:
+            def __init__(self): self.calls = []
+            def get_json(self, url):
+                self.calls.append(parse_qs(urlsplit(url).query))
+                if len(self.calls) == 1:
+                    return {"jobs": [{"id": 1}], "hasMore": True, "nextCursor": "opaque+/="}
+                return {"jobs": [{"id": 1}, {"id": 2}], "hasMore": False, "nextCursor": None}
+        client = Client()
+        spec = SourceSpec("jobicy-api", "discovery_api", "jobicy", "shopify",
+                          max_jobs=300, options={"tag": "shopify", "max_pages": 3})
+        with patch("vacature_ingestion.adapters.jobicy.time.sleep") as sleep:
+            result = ADAPTERS["jobicy"].fetch(client, spec)
+        self.assertEqual([1, 2], [j["id"] for j in result])
+        self.assertEqual(["opaque+/="], client.calls[1]["cursor"])
+        self.assertTrue(all(q["count"] == ["100"] and q["tag"] == ["shopify"] for q in client.calls))
+        sleep.assert_called_once_with(1)
+        self.assertFalse(ADAPTERS["jobicy"].is_complete_snapshot(spec, result))
+
+    def test_jobicy_repeated_or_missing_cursor_is_not_success(self):
+        from unittest.mock import patch
+        class Client:
+            def __init__(self, payload): self.payload = payload
+            def get_json(self, url): return self.payload
+        spec = SourceSpec("jobicy-api", "discovery_api", "jobicy", "global",
+                          max_jobs=300, options={"max_pages": 3})
+        for cursor in ("repeat", None):
+            with self.subTest(cursor=cursor), patch("vacature_ingestion.adapters.jobicy.time.sleep"):
+                with self.assertRaises(ValueError):
+                    ADAPTERS["jobicy"].fetch(Client({"jobs": [{"id": 1}], "hasMore": True, "nextCursor": cursor}), spec)
+
+    def test_jobicy_never_falls_back_after_denial_or_rate_limit(self):
+        class Client:
+            def __init__(self, status): self.status = status
+            def get_json(self, url):
+                raise FetchError("blocked", "no permission", status=self.status)
+            def get_text(self, url, headers=None):
+                raise AssertionError("must not bypass access limits")
+        spec = SourceSpec("jobicy-api", "discovery_api", "jobicy", "global",
+                          options={"rss_fallback_url": "https://jobicy.com/jobs/feed"})
+        for status in (401, 403, 429):
+            with self.subTest(status=status), self.assertRaises(FetchError):
+                ADAPTERS["jobicy"].fetch(Client(status), spec)
 
     def test_himalayas_maps_remote_restrictions_and_salary(self):
         spec=SourceSpec("himalayas","discovery_api","himalayas","global")

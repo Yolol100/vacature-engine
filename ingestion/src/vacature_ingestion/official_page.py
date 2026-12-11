@@ -18,6 +18,9 @@ from typing import Any
 
 from vacature_engine.observations import is_role_specific_vacancy_url
 from vacature_engine.structured import jobposting_signals
+from .ats_resolver import resolve_ats_url
+from .board_ats_discovery import resolve_board_role_link
+from .himalayas_job_check import check_himalayas_job_api
 
 _STATIC_ATS_HOSTS = {
     "ashby": {"jobs.ashbyhq.com"},
@@ -26,7 +29,9 @@ _STATIC_ATS_HOSTS = {
     "lever": {"jobs.lever.co", "jobs.eu.lever.co"},
     "workable": {"apply.workable.com"},
 }
-_LIMIT = 256 * 1024
+# Modern first-party ATS pages can exceed 512 KiB (Lever observed 730,110 bytes).
+# Keep a strict 1 MiB response cap; no redirects or arbitrary hosts allowed.
+_LIMIT = 1024 * 1024
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -177,6 +182,25 @@ def extract_ats_page_signals(html: str, *, title: str, employer: str, today: dat
             "status": "matching_first_party_jobposting"}
 
 
+def _same_exact_role_application(role_url: str, application_url: str, *,
+                                 provider: str, account: str) -> bool:
+    """Reject a form belonging to a different ATS job, including shared hosts."""
+    job_path = urlsplit(role_url).path.rstrip("/")
+    apply_path = urlsplit(application_url).path.rstrip("/")
+    if apply_path in {job_path, job_path + "/apply", job_path + "/application"}:
+        return True
+    # Recruitee links to a candidate form via '/o/<role>/c/new'.
+    if (provider == "recruitee" and job_path.startswith("/o/")
+            and apply_path == job_path + "/c/new"):
+        return True
+    # Jobylon's documented public feed connects these two exact job-ID paths.
+    return (
+        provider == "jobylon-ats"
+        and re.fullmatch(r"/jobs/" + re.escape(account) + r"-[a-z0-9-]+", job_path) is not None
+        and apply_path == "/applications/jobs/" + account + "/create"
+    )
+
+
 def _trusted_tenant_url(url: Any, *, provider: str, account: str) -> bool:
     """An arbitrary Google/board URL cannot become official by hostname alone."""
     if not isinstance(url, str):
@@ -203,8 +227,45 @@ def _trusted_tenant_url(url: Any, *, provider: str, account: str) -> bool:
         host = (parsed.hostname or "").casefold()
         parts = [unquote(p).casefold() for p in parsed.path.split("/") if p]
         tenant = account.casefold()
+        if provider == "talentlyft-ats":
+            # Official TalentLyft public tenant page; not its private REST
+            # API. Exact '/jobs/<role>' or '<brand>/jobs/<role>' only.
+            # Some employers host a branded subsection below their tenant.
+            # The public form is typically embedded on the exact role page.
+            return (
+                host == tenant + ".talentlyft.com"
+                and not parsed.query and not parsed.fragment
+                and len(parts) in {2, 3} and parts[-2] == "jobs"
+                and all(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,160}", part)
+                        for part in parts)
+            )
+        if provider == "recruitee":
+            # No generic tenant/listing pages and no cross-tenant application.
+            # Recruitee's Careers Site API introduces mandatory token auth
+            # in 2027; these are exact public career ROLE pages, not the API.
+            return (host == tenant + ".recruitee.com"
+                    and not parsed.query and not parsed.fragment
+                    and len(parts) in {2, 3, 4}
+                    and parts[0] == "o"
+                    and re.fullmatch(r"[a-z0-9][a-z0-9-]{0,160}", parts[1]) is not None
+                    and (len(parts) == 2
+                         or len(parts) == 3 and parts[2] in {"apply", "application"}
+                         or len(parts) == 4 and parts[2:] == ["c", "new"]))
+        if provider == "jobylon-ats":
+            # A numeric job ID is not an employer identity. The employer and
+            # role must still match an exact first-party visible JobPosting.
+            if host != "emp.jobylon.com" or parsed.query or parsed.fragment:
+                return False
+            detail = (len(parts) == 2 and parts[0] == "jobs"
+                      and re.fullmatch(re.escape(tenant) + r"-[a-z0-9][a-z0-9-]{0,160}", parts[1]) is not None)
+            apply = parts == ["applications", "jobs", tenant, "create"]
+            return detail or apply
         if provider == "personio":
             return host in {tenant + ".jobs.personio.com", tenant + ".jobs.personio.de"} and len(parts) >= 2
+        if provider == "teamtailor":
+            return (tenant == "servebolt" and host == "careers.servebolt.com"
+                    and len(parts) == 2 and parts[0] == "jobs"
+                    and re.fullmatch(r"[1-9]\d*-[a-z0-9-]+", parts[1]) is not None)
         if host not in _STATIC_ATS_HOSTS.get(provider, set()):
             return False
         return bool(parts) and parts[0] == tenant and len(parts) >= 2
@@ -224,13 +285,20 @@ def verified_source_account(row: dict[str, Any], *, active_ids: set[str]) -> tup
     if not instance.startswith(prefix) or not instance[len(prefix):]:
         return None
     account = instance[len(prefix):]
+    if provider == "teamtailor" and (
+            account != "servebolt"
+            or metadata.get("registry_source_id") != "company-servebolt"
+            or "company-servebolt" not in active_ids):
+        return None
     if not _trusted_tenant_url(row.get("canonical_url"), provider=provider, account=account):
+        return None
+    if provider == "jobylon-ats" and not urlsplit(row["canonical_url"]).path.startswith("/jobs/"):
         return None
     return provider, account
 
 
 def _fetch_html(url: str) -> tuple[int, str | None]:
-    """No redirect following, no cookies or secrets; HTTPS trusted tenant only."""
+    """No redirects/cookies/secrets; only call after ATS or board host gating."""
     opener = build_opener(_NoRedirect())
     request = Request(url, headers={
         "User-Agent": "Webactueel-Vacature-Verification/0.1",
@@ -289,9 +357,7 @@ def fetch_official_page_evidence(row: dict[str, Any], *,
         report["status"] = "application_route_unverified"
         return report
     # Same tenant is insufficient: the form must belong to this exact job.
-    job_path = urlsplit(url).path.rstrip("/")
-    apply_path = urlsplit(apply).path.rstrip("/")
-    if apply_path not in {job_path, job_path + "/apply", job_path + "/application"}:
+    if not _same_exact_role_application(url, apply, provider=provider, account=account):
         report["status"] = "application_route_unverified"
         return report
     if apply == url:
@@ -318,3 +384,166 @@ def fetch_official_page_evidence(row: dict[str, Any], *,
         report["application_visible_text"] = " ".join(" ".join(parser._visible).split())
         report["application_html_sha256"] = hashlib.sha256(apply_body.encode("utf-8")).hexdigest()
     return report
+
+
+def probe_discovery_official_ats_link(row: dict[str, Any], *,
+                                      active_ids: set[str], today: date) -> dict[str, Any]:
+    """Bounded first-party read for an ATS link found via Google or a board.
+
+    Discovery remains discovery: even a successful first-party HTTP/JSON-LD
+    probe DOES NOT grant official employer ownership or candidate-fit status.
+    Never fetch arbitrary board URLs, accept ATS tenant roots or follow redirects.
+    Only an already-active provider and a role-specific allowlisted ATS host
+    may be queried. No candidate data is transmitted.
+    """
+    report: dict[str, Any] = {
+        "status": "no_approved_exact_ats_role_link",
+        "official_role_url": None,
+        "official_apply_url": None,
+        "checked_on": today.isoformat(),
+        "attempted": False,
+        "job_http_status": None,
+        "apply_http_status": None,
+        "application_form_detected": False,
+        "first_party_role_match": False,
+        "original_publication_date": None,
+        "remote_from_first_party": None,
+        "applicant_locations": None,
+        "employer_verified": False,
+        "board_page_checked": False,
+        "board_http_status": None,
+        "board_resolution_status": "not_an_approved_board_role",
+        "board_api_checked": False,
+        "board_api_http_status": None,
+        "board_api_status": "not_himalayas",
+        "provider_location_hint": None,
+        "provider_application_url": None,
+    }
+    for field in ("canonical_url", "url", "apply_url"):
+        link = row.get(field)
+        resolved = resolve_ats_url(link) if isinstance(link, str) else None
+        if not resolved or resolved["provider"] not in active_ids:
+            continue
+        provider, account = resolved["provider"], resolved["account"]
+        if not _trusted_tenant_url(link, provider=provider, account=account):
+            continue
+        # Only a same-role ATS application suffix may be stripped. The
+        # official role page is not inferred from a generic careers root.
+        split = urlsplit(link)
+        role_url = link
+        if split.path.rstrip("/").casefold().endswith(("/apply", "/application")):
+            suffix = split.path.rstrip("/").rsplit("/", 1)[-1]
+            role_url = link[:-(len(suffix) + 1)]
+        if not _trusted_tenant_url(role_url, provider=provider, account=account):
+            continue
+        # A synthetic, allowlisted read context is NOT a trusted source
+        # observation. The returned probe is kept distinct from ranking.
+        # An explicit apply link is usable only for this exact role.
+        apply_url = row.get("apply_url")
+        if not (_trusted_tenant_url(apply_url, provider=provider, account=account)
+                and _same_exact_role_application(
+                    role_url, apply_url, provider=provider, account=account
+                )):
+            apply_url = role_url
+            # Lever has a known, exact per-vacancy /apply endpoint; probe it
+            # independently even when the discovered link omits apply_url.
+            if provider == "lever":
+                parts = urlsplit(role_url)
+                apply_url = parts._replace(
+                    path=parts.path.rstrip("/") + "/apply",
+                    query="", fragment="",
+                ).geturl()
+        probe_row = {
+            "source_type": "ats", "source_id": provider,
+            "source_instance": provider + ":" + account,
+            "source_metadata": {"provider": provider},
+            "canonical_url": role_url, "apply_url": apply_url,
+            "title": row.get("title"),
+            "employer": row.get("employer"),
+        }
+        page = fetch_official_page_evidence(
+            probe_row, active_ids=active_ids, today=today,
+        )
+        structured = page.get("structured")
+        info = structured if isinstance(structured, dict) else {}
+        report.update({
+            "status": "first_party_page_probed_unverified_identity",
+            "official_role_url": role_url,
+            "official_apply_url": (
+                apply_url if page.get("apply_http_status") == 200
+                and page.get("application_form_detected") is True else None
+            ),
+            "attempted": page.get("job_http_status") is not None,
+            "job_http_status": page.get("job_http_status"),
+            "apply_http_status": page.get("apply_http_status"),
+            "application_form_detected": page.get("application_form_detected") is True,
+            "first_party_role_match": page.get("status") == "matching_first_party_jobposting",
+            "original_publication_date": info.get("date_posted") if
+                info.get("date_posted_valid") is True else None,
+            "remote_from_first_party": info.get("remote_signal"),
+            "applicant_locations": info.get("applicant_locations"),
+        })
+        return report
+    # Himalayas explicitly documents a public per-job API and protects its
+    # HTML vacancy pages from automated requests. Do not request those pages.
+    # The API can verify a provider listing, not independent employer authority.
+    himalayas = check_himalayas_job_api(row, active_ids=active_ids)
+    if himalayas["board_api_checked"]:
+        report.update({
+            "status": "board_api_only_unverified",
+            "attempted": True,
+            "board_api_checked": True,
+            "board_api_http_status": himalayas["board_api_http_status"],
+            "board_api_status": himalayas["board_api_status"],
+            "provider_location_hint": himalayas["provider_location_hint"],
+            "provider_application_url": himalayas["provider_application_url"],
+        })
+        ats_hint = himalayas["provider_ats_link_hint"]
+        if ats_hint is None:
+            return report
+        official = probe_discovery_official_ats_link({
+            **row, "canonical_url": ats_hint, "url": ats_hint,
+            "apply_url": None,
+        }, active_ids=active_ids, today=today)
+        official.update({
+            "attempted": True,
+            "board_api_checked": True,
+            "board_api_http_status": himalayas["board_api_http_status"],
+            "board_api_status": himalayas["board_api_status"],
+            "provider_location_hint": himalayas["provider_location_hint"],
+            "provider_application_url": himalayas["provider_application_url"],
+        })
+        return official
+    # For other supported boards, only read an exact, active job detail page
+    # and accept a single direct ATS job link as a verification hint.
+    board = resolve_board_role_link(
+        row, active_ids=active_ids, fetch_html=_fetch_html,
+    )
+    if not board["board_page_checked"]:
+        return report
+    report.update({
+        "board_page_checked": True,
+        "board_http_status": board["board_http_status"],
+        "board_resolution_status": board["board_resolution_status"],
+        "attempted": True,
+    })
+    official_link = board["official_role_url"]
+    if official_link is None:
+        report["status"] = "board_only_unverified"
+        return report
+    # This recursion is one hop at most: the new canonical URL is now an ATS
+    # URL, no longer a board-host role URL. It cannot initiate another board GET.
+    ats_row = {
+        **row, "canonical_url": official_link,
+        "url": official_link, "apply_url": None,
+    }
+    official = probe_discovery_official_ats_link(
+        ats_row, active_ids=active_ids, today=today,
+    )
+    official.update({
+        "board_page_checked": True,
+        "board_http_status": board["board_http_status"],
+        "board_resolution_status": board["board_resolution_status"],
+        "attempted": True,
+    })
+    return official

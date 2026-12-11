@@ -21,6 +21,9 @@ class SourceCoverageTests(unittest.TestCase):
         coverage = build_source_coverage(specs, active_rows)
         modes = {row["source_id"]: row["execution_mode"] for row in coverage["sources"]}
         self.assertTrue(coverage["coverage_complete"])
+        self.assertEqual(coverage["coverage_scope"], "routing_plan_only")
+        self.assertFalse(coverage["deep_listing_coverage_complete"])
+        self.assertEqual(coverage["live_listing_evidence_count"], 0)
         self.assertEqual(modes["remote-ok"], "on_demand_adapter")
         self.assertNotIn("github_adapter", coverage["execution_counts"])
         self.assertEqual(["remote-ok"], coverage["adapter_registry_source_ids"])
@@ -43,6 +46,21 @@ class SourceCoverageTests(unittest.TestCase):
         self.assertEqual(modes["greenhouse"], "on_demand_adapter")
         self.assertEqual(modes["company-acme"], "on_demand_adapter")
         self.assertEqual(coverage["live_web_queue_count"], 0)
+
+    def test_three_ats_exact_role_probes_are_not_misreported_as_adapters(self):
+        active = [
+            {"source_id": provider, "source_type": "ats",
+             "base_url": "https://example.test/", "status": "active"}
+            for provider in ("recruitee", "talentlyft-ats", "jobylon-ats")
+        ]
+        coverage = build_source_coverage([], active)
+        self.assertEqual(coverage["active_source_count"], 3)
+        self.assertEqual(coverage["live_web_queue_count"], 3)
+        self.assertEqual(coverage["adapter_registry_source_ids"], [])
+        for entry in coverage["sources"]:
+            self.assertEqual(entry["execution_mode"], "live_web_required")
+            self.assertTrue(entry["supports_exact_role_probe"])
+            self.assertIn("no dedicated repository adapter", entry["reason"])
 
     def test_missing_base_url_fails_closed(self):
         coverage = build_source_coverage(

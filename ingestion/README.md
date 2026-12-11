@@ -56,9 +56,57 @@ configuration. Only the registered `google-jobs` discovery source is allowed.
 Search hits are *not* final verified vacancies and are never complete
 snapshots for vacancy closure.
 
-GitHub Actions contains only offline tests. The only user-facing vacancy
-search entrypoint is an explicit ChatGPT `vacature-search` request. The
-optional free Google adapter remains source-gated and must not be scheduled
-or launched through GitHub Actions.
+Only explicitly requested, on-demand Google/ATS/feed discovery is permitted.
+The live Register's `ingestion_schedule=on_demand_chatgpt_only` is authoritative.
+GitHub Actions runs offline tests, not scheduled searches or public workers.
+A validated zero-price SerpApi account and adequate free quota are required
+before a Google request. Every hit still needs official employer/ATS verification.
+No credentials or private evidence may be committed or published.
+
 
 See [FREE-GOOGLE-DISCOVERY.md](docs/FREE-GOOGLE-DISCOVERY.md).
+See [BOARD-TO-ATS-VERIFICATION.md](docs/BOARD-TO-ATS-VERIFICATION.md) for bounded board-to-first-party checks and Himalayas API rules.
+
+
+## Registered-source batches (read-only discovery)
+
+The source-batch module is an explicitly invoked, standard-library-only
+discovery route for the current WordPress policy. It builds a plan from
+the live active Register and reviewed tenant bindings, not a hard-coded
+source count. It uses documented public JSON/RSS/API routes where available
+and conservative HTML listing inspection otherwise. Exa and Google are
+excluded in this route; Shopify search terms are not used.
+
+With the existing read-only service-account authorization configured:
+
+\`\`\`powershell
+python -m vacature_ingestion.source_batch --spreadsheet-id YOUR_REGISTER_ID --out-dir PRIVATE_RUN_DIRECTORY --batch-size 32 --batches 1 --page-cap 6
+\`\`\`
+
+The trusted ChatGPT controller may instead call the library immediately
+after reading the current Register through its authorized connector.
+No arbitrary snapshot is accepted as CLI authorization. Missing local
+credentials stop the CLI before source requests.
+
+Each page checkpoints atomically under an exclusive writer lock. Resume
+requires the same plan fingerprint. Use --resume-partial to continue a
+saved pagination cursor; --retry-transient allows one bounded repeat of
+an eligible transport failure, never an access denial. Up to four workers
+share per-host pacing, respect robots.txt and reject non-public addresses,
+credentials and redirects. Interrupted lock files require manual ownership
+inspection. Store checkpoint, plan and report only in a private directory.
+
+A complete query is not necessarily a complete source. Generic career
+pages, limited feeds, blocked sources and unresolved ATS tenants remain
+partial. Provider data is discovery evidence only; final verification of
+the precise employer vacancy, original publication date, language, location,
+salary and Register history is a separate controller step. The module
+writes no Register rows, never submits applications, and never schedules
+searches. It returns exit code 2 when coverage is incomplete. Seven
+eligible vacancies are a goal, not a guaranteed result.
+
+## Preferred on-demand provider chain
+
+See [Provider chain](docs/PROVIDER-CHAIN.md) for ordered connector handoff,
+free-only Google, optional local SearXNG, registered direct batches and FTS5.
+The preceding direct-only command remains supported.

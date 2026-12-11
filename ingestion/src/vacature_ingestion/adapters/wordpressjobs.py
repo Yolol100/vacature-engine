@@ -18,6 +18,10 @@ from ..normalize import clean_text, html_to_text
 _FEEDS = {
     "development": "https://jobs.wordpress.net/job_category/development/feed/",
     "design": "https://jobs.wordpress.net/job_category/design/feed/",
+    "general": "https://jobs.wordpress.net/job_category/general/feed/",
+    "support": "https://jobs.wordpress.net/job_category/support/feed/",
+    "plugin-development": "https://jobs.wordpress.net/job_category/plugin-development/feed/",
+    "performance": "https://jobs.wordpress.net/job_category/performance/feed/",
 }
 
 

@@ -110,6 +110,82 @@ def evaluate(t, row, page, assessment):
 
 
 class VerifiedRankingFlowTests(unittest.TestCase):
+    def _salary_enabled_review(self, *, amount=None, min_value=None, max_value=None,
+                               currency="EUR", unit="MONTH",
+                               types=("FULL_TIME",)):
+        t, row, page, assessment = fixture()
+        t["Config"].append({
+            "key": "vacancy_require_verified_salary_for_final", "value": "TRUE",
+        })
+        page["structured"].update({
+            "base_salary_present": amount is not None or min_value is not None
+                                   or max_value is not None,
+            "base_salary_currency": currency,
+            "base_salary_unit": unit,
+            "base_salary_value": amount,
+            "base_salary_min_value": min_value,
+            "base_salary_max_value": max_value,
+            "employment_types": list(types),
+        })
+        config = {r["key"]: r["value"] for r in t["Config"]}
+        assessment.update(assessment_context(row, page, config, t["CandidateEvidence"]))
+        return evaluate(t, row, page, assessment)
+
+    def test_salary_gate_passes_explicit_official_monthly_eur_above_floor(self):
+        result = self._salary_enabled_review(amount=4000)
+        self.assertEqual(1, len(result["final_recommendations"]))
+        self.assertEqual(4000.0, result["final_recommendations"][0]["salary_monthly_eur"])
+
+    def test_salary_gate_converts_only_explicit_annual_eur_into_months(self):
+        result = self._salary_enabled_review(amount=48000, unit="YEAR")
+        self.assertEqual(4000.0, result["final_recommendations"][0]["salary_monthly_eur"])
+
+    def test_salary_gate_never_promotes_unknown_to_fully_verified(self):
+        result = self._salary_enabled_review()
+        self.assertEqual([], result["final_recommendations"])
+        self.assertIn("verified_salary_unknown",
+                      result["review_candidates"][0]["still_to_verify"])
+
+    def test_salary_gate_rejects_proven_under_floor_full_time(self):
+        result = self._salary_enabled_review(amount=3000)
+        self.assertEqual([], result["final_recommendations"])
+        self.assertEqual(1, result["official_exclusion_counts"]["verified_salary_below_minimum"])
+        self.assertEqual(0, result["official_exclusion_counts"]["verified_mandatory_requirement_mismatch"])
+
+    def test_salary_gate_preserves_below_floor_parttime_for_hours_review(self):
+        result = self._salary_enabled_review(amount=2000, types=("PART_TIME",))
+        self.assertEqual([], result["final_recommendations"])
+        self.assertIn("salary_below_floor_hours_not_comparable",
+                      result["review_candidates"][0]["still_to_verify"])
+
+    def test_salary_gate_preserves_mixed_or_unknown_hours_for_review(self):
+        for types in (("FULL_TIME", "PART_TIME"), ("FULL_TIME", "CONTRACTOR"), (), ("PART_TIME",)):
+            with self.subTest(types=types):
+                result = self._salary_enabled_review(amount=3000, types=types)
+                self.assertEqual([], result["final_recommendations"])
+                self.assertIn("salary_below_floor_hours_not_comparable",
+                              result["review_candidates"][0]["still_to_verify"])
+                self.assertEqual(0, result["official_exclusion_counts"]["verified_salary_below_minimum"])
+
+    def test_salary_gate_holds_unconfirmed_ranges_and_wrong_currency(self):
+        for kwargs in (
+            {"min_value": 3000, "max_value": 5000},
+            {"amount": 8000, "currency": "USD"},
+            {"amount": 60, "unit": "HOUR"},
+            {"amount": True},
+            {"min_value": 3500, "max_value": 3000},
+        ):
+            with self.subTest(kwargs=kwargs):
+                result = self._salary_enabled_review(**kwargs)
+                self.assertEqual([], result["final_recommendations"])
+                self.assertGreaterEqual(len(result["review_candidates"]), 1)
+
+    def test_salary_gate_accepts_certified_eur_range_whose_minimum_is_sufficient(self):
+        result = self._salary_enabled_review(min_value=3500, max_value=5500)
+        self.assertEqual(1, len(result["final_recommendations"]))
+        self.assertEqual(3500.0,
+                         result["final_recommendations"][0]["salary_min_monthly_eur"])
+
     def test_explicit_foreign_residence_on_first_party_page_blocks_nl(self):
         # A real official Automattic role is labelled remote, but explicitly
         # considers only North American candidates. Even a stale NL-positive
@@ -487,6 +563,9 @@ class VerifiedRankingFlowTests(unittest.TestCase):
 
     def test_whole_free_run_ranks_without_google_and_does_not_mutate_register(self):
         t, row, page, a = fixture()
+        for source in t["Bronnen"]:
+            if source["source_id"] == "google-jobs":
+                source["status"] = "retired"
         before = copy.deepcopy(t)
         class Runner:
             def __init__(self, path): pass

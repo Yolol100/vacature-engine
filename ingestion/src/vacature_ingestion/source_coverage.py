@@ -16,6 +16,11 @@ _WEB_DISCOVERY_TYPES = {
 }
 _MAILBOX_TYPES = {"application_evidence"}
 
+# These providers can check an already-discovered exact role URL via
+# a first-party public job page, but they do NOT have a configured
+# all-jobs adapter/feed. Never count them as automated source coverage.
+_EXACT_ROLE_PROBE_IDS = {"recruitee", "talentlyft-ats", "jobylon-ats"}
+
 
 def _clean(value: Any) -> str:
     return str(value or "").strip()
@@ -53,7 +58,12 @@ def build_source_coverage(
             reason = "application-evidence sources are reconciled by the mailbox workflow, not vacancy ingestion"
         elif source_type in _WEB_DISCOVERY_TYPES and base_url:
             mode = "live_web_required"
-            reason = "no dedicated repository adapter; route to the caller's live public web/X-ray discovery"
+            reason = (
+                "no dedicated repository adapter; exact-role public ATS page "
+                "verification only after separate discovery and active source gate"
+                if source_type == "ats" and source_id in _EXACT_ROLE_PROBE_IDS
+                else "no dedicated repository adapter; route to the caller's live public web/X-ray discovery"
+            )
         elif source_type in _WEB_DISCOVERY_TYPES:
             mode = "blocked_missing_base_url"
             reason = "active discovery source has no base_url and cannot be routed safely"
@@ -71,6 +81,10 @@ def build_source_coverage(
             "access_mode": _clean(row.get("access_mode")) or None,
             "allowed_listing_languages": _clean(row.get("allowed_listing_languages")) or None,
             "execution_mode": mode,
+            "supports_exact_role_probe": (
+                source_type == "ats" and source_id in _EXACT_ROLE_PROBE_IDS
+                and mode == "live_web_required"
+            ),
             "reason": reason,
         })
 
@@ -80,7 +94,12 @@ def build_source_coverage(
     return {
         "schema_version": 1,
         "active_source_count": len(sources),
+        # Legacy field is ROUTING coverage only: every source has a proposed
+        # adapter/web/browser route. It is NEVER evidence of a live job scan.
         "coverage_complete": not blocked and len(sources) == len(active_ids),
+        "coverage_scope": "routing_plan_only",
+        "deep_listing_coverage_complete": False,
+        "live_listing_evidence_count": 0,
         "execution_counts": dict(sorted(counts.items())),
         "adapter_registry_source_ids": sorted(adapter_ids),
         "live_web_queue_count": len(live_web_queue),

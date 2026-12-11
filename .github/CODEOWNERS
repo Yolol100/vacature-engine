@@ -3,3 +3,9 @@
 /src/ @Yolol100
 /tests/ @Yolol100
 /scripts/ @Yolol100
+
+# Owners for manual source definitions.
+/ingestion/source-specs.deploy.json @Yolol100
+/ingestion/tests/test_source_specs.py @Yolol100
+/.github/workflows/ @Yolol100
+/.github/CODEOWNERS @Yolol100

@@ -17,5 +17,15 @@ Before non-trivial source changes, build a bounded impact context from changed p
 
 GitHub Trending and external repositories are discovery-only. Reuse patterns only after owner-fit, current primary/official verification where needed and license/usage-rights review. Do not import job-board source policy, candidate data or mutable platform assumptions from trend repositories.
 
+## On-demand vacancy discovery
+
+For new explicitly requested searches, prefer the existing provider chain
+documented in ingestion/docs/PROVIDER-CHAIN.md. The trusted vacancy-search
+controller supplies a current authorized Register read, pinned public queries
+and actual connector outcomes; never fabricate a provider visit, spend paid
+credits or use a wrapper to evade provider refusal. Preserve source/candidate
+evidence and apply official-page and history verification before shortlisting.
+No second worker or scheduled execution is authorized.
+
 ## Validation
 Run the repository's existing deterministic, boundary, property/metamorphic and adversarial tests for every affected behavior. Preserve the separation between ingestion state, engine policy and caller-owned application workflows.

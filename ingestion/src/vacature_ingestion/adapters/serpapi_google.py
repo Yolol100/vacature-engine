@@ -10,7 +10,7 @@ import ipaddress
 import os
 import re
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 from .base import Adapter, source_job_id
@@ -22,14 +22,6 @@ from ..http import FetchError
 
 _ACCOUNT_URL = "https://serpapi.com/account.json"
 _SEARCH_URL = "https://serpapi.com/search.json"
-_DEFAULT_QUERIES = (
-    'site:jobs.ashbyhq.com ("WordPress" OR "WooCommerce") remote',
-    'site:job-boards.greenhouse.io ("WordPress" OR "automation") remote',
-    'site:jobs.lever.co ("WordPress" OR "web developer") remote',
-    '"AI workflow automation" (remote OR worldwide)',
-)
-
-
 def _get_json(url: str, *, timeout: float) -> dict:
     """Keep sensitive URL/query/API-key completely out of all exceptions."""
     import json
@@ -98,7 +90,7 @@ def _confirmed_empty_google_result(payload: dict) -> bool:
 
 
 def _safe_candidate_url(value: object) -> str | None:
-    """Reject credentials, local hosts and malformed URL ports before normalization."""
+    """Reject unsafe URLs and Google navigation links before normalization."""
     if not isinstance(value, str):
         return None
     try:
@@ -106,6 +98,20 @@ def _safe_candidate_url(value: object) -> str | None:
         host = (parts.hostname or "").casefold()
         if parts.scheme != "https" or not host or parts.username or parts.password:
             return None
+        # SerpApi can return Google navigation/redirect endpoints as organic
+        # links. They are not employer job URLs, even with a convincing title
+        # or a job URL embedded in their query string. Do not follow redirects.
+        if re.fullmatch(r"(?:[a-z0-9-]+\.)*google\.[a-z]{2,3}(?:\.[a-z]{2,3})?", host.rstrip(".")):
+            # Reject percent-encoded redirects too; never follow or unwrap them.
+            decoded_path = parts.path
+            for _ in range(5):
+                next_path = unquote(decoded_path)
+                if next_path == decoded_path:
+                    break
+                decoded_path = next_path
+            first_path_part = decoded_path.strip("/").split("/", 1)[0].casefold()
+            if first_path_part in {"goto", "url", "aclk"}:
+                return None
         if host == "localhost" or host.endswith((".localhost", ".local", ".test")):
             return None
         # DNS names must end in an alphabetic/public TLD. This also rejects
@@ -136,7 +142,7 @@ class SerpApiGoogleAdapter(Adapter):
         if spec.endpoint:
             raise ValueError("Custom provider endpoints are not accepted")
 
-    def fetch(self, client, spec: SourceSpec) -> list[dict]:
+    def fetch(self, client, spec: SourceSpec, *, on_page=None) -> list[dict]:
         self._validate_spec(spec)
         key = os.environ.get("SERPAPI_API_KEY", "").strip()
         if not key:
@@ -144,7 +150,8 @@ class SerpApiGoogleAdapter(Adapter):
         options = spec.options
         if not isinstance(options, dict):
             raise ValueError("Search options must be a mapping")
-        queries = options.get("queries", list(_DEFAULT_QUERIES))
+        # Approved callers must supply current role terms; never invent a fallback query.
+        queries = options.get("queries")
         if not isinstance(queries, list) or not 1 <= len(queries) <= 20 or any(
             not isinstance(q, str) or not 3 <= len(q.strip()) <= 300 for q in queries
         ):
@@ -200,6 +207,8 @@ class SerpApiGoogleAdapter(Adapter):
                         # The official empty response is not a search failure.
                         # Do not infer a vacancy closure from this empty page.
                         exhausted.add(query)
+                        if on_page is not None:
+                            on_page(query, list(results))
                         continue
                     raise FetchError("provider_error", "Search provider returned an error; stopping")
                 organic = payload.get("organic_results")
@@ -222,10 +231,14 @@ class SerpApiGoogleAdapter(Adapter):
                         })
                         added += 1
                         if len(results) >= spec.max_jobs:
+                            if on_page is not None:
+                                on_page(query, list(results))
                             return results
                 if not organic:
                     # A temporarily duplicate page is not proof that later pages are empty.
                     exhausted.add(query)
+                if on_page is not None:
+                    on_page(query, list(results))
             if len(exhausted) == len(queries):
                 break
         return results

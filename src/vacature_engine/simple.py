@@ -7,6 +7,8 @@ import math
 import re
 from typing import Any
 
+from .current_search_policy import current_scope, current_role_errors
+
 CORE_FIT_ANCHORS = {0.0, 25.0, 40.0, 50.0}
 EVIDENCE_FIT_ANCHORS = {0.0, 10.0, 18.0, 25.0}
 WORKSTYLE_FIT_ANCHORS = {0.0, 5.0, 10.0, 15.0}
@@ -34,6 +36,7 @@ class VacancyPolicy:
     min_evidence_fit: float
     allowed_listing_languages: frozenset[str] | None = None
     target_role_families: frozenset[str] = DEFAULT_TARGET_ROLE_FAMILIES
+    high_income_required: bool = False
 
 
 def _number(value: Any) -> float | None:
@@ -148,7 +151,11 @@ def policy_from_config(config: Mapping[str, Any]) -> VacancyPolicy:
         min_evidence_fit=float(_policy_number(config, "min_evidence_fit")),
         allowed_listing_languages=_policy_languages(config, "allowed_listing_languages"),
         target_role_families=target_role_families,
+        high_income_required=current_scope(config),
     )
+    if policy.high_income_required and (policy.min_monthly_salary_eur < 3000
+            or not 1 <= policy.max_posting_age_days <= 14 or policy.max_output_roles < 5):
+        raise ValueError("Current policy requires EUR 3000, at most 14 days and five roles")
     if policy.min_monthly_salary_eur < 0:
         raise ValueError("min_monthly_salary_eur must be >= 0")
     if policy.max_posting_age_days < 0:
@@ -329,6 +336,12 @@ def eligibility(
         elif required_languages - runtime_policy.allowed_listing_languages:
             reasons.append("required_language_not_allowed")
 
+    if runtime_policy.high_income_required:
+        if posted is None:
+            reasons.append("original_publication_date_required")
+        reasons.extend(current_role_errors(vacancy, today, runtime_policy.min_monthly_salary_eur))
+        if re.search(r"\bshopify\b", str(vacancy.get("title", "")), re.I):
+            reasons.append("excluded_shopify_role")
     salary_known, salary_status = _salary_status(vacancy, runtime_policy.min_monthly_salary_eur)
     if salary_status == "salary_invalid":
         reasons.append(salary_status)

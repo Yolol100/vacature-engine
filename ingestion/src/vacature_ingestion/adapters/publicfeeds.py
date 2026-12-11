@@ -2,19 +2,26 @@ from __future__ import annotations
 
 import re
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from .base import Adapter, source_job_id
 from ..models import SourceSpec
+from ..source_contract import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS
 from ..normalize import clean_text, html_to_text
 
 
-# Only three official, public, read-only feeds. No generic URL fetching.
+# Pinned official, public, read-only feeds. No generic URL fetching.
 _HOSTS = {
     "arbeitnow-api": ("www.arbeitnow.com", "https://www.arbeitnow.com/api/job-board-api"),
     "remote-landers-api": ("remotelanders.com", "https://remotelanders.com/api/jobs"),
     "remotejobs-org": ("remotejobs.org", "https://remotejobs.org/api/v1/jobs"),
     "working-nomads": ("www.workingnomads.com", "https://www.workingnomads.com/api/exposed_jobs/"),
+}
+
+
+_REMOTEJOBS_QUERIES = {
+    "wordpress", "woocommerce", "elementor", "shopify",
+    "web designer", "web developer", "frontend developer", "webflow",
 }
 
 
@@ -56,12 +63,58 @@ class PublicFeedsAdapter(Adapter):
                 rows.extend(x for x in payload["jobs"] if isinstance(x, dict))
         else:
             rows = []
-            for query in ("wordpress", "automation"):
-                url = _HOSTS[spec.source_id][1] + "?q=" + query + "&limit=30&offset=0"
-                payload = client.get_json(url)
-                if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
-                    raise ValueError("Invalid RemoteJobs.org response")
-                rows.extend(x for x in payload["data"] if isinstance(x, dict))
+            query = spec.options.get("query")
+            if query is None:
+                # Preserve the legacy read-only bridge's two-call budget.
+                for term in ("wordpress", "shopify"):
+                    url = _HOSTS[spec.source_id][1] + "?" + urlencode(
+                        {"q": term, "limit": 30, "offset": 0})
+                    payload = client.get_json(url)
+                    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+                        raise ValueError("Invalid RemoteJobs.org response")
+                    rows.extend(x for x in payload["data"] if isinstance(x, dict))
+            else:
+                # On-demand instances use documented, bounded lexical searches.
+                # A cap or changing catalog is never complete snapshot evidence.
+                if not isinstance(query, str) or query not in _REMOTEJOBS_QUERIES:
+                    raise ValueError("Unsupported RemoteJobs.org query")
+                expected_total = None
+                seen_ids: set[str] = set()
+                offset = 0
+                for _ in range(2):
+                    limit = min(50, spec.max_jobs - len(rows))
+                    if limit <= 0:
+                        break
+                    url = _HOSTS[spec.source_id][1] + "?" + urlencode(
+                        {"q": query, "sort": "recent", "limit": limit, "offset": offset})
+                    payload = client.get_json(url)
+                    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+                        raise ValueError("Invalid RemoteJobs.org response")
+                    page, meta = payload["data"], payload.get("pagination")
+                    if (not isinstance(meta, dict)
+                            or type(meta.get("total")) is not int or meta["total"] < 0
+                            or type(meta.get("has_more")) is not bool
+                            or meta.get("offset") != offset or len(page) > limit):
+                        raise ValueError("Invalid RemoteJobs.org pagination")
+                    if expected_total is None:
+                        expected_total = meta["total"]
+                    if expected_total != meta["total"]:
+                        raise ValueError("RemoteJobs.org total changed")
+                    for item in page:
+                        if not isinstance(item, dict) or not item.get("id"):
+                            raise ValueError("Invalid RemoteJobs.org record")
+                        key = str(item["id"])
+                        if key in seen_ids:
+                            raise ValueError("Repeated RemoteJobs.org job ID")
+                        seen_ids.add(key)
+                        rows.append(item)
+                    offset += len(page)
+                    if offset > expected_total or meta["has_more"] != (offset < expected_total):
+                        raise ValueError("Invalid RemoteJobs.org pagination")
+                    if not meta["has_more"]:
+                        break
+                    if not page:
+                        raise ValueError("Empty RemoteJobs.org continuation")
         unique: list[dict[str, Any]] = []
         seen: set[str] = set()
         for row in rows:
@@ -143,7 +196,7 @@ class PublicFeedsAdapter(Adapter):
             # A malformed authority must be quarantinable without leaking its URL.
             raise ValueError("Unexpected public feed job URL: malformed") from error
         # The official .com feed also links to Arbeitnow's documented UK site.
-        allowed_hosts = {base_host, "arbeitnow.com", "www.arbeitnow.co.uk"} if source == "arbeitnow-api" else {base_host}
+        allowed_hosts = PUBLIC_JOB_HOSTS[source]
         # Keep the strict host gate. Distinguish a small, fixed family of
         # failures without echoing provider-controlled URLs to public CI logs.
         if target.scheme != "https" or target.username or target.password:
@@ -158,6 +211,12 @@ class PublicFeedsAdapter(Adapter):
         employer = clean_text(record.get("company_name") or company)
         location = clean_text(record.get("location")) or "Remote (location unverified)"
         remote = bool(record.get("remote")) if source == "arbeitnow-api" else True
+        workplace = "remote" if remote else "unknown"
+        if source == "remotejobs-org":
+            normalized = record.get("location_normalization")
+            arrangement = normalized.get("work_arrangement") if isinstance(normalized, dict) else None
+            workplace = arrangement if arrangement in {"remote", "hybrid", "onsite", "on_site"} else "unknown"
+            remote = True if workplace == "remote" else False if workplace != "unknown" else None
         if source == "arbeitnow-api" and not remote:
             return None
         return {
@@ -172,7 +231,8 @@ class PublicFeedsAdapter(Adapter):
             "title": title,
             "location": location,
             "description": html_to_text(record.get("description")),
-            "published_at": clean_text(record.get("posted_at") or record.get("postedDate")),
+            "published_at": None if source == "remotejobs-org" else clean_text(
+                record.get("posted_at") or record.get("postedDate")),
             "updated_at": None,
             "valid_through": None,
             "employment_type": clean_text(record.get("type")),
@@ -180,9 +240,13 @@ class PublicFeedsAdapter(Adapter):
             "listing_language": spec.listing_language,
             "apply_url": url,
             "remote": remote,
-            "workplace_type": "remote" if remote else "unknown",
+            "workplace_type": workplace,
             "source_metadata": {
                 "provider": source,
+                **({"provider_posted_at": clean_text(record.get("posted_at")),
+                    "original_posting_date_unverified": True,
+                    "discovery_query": spec.options.get("query")}
+                   if source == "remotejobs-org" else {}),
                 "attribution_required": True,
                 "canonical_verification_required": True,
                 "discovery_only": True,

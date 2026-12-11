@@ -237,6 +237,48 @@ class SourceCoverageTests(unittest.TestCase):
         self.assertEqual(plan["google_request_budget"], 8)
         self.assertEqual(len({q["query"] for q in plan["query_plan"]}), 8)
 
+    def test_mixed_live_families_reserve_independent_web_design_discovery(self):
+        rows, config, deploy, seeds = fixture(public_count=14)
+        config["target_role_families"] = "wordpress_ecosystem,web_design_development"
+        config["target_role_search_terms"] = (
+            "wordpress,woocommerce,elementor,web designer,frontend web developer"
+        )
+        for round_index in range(12):
+            with self.subTest(round_index=round_index):
+                plan = build_source_coverage(
+                    rows, deploy, config, seeds,
+                    round_index=round_index, max_google_queries=8, pages=1,
+                )
+                queries = [item["query"] for item in plan["query_plan"]]
+                self.assertTrue(any(
+                    '"web designer"' in query or '"frontend web developer"' in query
+                    for query in queries
+                ))
+                self.assertLessEqual(plan["google_request_budget"], 50)
+                self.assertEqual(len(queries), len(set(queries)))
+                self.assertTrue(any(
+                    '"wordpress"' in query or '"woocommerce"' in query
+                    or '"elementor"' in query or "WordPress" in query
+                    for query in queries
+                ))
+
+    def test_web_query_reservation_does_not_change_single_family_or_tiny_budget(self):
+        rows, config, deploy, seeds = fixture(public_count=14)
+        config["target_role_search_terms"] = "wordpress,web designer"
+        for family, budget in (
+            ("wordpress_ecosystem", 8),
+            ("web_design_development", 8),
+            ("wordpress_ecosystem,web_design_development", 2),
+        ):
+            with self.subTest(family=family, budget=budget):
+                config["target_role_families"] = family
+                plan = build_source_coverage(
+                    rows, deploy, config, seeds,
+                    round_index=0, max_google_queries=budget, pages=10,
+                )
+                self.assertLessEqual(plan["google_query_count"], budget)
+                self.assertLessEqual(plan["google_request_budget"], 50)
+
     def test_no_xray_domains_uses_remaining_free_budget_for_sources(self):
         rows, cfg, deploy, seeds = fixture(public_count=14)
         cfg["google_xray_domains"] = ""

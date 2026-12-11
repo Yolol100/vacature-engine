@@ -30,14 +30,21 @@ def _location_label(record: dict[str, Any]) -> str | None:
         for entry in locations:
             if not isinstance(entry, dict):
                 continue
-            parts = [clean_text(entry.get(key)) for key in ("city", "state_code", "country_name")]
+            parts = [clean_text(entry.get("city")),
+                     clean_text(entry.get("state_code") or entry.get("region")),
+                     clean_text(entry.get("country_name") or entry.get("country"))]
             label = ", ".join(part for part in parts if part)
             if label and label not in labels:
                 labels.append(label)
-    return " / ".join(labels) or None
+    if labels:
+        return " / ".join(labels)
+    return ", ".join(part for key in ("city", "state", "country")
+                     if (part := clean_text(record.get(key)))) or None
 
 
 def _remote(record: dict[str, Any], location_label: str | None) -> bool | None:
+    if record.get("telecommuting") is True:
+        return True
     location = record.get("location")
     if isinstance(location, dict):
         if location.get("telecommuting") is True:
@@ -79,6 +86,21 @@ class WorkableAdapter(Adapter):
         jobs = payload["jobs"]
         if not isinstance(jobs, list):
             raise ValueError("Workable payload jobs must be a list")
+        if spec.endpoint == "https://apply.workable.com/api/v1/widget/accounts/587418":
+            # The public employer page pins this numeric widget account. Do not
+            # treat a changed tenant or incomplete/malformed response as absence.
+            if spec.account != "rocket-dot-n-et" or spec.employer != "Rocket.net" or payload.get("name") != "Rocket.net":
+                raise ValueError("Rocket.net widget tenant mismatch")
+            if any(payload.get(key) for key in ("next", "next_page", "nextPage", "cursor", "pagination", "has_more", "hasMore")):
+                raise ValueError("Unexpected Rocket.net widget pagination")
+            seen = set()
+            for job in jobs:
+                code = job.get("shortcode") if isinstance(job, dict) else None
+                if (not isinstance(code, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", code)
+                        or code in seen or not clean_text(job.get("title"))
+                        or job.get("url") not in {f"https://apply.workable.com/j/{code}", f"https://apply.workable.com/{spec.account}/j/{code}"}):
+                    raise ValueError("Malformed or duplicate Rocket.net widget job")
+                seen.add(code)
         return [job for job in jobs if isinstance(job, dict)][: spec.max_jobs]
 
     def normalize_record(self, record: dict[str, Any], spec: SourceSpec, now: str) -> dict[str, Any] | None:

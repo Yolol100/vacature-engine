@@ -22,16 +22,16 @@ _CORE_TERMS: dict[str, tuple[str, ...]] = {
     "ai_workflow_automation": ("workflow automation", "ai automation", "automation engineer",
                                "ai agents", "ai agent", "n8n", "orchestration"),
 }
-_NL_RE = re.compile(r"\b(?:netherlands|nederland|european union|europe|e\.u\.|eu|worldwide|globally|anywhere)\b", re.I)
+_NL_RE = re.compile(r"\b(?:netherlands|nederland|nl|european union|european economic area|eea|europe|e\.u\.|eu|worldwide|globally|anywhere)\b", re.I)
 _EXCLUDED_NL = re.compile(
     r"\b(?:excluding|excluded|except|not available in|not hiring (?:in|from)|"
     r"no applicants from|cannot work from|outside)\s+(?:the\s+)?"
-    r"(?:netherlands|nederland|european union|europe|e\.u\.|eu)\b",
+    r"(?:netherlands|nederland|nl|european union|european economic area|eea|europe|e\.u\.|eu)\b",
     re.I,
 )
 _BLOCKED_REGIONS = re.compile(
-    r"\b(?:united states|usa|u\.s\.a\.|us only|canada|india|costa rica|latam|latin america|"
-    r"brazil|mexico|colombia|argentina|chile|peru|philippines|"
+    r"\b(?:united states|usa|u\.s\.a\.|us|canada|india|costa rica|latam|latin america|"
+    r"brazil|mexico|colombia|argentina|chile|peru|philippines|morocco|pakistan|"
     r"south africa|australia|uk only|united kingdom)\b", re.I
 )
 # Narrow negative signals only: board/aggregator copy is never proof that
@@ -67,6 +67,50 @@ def geography_signal(value: Any) -> str:
         return "allowed"
     if _BLOCKED_REGIONS.search(location):
         return "restricted"
+    return "unknown"
+
+
+
+_EUROPE_REGION = re.compile(
+    r"\b(?:europe|european union|eu|e\.u\.|eea|european economic area)\b", re.I,
+)
+_EUROPE_COUNTRY = re.compile(
+    r"\b(?:netherlands|nederland|germany|duitsland|france|frankrijk|"
+    r"spain|spanje|italy|italie|poland|polen|portugal|belgium|belgie|"
+    r"austria|sweden|denmark|norway|finland|ireland|united kingdom|uk|"
+    r"switzerland|czechia|czech republic|romania|hungary|greece|croatia|"
+    r"slovakia|slovenia|estonia|latvia|lithuania|luxembourg|malta|"
+    r"cyprus|bulgaria|iceland|liechtenstein)\b", re.I,
+)
+_EXCLUDED_EUROPE = re.compile(
+    r"\b(?:excluding|except|not hiring (?:in|from)|no applicants from|"
+    r"cannot work from|not available in)\s+(?:the\s+)?"
+    r"(?:europe|european union|eu|e\.u\.|eea)\b", re.I,
+)
+
+
+def europe_work_scope(value: Any) -> str:
+    """Regional reach hint, not proof of fully remote work or employment rights.
+
+    A European-country-only listing is not Europe-wide, and an EU-wide role
+    with an explicit Netherlands exclusion still fails the independent NL gate.
+    Use employer page evidence before claiming an eligible application.
+    """
+    if not isinstance(value, str) or not value.strip():
+        return "unknown"
+    location = value.strip()
+    if _EXCLUDED_EUROPE.search(location):
+        return "europe_excluded"
+    if _EUROPE_REGION.search(location) or re.search(
+        r"\b(?:worldwide|globally|anywhere)\b", location, re.I
+    ):
+        if _EXCLUDED_NL.search(location):
+            return "europe_with_nl_exclusion"
+        return "europe_wide_claim"
+    if _EUROPE_COUNTRY.search(location):
+        return "specific_european_country"
+    if _BLOCKED_REGIONS.search(location):
+        return "outside_europe_only_or_restricted"
     return "unknown"
 
 

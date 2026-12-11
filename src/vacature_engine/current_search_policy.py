@@ -1,0 +1,211 @@
+"""Deterministic current-policy gates. The specialist verifies official facts."""
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from ipaddress import ip_address
+import re
+from urllib.parse import urlsplit
+
+INCOME_CLASSIFICATION_ID = "world_bank_fy2027"
+INCOME_SOURCE_URL = ("https://datahelpdesk.worldbank.org/knowledgebase/articles/"
+                     "906519-world-bank-country-and-lending-groups")
+HIGH_INCOME_COUNTRY_CODES = frozenset(
+    "AD AE AG AS AT AU AW BB BE BG BH BM BN BS CA CH CL CR CW CY CZ DE DK "
+    "EE ES FI FO FR GB GG GI GL GR GU GY HK HR HU IE IL IM IS IT JE JP KN "
+    "KR KW KY LI LT LU LV MC MF MO MP MT NC NL NO NR NZ OM PA PF PL PR PT "
+    "PW QA RO RU SA SC SE SG SI SK SM SX TC TT TW US UY VG VI".split()
+)
+HIRING_MARKETS = frozenset({
+    "nl", "europe_including_nl", "high_income_including_nl", "worldwide_including_nl",
+})
+GEO_KEYS = ("employer_country_code", "hiring_market", "employer_region_verified",
+            "hiring_market_verified", "low_wage_targeted_offshore", "geography_evidence_urls")
+
+
+def _https(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        u = urlsplit(value)
+        host = (u.hostname or "").lower().rstrip(".")
+        if (u.scheme != "https" or "." not in host or u.username or u.password
+                or u.port not in (None, 443)
+                or host.endswith((".local", ".internal", ".localhost", ".test"))):
+            return False
+        try:
+            return ip_address(host).is_global
+        except ValueError:
+            return True
+    except ValueError:
+        return False
+
+
+def _text(value):
+    return " ".join(value.split()) if isinstance(value, str) else ""
+
+
+def _number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        return None
+    try:
+        n = Decimal(str(value))
+        return n if n.is_finite() and n > 0 else None
+    except (InvalidOperation, ValueError):
+        return None
+
+
+def current_scope(config):
+    scope = config.get("vacancy_allowed_employer_regions")
+    classification = config.get("vacancy_income_classification_id")
+    version = str(config.get("policy_version", ""))
+    if scope != "world_bank_high_income" and not classification and "high-income" not in version:
+        return False
+    if scope != "world_bank_high_income" or classification != INCOME_CLASSIFICATION_ID:
+        raise ValueError("Current income classification must be reconciled")
+    if config.get("allowed_work_locations") != "NL":
+        raise ValueError("Current high-income policy requires work from NL")
+    if str(config.get("vacancy_require_verified_salary_for_final", "")).upper() != "TRUE":
+        raise ValueError("Current policy requires verified salary")
+    if str(config.get("vacancy_browser_fallback_if_under_target", "")).upper() != "TRUE":
+        raise ValueError("Current policy requires external browser fallback")
+    return True
+
+
+def geography_errors(job):
+    urls = job.get("geography_evidence_urls")
+    if (not isinstance(job.get("employer_country_code"), str)
+            or job["employer_country_code"] not in HIGH_INCOME_COUNTRY_CODES
+            or not isinstance(job.get("hiring_market"), str)
+            or job["hiring_market"] not in HIRING_MARKETS):
+        return ["high_income_employer_or_nl_hiring_market_unverified"]
+    if (job.get("employer_region_verified") is not True
+            or job.get("hiring_market_verified") is not True
+            or job.get("low_wage_targeted_offshore") is not False
+            or not isinstance(urls, list) or not urls or not all(_https(x) for x in urls)):
+        return ["official_geography_or_offshore_evidence_missing"]
+    return []
+
+
+def salary_monthly(evidence, today):
+    """Recompute guaranteed actual-contract lower bound, never FTE or OTE."""
+    if not isinstance(evidence, dict):
+        return None
+    if (evidence.get("guaranteed_base_pay") is not True
+            or evidence.get("amount_is_actual_contract") is not True
+            or not _https(evidence.get("source_url"))):
+        return None
+    amount = _number(evidence.get("lower_bound_amount"))
+    rate = _number(evidence.get("eur_per_currency_unit"))
+    currency = evidence.get("currency")
+    if amount is None or rate is None or not isinstance(currency, str) or not re.fullmatch("[A-Z]{3}", currency):
+        return None
+    if currency == "EUR":
+        if rate != 1:
+            return None
+    else:
+        try:
+            checked = date.fromisoformat(evidence.get("fx_checked_on", ""))
+        except (ValueError, TypeError):
+            return None
+        if not 0 <= (today - checked).days <= 7 or not _https(evidence.get("fx_source_url")):
+            return None
+    period = evidence.get("period")
+    if period == "year":
+        amount /= 12
+    elif period == "week":
+        amount *= Decimal(52) / 12
+    elif period == "hour":
+        hours = _number(evidence.get("guaranteed_hours_per_week"))
+        if hours is None or hours > 168:
+            return None
+        amount *= hours * 52 / 12
+    elif period != "month":
+        return None
+    monthly = amount * rate
+    return monthly if monthly.is_finite() else None
+
+
+def current_role_errors(job, today, floor):
+    errors = geography_errors(job)
+    monthly = salary_monthly(job.get("salary_evidence"), today)
+    claimed = _number(job.get("salary_floor_monthly_eur"))
+    if monthly is None or claimed is None or abs(monthly - claimed) > Decimal("0.01"):
+        errors.append("verified_actual_monthly_salary_required")
+    elif monthly < Decimal(str(floor)):
+        errors.append("verified_actual_salary_lower_bound_below_minimum")
+    return errors
+
+
+def assessment_fields(proof, *, visible, employer_url, role_url, structured, today, floor):
+    """Bind new specialist facts to the existing exact-role assessment."""
+    if not isinstance(proof, dict):
+        return {}, ["current_high_income_salary_assessment_required"]
+    fields = {k: proof.get(k) for k in GEO_KEYS}
+    errors = geography_errors(fields)
+    urls = fields.get("geography_evidence_urls")
+    if (not isinstance(urls, list) or employer_url not in urls or role_url not in urls
+            or len(_text(proof.get("contracting_employer_evidence"))) < 5
+            or len(_text(proof.get("offshore_review"))) < 5):
+        errors.append("independent_contracting_employer_and_hiring_review_required")
+    quote = _text(proof.get("hiring_market_quote"))
+    if len(quote) < 5 or quote not in visible:
+        errors.append("visible_nl_hiring_market_evidence_required")
+    pay = proof.get("salary_evidence")
+    quote = _text(proof.get("salary_quote"))
+    if (not isinstance(pay, dict) or pay.get("source_url") != role_url
+            or len(quote) < 5 or quote not in visible):
+        errors.append("visible_official_actual_contract_salary_required")
+        return {}, errors
+    if pay.get("period") == "hour":
+        hours_quote = _text(proof.get("guaranteed_hours_quote"))
+        if len(hours_quote) < 5 or hours_quote not in visible:
+            errors.append("visible_guaranteed_contract_hours_required")
+    if structured.get("base_salary_present") is True:
+        units = {"HOUR": "hour", "HOURLY": "hour", "WEEK": "week",
+                 "WEEKLY": "week", "MONTH": "month", "MONTHLY": "month",
+                 "YEAR": "year", "YEARLY": "year", "ANNUAL": "year", "ANNUALLY": "year"}
+        exact = structured.get("base_salary_value")
+        low = structured.get("base_salary_min_value")
+        high = structured.get("base_salary_max_value")
+        expected = _number(exact if exact is not None else low)
+        if (expected is None or _number(pay.get("lower_bound_amount")) != expected
+                or (exact is not None and (low is not None or high is not None))
+                or (high is not None and (_number(high) is None or _number(high) < expected))
+                or pay.get("currency") != str(structured.get("base_salary_currency") or "").upper()
+                or pay.get("period") != units.get(str(structured.get("base_salary_unit") or "").upper())):
+            errors.append("conflicting_official_salary_evidence")
+    monthly = salary_monthly(pay, today)
+    if monthly is None:
+        errors.append("verified_actual_monthly_salary_required")
+    elif monthly < Decimal(str(floor)):
+        errors.append("verified_actual_salary_lower_bound_below_minimum")
+    if errors:
+        return {}, list(dict.fromkeys(errors))
+    allowed = {"guaranteed_base_pay", "amount_is_actual_contract", "source_url",
+               "lower_bound_amount", "currency", "period", "eur_per_currency_unit",
+               "guaranteed_hours_per_week", "fx_checked_on", "fx_source_url"}
+    fields["salary_evidence"] = {k: v for k, v in pay.items() if k in allowed}
+    fields["salary_floor_monthly_eur"] = float(monthly)
+    fields["salary_min_monthly_eur"] = float(monthly)
+    return fields, []
+
+
+def external_browser_handoff(verified_rows, target, *, all_active_attempted):
+    """A controller action request, never evidence that a search ran."""
+    if type(target) is not int or target < 5 or type(all_active_attempted) is not bool:
+        raise ValueError("Current policy requires five roles and source attempt status")
+    ids = {r["canonical_url"] for r in verified_rows if isinstance(r, dict)
+           and _https(r.get("canonical_url"))}
+    required = len(ids) < target
+    return {
+        "registered_verified_count": len(ids), "target_count": target,
+        "external_browser_required": required, "provider": "chatgpt_web_browser",
+        "status": "required_not_run" if required else "target_already_verified",
+        "all_active_sources_attempted": all_active_attempted,
+        "registered_pagination_and_external_evidence_required": True,
+        "next_action": (
+            "Finish or document blocked registered coverage, then search outside "
+            "the register until the verified target or evidenced limit. Validate the "
+            "current skill report; no Google or retired route."
+            if required else "Finish or document blocked registered pagination; validate final report."
+        ),
+    }

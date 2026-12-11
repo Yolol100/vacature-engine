@@ -15,8 +15,10 @@ from vacature_ingestion.models import SourceSpec
 from vacature_ingestion.runner import SourceRunResult
 from scripts.one_pass_vacancies import (
     _official_page_exclusion, _missing_ranking_evidence,
+    _previous_index, _history_url_keys,
     RegisterPreflightError, google_free_gate, live_policy, load_register, parse_table,
-    plan_free_source_batches, run_once, screen_review_candidates, select_free_specs,
+    evaluate_observations, plan_free_source_batches, run_once, screen_review_candidates,
+    select_free_specs,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -52,12 +54,66 @@ def tables():
         "CandidateEvidence": [{"evidence_id": "e1", "claim": "WordPress", "active": "TRUE"}],
         "JobSnapshots": [],
     }
+def current_tables():
+    t = tables()
+    for row in t["Bronnen"]:
+        if row["source_id"] == "google-jobs":
+            row["status"] = "retired"
+    return t
+
+
 def observation(url, title="WordPress Developer", source_type="ats", **kwargs):
     return {"canonical_url": url, "url": url, "title": title,
             "source_type": source_type, "source_id": "ashby",
             "employer": "Acme", **kwargs}
 
 class OnePassTests(unittest.TestCase):
+    def test_current_title_policy_excludes_shopify_and_keeps_acf(self):
+        t=tables()
+        t["Config"]=[dict(r,value="wordpress_ecosystem") if r["key"]=="target_role_families" else r
+                     for r in t["Config"]]
+        t["Config"].append({"key":"vacancy_excluded_role_title_terms","value":"shopify"})
+        config={r["key"]:r["value"] for r in t["Config"]}
+        candidates=[
+            observation("https://jobs.ashbyhq.com/acme/shopify-new", title="WordPress and Shopify Developer"),
+            observation("https://jobs.ashbyhq.com/acme/acf-new", title="ACF Plugin Developer"),
+            observation("https://jobs.ashbyhq.com/acme/other-new", title="ACFT Developer"),
+        ]
+        selected,counts=screen_review_candidates(candidates,t,policy_from_config(config),today=date(2026,12,3))
+        self.assertEqual([r["title"] for r in selected],["ACF Plugin Developer"])
+        self.assertGreaterEqual(counts["off_target"],2)
+
+    def test_indexed_review_sort_preserves_original_priority_and_order(self):
+        from scripts.one_pass_vacancies import _review_sort_index, _review_sort_key
+        fixture = {
+            "Config": [{"key": "direct_discovery_order",
+                        "value": "ats, job_board, ats, google"}],
+            "Bronnen": [
+                {"source_id": "a", "status": "retired", "priority": "high"},
+                {"source_id": "a", "status": "ACTIVE", "priority": "low"},
+                {"source_id": "a", "status": "active", "priority": "high"},
+                {"source_id": "b", "status": "active", "priority": "medium"},
+                {"source_id": "google-jobs", "status": "active", "priority": "HIGH"},
+            ],
+        }
+        idx = _review_sort_index(fixture)
+        rows = [
+            {"source_id": "a", "source_type": "ats", "url": "z"},
+            {"source_id": "b", "source_type": "job_board", "url": "b"},
+            {"source_id": "missing", "source_type": "other", "url": "a"},
+            {"source_id": "google-jobs", "source_type": "discovery", "url": "c"},
+            {"source_id": "a", "source_type": "ats", "canonical_url": "a", "url": "z"},
+            {"source_id": "missing", "source_type": ["invalid"], "url": "d"},
+        ]
+        expected = [(0, 2, "z"), (1, 1, "b"), (999, 3, "a"),
+                    (3, 0, "c"), (0, 2, "a"), (999, 3, "d")]
+        self.assertEqual([_review_sort_key(row, fixture, sort_index=idx)
+                          for row in rows], expected)
+        self.assertEqual([_review_sort_key(row, fixture) for row in rows], expected)
+        self.assertEqual(sorted(rows, key=lambda row: _review_sort_key(row, fixture,
+                                                                       sort_index=idx)),
+                         [rows[i] for i in (4, 0, 1, 3, 2, 5)])
+
     def _register_batch_response(self, url):
         from scripts.one_pass_vacancies import SHEETS
         self.assertIn("/values:batchGet?", url)
@@ -131,7 +187,7 @@ class OnePassTests(unittest.TestCase):
                     load_register(include_candidate_evidence=False)
 
     def test_public_run_rejects_private_receipts_or_injected_cv_claims(self):
-        t = tables()
+        t = current_tables()
         with self.assertRaises(ValueError):
             run_once(t, ROOT, "check", private_candidate_evidence_available=False)
         t["CandidateEvidence"] = []
@@ -164,6 +220,67 @@ class OnePassTests(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["status"], "unverified_review_only")
         self.assertNotIn("application_status", rows[0])
+
+    def test_five_explicit_skip_feedback_urls_remain_suppressed_without_vacature_rows(self):
+        t = tables()
+        for row in t["Config"]:
+            if row["key"] == "dedupe_previous_statuses":
+                row["value"] += ",not_interested"
+                break
+        rejected = [
+            ("virtual-colleague-woocommerce-web-developer-20261113-user-skip",
+             "WooCommerce Web Developer",
+             "https://dailyremote.com/remote-job/woo-commerce-web-developer-with-graphic-design-skills-5906035",
+             "feedback_text", "Source"),
+            ("builder-studios-webflow-developer-20261119-user-skip",
+             "Webflow Developer",
+             "https://www.thebuilderstudios.com/job-openings/webflow-developer",
+             "notes", "Official URL"),
+            ("kosli-frontend-developer-20261119-user-skip",
+             "Frontend Developer",
+             "https://www.kosli.com/careers/frontend-developer/",
+             "notes", "Official URL"),
+            ("elevenlabs-website-growth-engineer-20261119-user-skip",
+             "Website Growth Engineer",
+             "https://jobs.ashbyhq.com/elevenlabs/71992118-5b37-4a4a-a862-99e82e02916f",
+             "notes", "Official URL"),
+            ("almaviva-uiux-designer-20261119-user-skip",
+             "UI/UX Designer",
+             "https://almavivadebelgique.be/o/uiux-designer-remote-from-eu-deadline-231126",
+             "notes", "Official URL"),
+        ]
+        for vacancy_id, _, url, column, label in rejected:
+            t["Feedback"].append({"vacancy_id": vacancy_id, "state": "not_interested",
+                                  column: f"Explicit user skip. {label}: {url}. Do not show again."})
+        # Different discovery source and a different candidate ID must not
+        # bypass the user's recorded rejection.
+        findings = [observation(url, title=title) for _, title, url, _, _ in rejected]
+        rows, counts = screen_review_candidates(
+            findings, t, policy_from_config(CONFIG), today=date(2026, 11, 22))
+        self.assertEqual(rows, [])
+        self.assertEqual(counts["previously_registered"], 5)
+        historic, _ = _previous_index(t)
+        self.assertNotIn("url:https://jobs.ashbyhq.com/elevenlabs/unrelated-role", historic)
+
+    def test_skip_notes_cannot_block_careers_root_or_unlabeled_link(self):
+        t = tables()
+        for row in t["Config"]:
+            if row["key"] == "dedupe_previous_statuses":
+                row["value"] += ",not_interested"
+        t["Feedback"].extend([
+            {"vacancy_id": "skip-landing", "state": "not_interested",
+             "notes": "Official URL: https://www.thebuilderstudios.com/job-openings/"},
+            {"vacancy_id": "skip-unlabeled", "state": "not_interested",
+             "notes": "https://jobs.ashbyhq.com/elevenlabs/unlabeled-role"},
+            {"vacancy_id": "skip-not-rejected", "state": "seen",
+             "notes": "Official URL: https://jobs.ashbyhq.com/elevenlabs/seen-role"},
+        ])
+        keys, _ = _previous_index(t)
+        for url in ("https://www.thebuilderstudios.com/job-openings/",
+                    "https://jobs.ashbyhq.com/elevenlabs/unlabeled-role",
+                    "https://jobs.ashbyhq.com/elevenlabs/seen-role"):
+            self.assertFalse(_history_url_keys(url) & keys)
+
 
     def test_only_configured_history_statuses_are_blocking(self):
         t = tables()
@@ -205,6 +322,30 @@ class OnePassTests(unittest.TestCase):
         ], tables(), policy_from_config(CONFIG), today=date(2026, 10, 19))
         self.assertEqual(len(rows), 0)
         self.assertEqual(c["possible_prior_match"], 1)
+
+    def test_google_navigation_urls_never_reach_review_or_specialist_queue(self):
+        from scripts.specialist_handoff import public_specialist_handoff
+
+        # Regression for the three generic Google links from a real live run.
+        redirect_urls = (
+            "https://www.google.com/goto",
+            "https://www.google.com/url?url=https://jobs.lever.co/example/42",
+            "https://www.google.com/aclk?adurl=https://jobs.lever.co/example/42",
+        )
+        discovery = [observation(url, source_type="discovery",
+                                 source_id="google-jobs", employer=None)
+                     for url in redirect_urls]
+        real_role = observation("https://jobs.lever.co/new-team/new-web-role",
+                                title="Web Developer", source_id="lever",
+                                employer="New Team")
+        review, counts = screen_review_candidates(
+            discovery + [real_role], tables(), policy_from_config(CONFIG),
+            today=date(2026, 11, 23), limit=5)
+        expected = ["https://jobs.lever.co/new-team/new-web-role"]
+        self.assertEqual(counts["unsafe_link"], 3)
+        self.assertEqual([row["official_role_candidate_url"] for row in review], expected)
+        self.assertEqual([row["official_role_candidate_url"] for row in
+                          public_specialist_handoff(review)["queue"]], expected)
 
     def test_hard_mismatches_and_google_unknowns(self):
         items = [
@@ -540,6 +681,181 @@ class OnePassTests(unittest.TestCase):
         self.assertIn("verified_core_duties_and_score_anchors", missing)
         self.assertIn("employer_required_work_languages", missing)
 
+    def test_discovery_ats_page_probe_is_bounded_cached_and_not_ranked(self):
+        t = tables()
+        row = observation(
+            "https://jobs.ashbyhq.com/acme/new-role",
+            title="WordPress Designer", source_type="discovery",
+            source_id="google-jobs", apply_url="https://jobs.ashbyhq.com/acme/new-role/apply",
+        )
+        policy = policy_from_config(CONFIG)
+        config = dict(CONFIG)
+        probes = {}
+        page_cache = {}
+        attempted = {
+            "status": "first_party_page_probed_unverified_identity",
+            "attempted": True, "official_role_url": row["canonical_url"],
+            "first_party_role_match": True, "applicant_locations": ["European Union"],
+            "employer_verified": False, "job_http_status": 200,
+            "apply_http_status": 200, "application_form_detected": True,
+        }
+        with patch("scripts.one_pass_vacancies.probe_discovery_official_ats_link",
+                   return_value=attempted) as probe:
+            first = evaluate_observations(
+                [row], t, config, policy, today=date(2026, 10, 19),
+                assessments={}, page_cache=page_cache, probe_cache=probes,
+            )
+            second = evaluate_observations(
+                [row], t, config, policy, today=date(2026, 10, 19),
+                assessments={}, page_cache=page_cache, probe_cache=probes,
+            )
+        probe.assert_called_once()
+        self.assertEqual(first["official_pages_checked"], 1)
+        self.assertEqual(second["discovery_ats_probes"], 1)
+        self.assertEqual(first["final_recommendations"], [])
+        self.assertEqual(first["review_count"], 1)
+        candidate = first["review_candidates"][0]
+        self.assertEqual(candidate["europe_official_scope"], "europe_wide_claim")
+        self.assertEqual(candidate["netherlands_official_scope"], "allowed")
+        self.assertFalse(candidate["automatic_official_probe"]["employer_verified"])
+        self.assertIn("independent_employer_identity_and_specialist_assessment",
+                      candidate["still_to_verify"])
+
+    def test_google_indeed_search_page_is_not_an_exact_job(self):
+        row = observation(
+            "https://www.indeed.com/q-wordpress-specialist-l-remote-jobs.html",
+            title="Wordpress specialist jobs in Remote",
+            employer=None, source_type="discovery", source_id="google-jobs",
+        )
+        reviews, counts = screen_review_candidates(
+            [row], tables(), policy_from_config(CONFIG),
+            today=date(2026, 11, 23),
+        )
+        self.assertEqual(reviews, [])
+        self.assertEqual(counts["non_job_page"], 1)
+
+    def test_editorial_wordpress_article_cannot_enter_vacancy_review(self):
+        findings = [
+            observation(
+                "https://seahawkmedia.com/nl/e-commerce/e-commerce-websites-aangedreven-door-wordpress-woocommerce",
+                title="Top e-commerce websites aangedreven door WordPress & WooCommerce",
+                source_type="discovery", source_id="google-jobs", employer=None,
+            ),
+            observation(
+                "https://example.org/careers/jobs/top-wordpress-developer",
+                title="Top WordPress Developer", source_type="discovery",
+                source_id="google-jobs", employer=None,
+            ),
+        ]
+        rows, counts = screen_review_candidates(
+            findings, tables(), policy_from_config(CONFIG),
+            today=date(2026, 11, 22),
+        )
+        self.assertEqual(counts["non_job_page"], 1)
+        self.assertEqual(len(rows), 1)
+        self.assertIn("top-wordpress-developer",
+                      rows[0]["official_role_candidate_url"])
+
+    def test_discovery_official_probes_hard_stop_at_page_budget(self):
+        t = tables()
+        observations = [
+            observation(
+                "https://jobs.lever.co/new-team/job-" + str(i),
+                title="WordPress Designer " + str(i),
+                source_type="discovery", source_id="google-jobs",
+                employer="New Team",
+            )
+            for i in range(12)
+        ]
+        with patch("scripts.one_pass_vacancies.probe_discovery_official_ats_link",
+                   return_value={"status": "first_party_page_probed_unverified_identity",
+                                 "attempted": True, "job_http_status": 200,
+                                 "first_party_role_match": False}) as probe:
+            result = evaluate_observations(
+                observations, t, dict(CONFIG), policy_from_config(CONFIG),
+                today=date(2026, 10, 19), assessments={}, page_cache={},
+            )
+        self.assertEqual(probe.call_count, 10)
+        self.assertEqual(result["discovery_ats_probes"], 10)
+        self.assertEqual(result["official_pages_checked"], 10)
+        self.assertEqual(result["review_count"], 12)
+        self.assertEqual(sum(
+            item["automatic_official_probe"].get("status") == "official_page_budget_reached"
+            for item in result["review_candidates"]
+        ), 2)
+        self.assertEqual(result["final_recommendations"], [])
+
+    def test_board_only_probes_do_not_count_as_official_ats_verification(self):
+        t = tables()
+        records = [
+            observation(
+                "https://himalayas.app/companies/acme/jobs/wordpress-designer-" + str(i),
+                title="WordPress Designer " + str(i),
+                employer="Acme", source_type="discovery_api",
+                source_id="himalayas",
+            )
+            for i in range(12)
+        ]
+        with patch("scripts.one_pass_vacancies.probe_discovery_official_ats_link",
+                   return_value={"status": "board_only_unverified",
+                                 "attempted": True, "board_page_checked": True,
+                                 "board_http_status": 200,
+                                 "job_http_status": None}) as probe:
+            result = evaluate_observations(
+                records, t, dict(CONFIG), policy_from_config(CONFIG),
+                today=date(2026, 10, 19), assessments={}, page_cache={},
+            )
+        self.assertEqual(probe.call_count, 10)
+        self.assertEqual(result["board_pages_checked"], 10)
+        self.assertEqual(result["official_pages_checked"], 0)
+        self.assertEqual(result["discovery_ats_probes"], 0)
+        self.assertEqual(result["review_count"], 12)
+        self.assertEqual(result["final_recommendations"], [])
+        self.assertEqual(sum(
+            c["automatic_official_probe"].get("status") == "official_page_budget_reached"
+            for c in result["review_candidates"]
+        ), 2)
+
+    def test_unrelated_discovery_pages_remain_unverified_without_ats_requests(self):
+        t = tables()
+        row = observation(
+            "https://himalayas.app/companies/acme/jobs/wordpress-developer",
+            title="WordPress Designer", source_type="discovery_api",
+            source_id="himalayas", apply_url=None, location="Remote",
+        )
+        with patch("scripts.one_pass_vacancies.probe_discovery_official_ats_link",
+                   return_value={"status": "no_approved_exact_ats_role_link",
+                                 "attempted": False}) as probe:
+            result = evaluate_observations(
+                [row], t, dict(CONFIG), policy_from_config(CONFIG),
+                today=date(2026, 10, 19), assessments={}, page_cache={},
+            )
+        probe.assert_called_once()
+        self.assertEqual(result["official_pages_checked"], 0)
+        self.assertFalse(result["final_recommendations"])
+        self.assertEqual(result["review_candidates"][0]["europe_official_scope"], "unknown")
+
+    def test_retired_google_is_not_planned_or_contacted(self):
+        t = tables()
+        for row in t["Bronnen"]:
+            if row["source_id"] == "google-jobs":
+                row["status"] = "retired"
+        t["Config"].append({"key":"vacancy_google_fallback_timing",
+                            "value":"retired_by_user_request_2026-12-01"})
+        with patch("scripts.one_pass_vacancies.google_free_gate") as gate:
+            result = run_once(t, ROOT, "check")
+        gate.assert_not_called()
+        self.assertEqual(result["google"], "retired_by_user")
+        self.assertEqual(result["coverage"]["google_query_count"], 0)
+        self.assertEqual(result["search_requests"], 0)
+        for row in t["Bronnen"]:
+            if row["source_id"] == "google-jobs":
+                row["status"] = "active"
+        with patch("scripts.one_pass_vacancies.google_free_gate") as gate:
+            with self.assertRaises(RegisterPreflightError):
+                run_once(t, ROOT, "page-1")
+            gate.assert_not_called()
+
     def test_missing_key_and_quota_fallback(self):
         s = SourceSpec("google-jobs", "discovery", "serpapi_google", "worldwide",
                        options={"queries": ["WordPress remote"]})
@@ -605,8 +921,8 @@ class OnePassTests(unittest.TestCase):
         self.assertTrue(any(s.source_type in {"discovery_api", "job_board"} for s in selected))
         self.assertTrue(all(s.adapter != "serpapi_google" for s in selected))
 
-    def test_fallback_when_google_blocked_and_no_final_claims(self):
-        t = tables()
+    def test_direct_discovery_after_google_retirement_has_no_final_claims(self):
+        t = current_tables()
         class FakeRunner:
             def __init__(self, path): pass
             def close(self): pass
@@ -615,11 +931,12 @@ class OnePassTests(unittest.TestCase):
                     success=True, fetched=1, normalized=1,
                     observations=[observation("https://jobs.ashbyhq.com/acme/unique",
                                               title="AI Automation Engineer")])
-        with patch("scripts.one_pass_vacancies.google_free_gate", return_value="not_verified_free_or_insufficient_quota"), \
+        with patch("scripts.one_pass_vacancies.google_free_gate") as gate, \
              patch("scripts.one_pass_vacancies.IngestionRunner", FakeRunner):
             result = run_once(t, ROOT, "page-1", today=date(2026, 10, 19),
                               max_free_sources=3)
-        self.assertEqual(result["google"], "not_verified_free_or_insufficient_quota")
+        gate.assert_not_called()
+        self.assertEqual(result["google"], "retired_by_user")
         self.assertGreater(result["fallback_sources_successful"], 0)
         self.assertEqual(result["final_recommendations"], [])
         self.assertEqual(result["review_count"], 1)
@@ -634,7 +951,7 @@ class OnePassTests(unittest.TestCase):
         with patch("scripts.one_pass_vacancies.google_free_gate", return_value="not_configured"), \
              patch("scripts.one_pass_vacancies.IngestionRunner", FailedRunner):
             with self.assertRaises(RuntimeError):
-                run_once(tables(), ROOT, "page-1", max_free_sources=3)
+                run_once(current_tables(), ROOT, "page-1", max_free_sources=3)
 
     def test_rotating_deploy_instances_reaches_sources_after_twenty(self):
         specs = json.loads((ROOT / "ingestion/source-specs.deploy.json").read_text())
@@ -646,68 +963,49 @@ class OnePassTests(unittest.TestCase):
             {"source_id": sid, "status": "active", "source_type": "ats",
              "priority": "medium"} for sid in sorted(unique)
         ]
-        p0 = plan_free_source_batches(
-            specs, t, CONFIG, max_sources=20, round_index=0)
-        p1 = plan_free_source_batches(
-            specs, t, CONFIG, max_sources=20, round_index=1)
-        first = {spec.instance_id for batch in p0 for spec in batch}
-        second = {spec.instance_id for batch in p1 for spec in batch}
-        self.assertEqual(len(first), 20)
-        self.assertEqual(len(second), 20)
-        self.assertEqual(len(first | second), len(specs))
-        self.assertNotEqual(first, second)
-        self.assertTrue(all(len(batch) <= 8 for batch in p0 + p1))
+        self.assertGreater(len(specs), 20)
+        rounds = (len(specs) + 19) // 20
+        plans = [plan_free_source_batches(
+            specs, t, CONFIG, max_sources=20, round_index=i)
+            for i in range(rounds)]
+        windows = [{spec.instance_id for batch in plan for spec in batch}
+                   for plan in plans]
+        self.assertTrue(all(len(window) == 20 for window in windows))
+        self.assertNotEqual(windows[0], windows[1])
+        self.assertEqual(len(set().union(*windows)), len(specs))
+        self.assertTrue(all(len(batch) <= 8 for plan in plans for batch in plan))
+        exhaustive = plan_free_source_batches(
+            specs, t, CONFIG, max_sources=20, exhaustive=True)
+        self.assertEqual(set().union(*windows),
+                         {spec.instance_id for batch in exhaustive for spec in batch})
+        self.assertEqual(sum(map(len, exhaustive)), len(specs))
+        self.assertTrue(all(len(batch) <= 8 for batch in exhaustive))
 
-    def test_generated_google_plan_is_bounded_and_reports_discovery_not_scans(self):
-        t = tables()
-        t["Bronnen"].append({
-            "source_id": "company-special", "status": "active",
-            "source_type": "employer_direct", "priority": "high",
-            "base_url": "https://careers.example.org/openings",
-        })
-        t["Config"].extend([
-            {"key": "target_role_search_terms", "value": "wordpress,woocommerce"},
-            {"key": "google_xray_domains",
-             "value": "jobs.ashbyhq.com,job-boards.greenhouse.io"},
-        ])
-        observed = []
+    def test_stale_config_cannot_reenable_retired_source(self):
+        for sid in ("google-jobs", "serpapi", "searxng"):
+            with self.subTest(source_id=sid):
+                t = current_tables()
+                if sid == "google-jobs":
+                    next(r for r in t["Bronnen"] if r["source_id"] == sid)["status"] = "active"
+                else:
+                    t["Bronnen"].append({"source_id":sid,"source_type":"discovery",
+                                        "status":"active","priority":"high"})
+                # No retirement timing key: even a stale Config cannot activate a retired source.
+                with patch("scripts.one_pass_vacancies.google_free_gate") as gate, \
+                     patch("scripts.one_pass_vacancies.IngestionRunner") as runner:
+                    with self.assertRaises(RegisterPreflightError):
+                        run_once(t, ROOT, "page-1")
+                    gate.assert_not_called()
+                    runner.assert_not_called()
 
-        class FakeRunner:
-            def __init__(self, path): pass
-            def close(self): pass
-            def run_source(self, spec):
-                observed.append(spec)
-                return SourceRunResult(
-                    source_instance=spec.instance_id, success=True,
-                    fetched=0, normalized=0, observations=[],
-                    registry_source_ids=[spec.source_id],
-                )
-
-        with patch("scripts.one_pass_vacancies.google_free_gate",
-                   return_value="ready"), \
-             patch("scripts.one_pass_vacancies.IngestionRunner", FakeRunner), \
-             patch("scripts.one_pass_vacancies.evaluate_observations",
-                   return_value={"final_recommendations": [], "review_count": 0}):
-            result = run_once(
-                t, ROOT, "page-1", today=date(2026, 10, 20),
-                max_free_sources=3, discovery_round=0, google_queries_per_run=8)
-        google = [spec for spec in observed if spec.adapter == "serpapi_google"]
-        self.assertEqual(len(google), 1)
-        queries = google[0].options["queries"]
-        self.assertTrue(any("site:careers.example.org" in q for q in queries))
-        self.assertTrue(any("site:jobs.ashbyhq.com" in q for q in queries))
-        self.assertLessEqual(len(queries), 8)
-        self.assertEqual(google[0].options["max_requests_per_run"], len(queries))
-        coverage = result["coverage"]
-        self.assertEqual(coverage["google_query_count"], len(queries))
-        byid = {item["source_id"]: item for item in coverage["sources"]}
-        self.assertEqual(byid["company-special"]["coverage_route"],
-                         "google_site_discovery_only")
-        self.assertEqual(byid["company-special"]["execution"],
-                         "google_batch_succeeded_query_unconfirmed")
-        self.assertEqual(byid["google-jobs"]["execution"],
-                         "google_provider_batch_succeeded")
-        self.assertEqual(result["final_recommendations"], [])
+    def test_legacy_query_argument_does_not_read_optional_manifest_or_call_gate(self):
+        t = current_tables()
+        with patch("scripts.one_pass_vacancies.google_free_gate") as gate, \
+             patch("scripts.one_pass_vacancies.IngestionRunner") as runner:
+            result = run_once(t, ROOT, "check", google_queries_per_run=20)
+        gate.assert_not_called()
+        runner.assert_not_called()
+        self.assertEqual(result["coverage"]["google_query_count"], 0)
 
     def test_manual_script_entrypoint_imports_without_network(self):
         result = subprocess.run(
@@ -715,12 +1013,12 @@ class OnePassTests(unittest.TestCase):
             cwd=ROOT, capture_output=True, text=True, timeout=10, check=False)
         self.assertEqual(result.returncode, 0, result.stderr[-1500:])
         self.assertIn("--discovery-round", result.stdout)
-        self.assertIn("--google-queries-per-run", result.stdout)
+        self.assertNotIn("--google-queries-per-run", result.stdout)
 
     def test_check_never_fetches_vacancies(self):
         with patch("scripts.one_pass_vacancies.google_free_gate", return_value="ready"), \
              patch("scripts.one_pass_vacancies.IngestionRunner") as runner:
-            result = run_once(tables(), ROOT, "check")
+            result = run_once(current_tables(), ROOT, "check")
         runner.assert_not_called()
         self.assertEqual(result["search_requests"], 0)
         self.assertTrue(result["coverage"]["sources"])

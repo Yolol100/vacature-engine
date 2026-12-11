@@ -16,7 +16,7 @@ from scripts.one_pass_vacancies import (
     run_once, _bounded_exhaustive_config, screen_review_candidates,
 )
 from scripts.source_coverage import complete_source_coverage
-from test_one_pass_vacancies import ROOT, tables
+from test_one_pass_vacancies import ROOT, tables, current_tables
 
 
 class ExhaustiveScanTests(unittest.TestCase):
@@ -163,7 +163,7 @@ class ExhaustiveScanTests(unittest.TestCase):
             run_once(t, ROOT, "check")
 
     def test_run_once_full_source_ledger_does_not_claim_220_job_scans(self):
-        t = tables()
+        t = current_tables()
         t["Config"] += [
             {"key": "vacancy_search_mode", "value": "exhaustive_all_active_sources"},
             {"key": "vacancy_search_stop_when_target_verified", "value": "FALSE"},
@@ -172,9 +172,9 @@ class ExhaustiveScanTests(unittest.TestCase):
             {"source_id": f"company-fake-{i}", "status": "active",
              "source_type": "employer_direct",
              "base_url": f"https://example.org/jobs/{i}", "priority": "medium"}
-            for i in range(213)
+            for i in range(214)
         ]
-        self.assertEqual(len(t["Bronnen"]), 220)
+        self.assertEqual(sum(r["status"] == "active" for r in t["Bronnen"]), 220)
         runner = Mock()
         def fake_run(spec):
             return SourceRunResult(
@@ -286,6 +286,29 @@ class ExhaustiveScanTests(unittest.TestCase):
                             for x in items))
         self.assertTrue(all(not x.get("published_at") for x in items))
         self.assertTrue(all(not x.get("remote") for x in items))
+
+    def test_public_link_discovery_includes_webdesign_shopify_and_frontend(self):
+        html = """
+        <a href="/careers/shopify-theme-developer">Shopify Theme Developer</a>
+        <a href="/jobs/ecommerce-ux-designer">Ecommerce UX Designer</a>
+        <a href="/jobs/frontend-engineer">Frontend Engineer</a>
+        <a href="/careers/web-designer">Web Designer</a>
+        <a href="/careers/shopify-marketing-manager">Shopify Marketing Manager</a>
+        """
+        source = {
+            "source_id": "company-shop", "source_type": "employer_direct",
+            "source_name": "Shop Design", "base_url": "https://example.org/",
+            "status": "active",
+        }
+        items = public_job_links(html, source)
+        self.assertEqual(
+            {x["title"] for x in items},
+            {"Shopify Theme Developer", "Ecommerce UX Designer",
+             "Frontend Engineer", "Web Designer"},
+        )
+        self.assertTrue(all(x["source_type"] == "discovery" for x in items))
+        self.assertTrue(all(x.get("source_metadata", {}).get("public_html_job_link_unverified")
+                            for x in items))
 
     def test_bounded_scan_records_all_failed_and_successful_sources(self):
         rows = [

@@ -1,9 +1,9 @@
 import unittest
 from datetime import date
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from vacature_ingestion.official_page import (
     _trusted_tenant_url, verified_source_account, extract_ats_page_signals,
-    fetch_official_page_evidence,
+    _LIMIT, _fetch_html, fetch_official_page_evidence, probe_discovery_official_ats_link,
 )
 TODAY=date(2026,10,19)
 def row():
@@ -12,6 +12,24 @@ def row():
       "apply_url":"https://jobs.ashbyhq.com/acme/job-123/apply","title":"WordPress Developer","employer":"Acme"}
 HTML='''<html lang="en"><script type="application/ld+json">{"@type":"JobPosting","title":"WordPress Developer","hiringOrganization":{"name":"Acme"},"datePosted":"2026-10-18","jobLocationType":"TELECOMMUTE","applicantLocationRequirements":{"name":"Netherlands"}}</script><body><h1>WordPress Developer</h1><p>Apply for our open engineering role.</p></body></html>'''
 class OfficialPageTests(unittest.TestCase):
+    @patch("vacature_ingestion.official_page.build_opener")
+    def test_html_cap_handles_realistic_730kb_ats_without_unbounded_reads(self, build):
+        response = MagicMock()
+        response.status = 200
+        response.headers.get.return_value = "text/html; charset=utf-8"
+        build.return_value.open.return_value.__enter__.return_value = response
+        self.assertGreaterEqual(_LIMIT, 730110)
+        response.read.return_value = b"<html>" + b"x" * (730110 - 13) + b"</html>"
+        status, body = _fetch_html("https://jobs.lever.co/acme/job-123")
+        self.assertEqual(status, 200)
+        self.assertEqual(len(body), 730110)
+        response.read.assert_called_with(_LIMIT + 1)
+
+        response.read.return_value = b"x" * (_LIMIT + 1)
+        status, body = _fetch_html("https://jobs.lever.co/acme/job-123")
+        self.assertEqual(status, 200)
+        self.assertIsNone(body)
+
     def test_account_bound_and_invalid_domain_rejected(self):
         self.assertEqual(verified_source_account(row(),active_ids={"ashby"}),("ashby","acme"))
         for url in ("https://evil.example/acme/job-123","https://jobs.ashbyhq.com/other/job-123",
@@ -192,6 +210,41 @@ class OfficialPageTests(unittest.TestCase):
         self.assertEqual(result["apply_http_status"],200)
         self.assertFalse(result["application_form_detected"])
 
+    def test_servebolt_teamtailor_requires_both_registered_sources_and_exact_role_url(self):
+        item = {
+            "source_type": "ats",
+            "source_id": "teamtailor",
+            "source_instance": "teamtailor:servebolt",
+            "source_metadata": {
+                "provider": "teamtailor",
+                "registry_source_id": "company-servebolt",
+            },
+            "canonical_url": "https://careers.servebolt.com/jobs/123-wordpress-developer",
+            "title": "WordPress Developer",
+            "employer": "Servebolt",
+        }
+        active = {"teamtailor", "company-servebolt"}
+        self.assertEqual(
+            verified_source_account(item, active_ids=active), ("teamtailor", "servebolt")
+        )
+        self.assertIsNone(verified_source_account(item, active_ids={"teamtailor"}))
+        self.assertIsNone(verified_source_account(item, active_ids={"company-servebolt"}))
+        for url in (
+            "https://careers.servebolt.com/jobs/",
+            "https://careers.servebolt.com/jobs/123",
+            "https://careers.servebolt.com/jobs/123-wordpress-developer/apply",
+            "https://evil.example/jobs/123-wordpress-developer",
+            "https://careers.servebolt.com/other/123-wordpress-developer",
+        ):
+            with self.subTest(url=url):
+                self.assertIsNone(verified_source_account(
+                    {**item, "canonical_url": url}, active_ids=active
+                ))
+        self.assertIsNone(verified_source_account(
+            {**item, "source_metadata": {"provider": "teamtailor"}},
+            active_ids=active,
+        ))
+
     @patch("vacature_ingestion.official_page._fetch_html")
     def test_enabled_form_after_disabled_fieldset_still_proves_application(self,fetch):
         form=("<fieldset disabled><fieldset><input name='unused'></fieldset></fieldset>"
@@ -207,4 +260,105 @@ class OfficialPageTests(unittest.TestCase):
                     fetch.side_effect=[(200,HTML),(200,"<html lang='en'>"+form+"</html>")]
                 result=fetch_official_page_evidence(item,active_ids={"ashby"},today=TODAY)
                 self.assertTrue(result["application_form_detected"])
+    @patch("vacature_ingestion.official_page._fetch_html")
+    def test_discovered_ats_exact_job_and_apply_route_are_probed_without_promotion(self, fetch):
+        form = ("<html lang='en'><form><input type='email' name='email'>"
+                "<input type='file' name='resume'><button type='submit'>Apply</button>"
+                "</form></html>")
+        fetch.side_effect = [(200, HTML), (200, form)]
+        discovered = {
+            **row(), "source_type": "discovery", "source_id": "google-jobs",
+            "source_instance": "google-jobs:worldwide",
+            "source_metadata": {"provider": "serpapi_google"},
+        }
+        report = probe_discovery_official_ats_link(
+            discovered, active_ids={"ashby", "google-jobs"}, today=TODAY,
+        )
+        self.assertEqual(fetch.call_count, 2)
+        self.assertTrue(report["attempted"])
+        self.assertTrue(report["first_party_role_match"])
+        self.assertTrue(report["application_form_detected"])
+        self.assertEqual(report["job_http_status"], 200)
+        self.assertEqual(report["apply_http_status"], 200)
+        self.assertEqual(report["applicant_locations"], ["Netherlands"])
+        self.assertEqual(report["official_apply_url"], "https://jobs.ashbyhq.com/acme/job-123/apply")
+        self.assertFalse(report["employer_verified"])
+        self.assertEqual(report["status"], "first_party_page_probed_unverified_identity")
+
+    @patch("vacature_ingestion.official_page._fetch_html")
+    def test_board_url_without_exact_approved_ats_link_is_not_fetched(self, fetch):
+        discovered = {
+            "canonical_url": "https://himalayas.app/companies/acme/jobs/wordpress-developer",
+            "apply_url": "https://himalayas.app/jobs/apply",
+            "title": "WordPress Developer", "employer": "Acme",
+        }
+        report = probe_discovery_official_ats_link(
+            discovered, active_ids={"ashby", "himalayas"}, today=TODAY,
+        )
+        self.assertFalse(report["attempted"])
+        self.assertEqual(report["status"], "no_approved_exact_ats_role_link")
+        self.assertIsNone(report["official_apply_url"])
+        fetch.assert_not_called()
+
+    @patch("vacature_ingestion.official_page._fetch_html")
+    def test_unapproved_or_unsafe_ats_discovery_links_are_not_fetched(self, fetch):
+        for link in (
+            "https://jobs.ashbyhq.com/acme",
+            "https://evil.test/acme/job-123",
+            "https://jobs.ashbyhq.com.evil.com/acme/job-123",
+            "https://jobs.ashbyhq.com@evil.com/acme/job-123",
+            "http://jobs.ashbyhq.com/acme/job-123",
+            "https://jobs.ashbyhq.com:8443/acme/job-123",
+        ):
+            with self.subTest(link=link):
+                report = probe_discovery_official_ats_link({
+                    "canonical_url": link, "title": "WordPress Developer",
+                    "employer": "Acme",
+                }, active_ids={"ashby"}, today=TODAY)
+                self.assertFalse(report["attempted"])
+        report = probe_discovery_official_ats_link(
+            row(), active_ids={"google-jobs"}, today=TODAY,
+        )
+        self.assertFalse(report["attempted"])
+        fetch.assert_not_called()
+
+    @patch("vacature_ingestion.official_page._fetch_html")
+    def test_lever_exact_apply_route_probed_if_missing_or_wrong_on_discovery(self, fetch):
+        form = ("<html lang='en'><form><input type='email'>"
+                "<input name='resume' type='file'><button type='submit'>Apply</button>"
+                "</form></html>")
+        discovered = {
+            **row(), "source_type": "discovery",
+            "source_id": "google-jobs",
+            "canonical_url": "https://jobs.lever.co/acme/job-123",
+            "apply_url": "https://jobs.lever.co/acme/different-role/apply",
+        }
+        fetch.side_effect = [(200, HTML), (200, form)]
+        report = probe_discovery_official_ats_link(
+            discovered, active_ids={"lever", "google-jobs"}, today=TODAY,
+        )
+        self.assertEqual(fetch.call_count, 2)
+        self.assertEqual(fetch.call_args_list[0].args[0],
+                         "https://jobs.lever.co/acme/job-123")
+        self.assertEqual(fetch.call_args_list[1].args[0],
+                         "https://jobs.lever.co/acme/job-123/apply")
+        self.assertTrue(report["application_form_detected"])
+        self.assertEqual(report["apply_http_status"], 200)
+        self.assertEqual(report["official_apply_url"], "https://jobs.lever.co/acme/job-123/apply")
+        self.assertFalse(report["employer_verified"])
+
+    @patch("vacature_ingestion.official_page._fetch_html", return_value=(200, HTML))
+    def test_missing_employer_on_search_hit_does_not_establish_identity(self, fetch):
+        discovered = {
+            "canonical_url": "https://jobs.ashbyhq.com/acme/job-123",
+            "title": "WordPress Developer", "employer": None,
+        }
+        report = probe_discovery_official_ats_link(
+            discovered, active_ids={"ashby"}, today=TODAY,
+        )
+        self.assertTrue(report["attempted"])
+        self.assertFalse(report["first_party_role_match"])
+        self.assertFalse(report["employer_verified"])
+        self.assertIsNone(report["original_publication_date"])
+
 if __name__=="__main__": unittest.main()

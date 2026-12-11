@@ -97,6 +97,55 @@ class FreeSearchExpansionTests(unittest.TestCase):
         self.assertEqual(result["fallback_batches_completed"], 1)
         self.assertEqual(result["fallback_stop_reason"], "verified_target_reached")
 
+
+    def test_real_verified_ranking_fixture_triggers_stop_after_first_batch(self):
+        """Synthetic offline official-page/CandidateEvidence verification feeds early-stop."""
+        from test_verified_ranking_flow import TODAY, URL, fixture
+        from vacature_engine.simple import policy_from_config
+        from scripts.one_pass_vacancies import evaluate_observations
+
+        tables, verified_row, official_page, assessment = fixture()
+        config = {entry["key"]: entry["value"] for entry in tables["Config"]}
+        specs_with_verified_first = [
+            {"source_id": "ashby", "source_type": "ats", "adapter": "ashby",
+             "account": "fixtureco"},
+            *specs(12),
+        ]
+        batches = plan_free_source_batches(
+            specs_with_verified_first, registry(), CONFIG, max_sources=13,
+        )
+
+        class VerifiedFixtureRunner(FakeRunner):
+            def run_source(self, source):
+                self.calls.append(source.instance_id)
+                observations = [verified_row] if source.account == "fixtureco" else []
+                return SourceRunResult(
+                    source_instance=source.instance_id, success=True,
+                    fetched=len(observations), normalized=len(observations),
+                    observations=observations,
+                )
+
+        runner = VerifiedFixtureRunner()
+        def real_verified_evaluation(observations):
+            return evaluate_observations(
+                observations, tables, config, policy_from_config(config),
+                today=TODAY, assessments={URL: assessment},
+                page_cache={URL: official_page},
+            )
+
+        report = run_free_discovery_batches(
+            runner, batches, initial_observations=[],
+            evaluate=real_verified_evaluation, target_verified=1,
+        )
+        recommendations = report["evaluation"]["final_recommendations"]
+        self.assertEqual(len(recommendations), 1)
+        self.assertEqual(recommendations[0]["canonical_url"], URL)
+        self.assertGreaterEqual(recommendations[0]["score"], 75)
+        self.assertEqual(report["fallback_stop_reason"], "verified_target_reached")
+        self.assertEqual(report["fallback_batches_completed"], 1)
+        self.assertEqual(report["fallback_sources_attempted"], 8)
+        self.assertEqual(len(runner.calls), 8)
+
     def test_total_budget_covers_multiple_batches_without_repeating_sources(self):
         batches = plan_free_source_batches(specs(30), registry(), CONFIG,
                                            max_sources=20)
@@ -179,6 +228,23 @@ class FreeSearchExpansionTests(unittest.TestCase):
                          ["we-work-remotely", "remote-ok", "ashby", "ashby"])
         self.assertEqual(len({spec.instance_id for batch in batches for spec in batch}), 14)
 
+    def test_exhaustive_wwr_uses_bounded_feed_limit_without_raising_other_caps(self):
+        raw = specs(2) + [{"source_id": "we-work-remotely", "source_type": "job_board",
+                          "adapter": "weworkremotely", "account": "sales-marketing", "max_jobs": 400},
+                         {"source_id": "we-work-remotely", "source_type": "job_board",
+                          "adapter": "weworkremotely", "account": "design", "max_jobs": 40}]
+        tables = registry(source_row("we-work-remotely", "job_board"))
+        for exhaustive in (False, True):
+            rows = [s for b in plan_free_source_batches(raw, tables, CONFIG, max_sources=4,
+                                                        exhaustive=exhaustive) for s in b]
+            caps = {s.account: s.max_jobs for s in rows}
+            self.assertEqual(caps["sales-marketing"], 400 if exhaustive else 80)
+            self.assertEqual(caps["design"], 40)
+            self.assertEqual(caps["employer-0"], 80)
+        retired = registry(source_row("we-work-remotely", "job_board", status="retired"))
+        self.assertTrue(all(s.source_id != "we-work-remotely" for b in plan_free_source_batches(
+            raw, retired, CONFIG, max_sources=4, exhaustive=True) for s in b))
+
     def test_source_failures_do_not_retry_or_stop_later_rounds(self):
         source = SourceSpec("ashby", "ats", "ashby", "failed")
         good = SourceSpec("ashby", "ats", "ashby", "good")
@@ -250,54 +316,49 @@ class FreeSearchExpansionTests(unittest.TestCase):
         for private in ("private", "secret", "https://", "failure_message", "observations", "claim"):
             self.assertNotIn(private, encoded)
 
-    def test_run_once_audits_google_only_when_a_search_was_attempted(self):
-        from test_one_pass_vacancies import ROOT, tables
+    def test_run_once_audits_only_actual_permitted_source_attempts(self):
+        from test_one_pass_vacancies import ROOT, current_tables
 
-        for gate, google_failed, free_failed in (
-            ("ready", False, False), ("ready", True, False), ("ready", False, True),
-            ("not_verified_free_or_insufficient_quota", False, False),
-        ):
-            with self.subTest(gate=gate, google_failed=google_failed, free_failed=free_failed):
-                live_tables = tables()
+        for former_gate in ("ready", "not_verified_free_or_insufficient_quota"):
+            with self.subTest(former_gate=former_gate):
+                live_tables = current_tables()
                 before = json.dumps(live_tables, sort_keys=True)
                 runner = Mock()
 
                 def run_source(source):
-                    failed = google_failed if source.adapter == "serpapi_google" else free_failed
+                    self.assertNotEqual(source.adapter, "serpapi_google")
                     return SourceRunResult(
                         source_instance=source.instance_id, registry_source_ids=[source.source_id],
-                        started_at="2026-10-19T08:00:00+00:00", success=not failed,
+                        started_at="2026-10-19T08:00:00+00:00", success=True,
                         fetched=0, normalized=0,
-                        failure_category="network_error" if failed else None,
-                        failure_message="private error https://private.example/secret" if failed else None,
                     )
 
                 runner.run_source.side_effect = run_source
-                with patch("scripts.one_pass_vacancies.google_free_gate", return_value=gate), \
+                with patch("scripts.one_pass_vacancies.google_free_gate", return_value=former_gate) as gate, \
                      patch("scripts.one_pass_vacancies.IngestionRunner", return_value=runner), \
                      patch("scripts.one_pass_vacancies.evaluate_observations", return_value=pending([])), \
                      patch("scripts.one_pass_vacancies._request_json") as external:
                     report = run_once(live_tables, ROOT, "page-1", max_free_sources=1)
+                gate.assert_not_called()
                 external.assert_not_called()
                 self.assertEqual(json.dumps(live_tables, sort_keys=True), before)
                 attempts = report["source_attempts"]
-                self.assertEqual(len(attempts), 2 if gate == "ready" else 1)
+                self.assertEqual(len(attempts), 1)
                 self.assertEqual([attempt["source_instance"] for attempt in attempts],
                                  [call.args[0].instance_id for call in runner.run_source.call_args_list])
-                if gate == "ready":
-                    self.assertEqual(attempts[0]["registry_source_ids"], ["google-jobs"])
-                    self.assertEqual(attempts[0]["success"], not google_failed)
+                self.assertNotIn("google-jobs", attempts[0]["registry_source_ids"])
                 self.assertNotIn("private", json.dumps(attempts))
                 runner.close.assert_called_once()
 
-        with patch("scripts.one_pass_vacancies.google_free_gate", return_value="ready"), \
+        with patch("scripts.one_pass_vacancies.google_free_gate") as gate, \
              patch("scripts.one_pass_vacancies.IngestionRunner") as runner:
-            report = run_once(tables(), ROOT, "check")
+            report = run_once(current_tables(), ROOT, "check")
+        gate.assert_not_called()
         runner.assert_not_called()
         self.assertEqual(report["source_attempts"], [])
 
     def test_total_failure_cli_keeps_safe_audit_file_and_blocked_exit(self):
-        from test_one_pass_vacancies import ROOT, tables
+        from test_one_pass_vacancies import ROOT, current_tables
 
         runner = Mock()
         runner.run_source.side_effect = lambda source: SourceRunResult(
@@ -306,7 +367,7 @@ class FreeSearchExpansionTests(unittest.TestCase):
             fetched=0, normalized=0, failure_category="network_error",
             failure_message="private error https://private.example/?api_key=secret",
         )
-        live_tables = tables()
+        live_tables = current_tables()
         before = json.dumps(live_tables, sort_keys=True)
         with tempfile.TemporaryDirectory() as temp:
             out = Path(temp) / "blocked.json"

@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
 from argparse import Namespace
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from vacature_ingestion.cli import _registry_gated_specs, cmd_ingest, cmd_ingest_many
+from vacature_ingestion.cli import _registry_gated_specs, cmd_ingest, cmd_ingest_many, cmd_benchmark
 from vacature_ingestion.registry_filter import RegistrySourceError
 
 GOOD = {
@@ -17,6 +19,14 @@ GOOD = {
 RETIRED = {**GOOD, "source_id": "retired-source", "account": "retired-tenant"}
 
 class RegistryCliGuardTests(unittest.TestCase):
+    def test_benchmark_without_unix_resource_reports_unknown_memory(self):
+        output = io.StringIO()
+        with patch("vacature_ingestion.cli.resource", None), redirect_stdout(output):
+            self.assertEqual(cmd_benchmark(Namespace(count=3)), 0)
+        result = json.loads(output.getvalue())
+        self.assertEqual(result["benchmark_count"], 3)
+        self.assertIsNone(result["max_rss_kb"])
+
     def test_direct_single_ingest_blocks_inactive_before_runner(self):
         with tempfile.TemporaryDirectory() as tmp:
             filename = Path(tmp) / "source.json"

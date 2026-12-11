@@ -94,7 +94,12 @@ def read_discovery(provider: str, client=None, *, manifest_path=None) -> list[di
     specs = json.loads(Path(path).read_text(encoding="utf-8"))
     if not isinstance(specs, list):
         raise ValueError("Invalid deployment source manifest")
-    matches = [row for row in specs if isinstance(row, dict) and row.get("source_id") == provider]
+    # The legacy bridge intentionally runs one pinned instance per provider.
+    # The on-demand runner handles additional query/category instances.
+    primary_account = "programming" if provider == "we-work-remotely" else "global"
+    matches = [row for row in specs if isinstance(row, dict)
+               and row.get("source_id") == provider
+               and row.get("account") == primary_account]
     if len(matches) != 1:
         raise ValueError("Missing or duplicate discovery source")
     raw = matches[0]

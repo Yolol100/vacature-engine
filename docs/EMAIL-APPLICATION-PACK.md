@@ -14,7 +14,7 @@ Owner: `vacature-search` under `webactueel-workflow`. Live Vacature Register Con
 1. Use Outlook when selected by live Config. Search existing Outlook drafts and exact recipient/role before creating any new draft. Gmail historical checks are read-only unless separately authorized.
 2. When connector supports in-place update/removal, replace the old CV attachment on the existing draft. Otherwise, create a replacement only after checking the original, verify the new draft with exactly one correct CV, then retire the old draft. Never stack multiple active drafts.
 3. Read back recipient, subject, body, exact attachment names/count and unsent state. A draft never means submitted. Do not fabricate `draft_created_at` or claim attachment-content verification from a filename alone.
-4. Record verified `draft_provider`, `draft_id`, `cv_file_name` and evidence in live Register only after readback. No automatic sending.
+4. Record verified `draft_provider`, `draft_id`, `cv_file_name` and evidence in live Register only after readback. Preparation never sends. A separately authorized exact batch may be sent only by the execution owner under the live Config and active skills, after exact recipient, consent, content, attachment hash, deduplication and actual provider capability checks. Follow the form contract's one-attempt and receipt reconciliation rules. No unsolicited follow-ups or ambiguous retry.
 
 ## Final QA
 

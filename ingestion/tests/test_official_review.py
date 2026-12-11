@@ -40,6 +40,33 @@ def official(location="Remote - Costa Rica", **changes):
     return row
 
 
+
+from vacature_ingestion.official_review import europe_work_scope
+
+
+class EuropeanScopeTests(unittest.TestCase):
+    def test_region_eligibility_requires_explicit_employer_text(self):
+        cases = {
+            "Remote - European Union": "europe_wide_claim",
+            "Europe excluding Netherlands": "europe_with_nl_exclusion",
+            "Fully remote from Netherlands": "specific_european_country",
+            "Remote - Spain only": "specific_european_country",
+            "United States only": "outside_europe_only_or_restricted",
+            "US": "outside_europe_only_or_restricted",
+            "Morocco": "outside_europe_only_or_restricted",
+            "Croatia": "specific_european_country",
+            "No applicants from Europe": "europe_excluded",
+            "Remote": "unknown",
+            "": "unknown",
+        }
+        for value, status in cases.items():
+            with self.subTest(value=value):
+                self.assertEqual(europe_work_scope(value), status)
+        self.assertEqual(europe_work_scope(None), "unknown")
+        self.assertEqual(geography_signal("US"), "restricted")
+        self.assertEqual(geography_signal("Morocco"), "restricted")
+        self.assertEqual(geography_signal("Croatia"), "unknown")
+
 class OfficialReviewTests(unittest.TestCase):
     def test_restricted_country_is_not_netherlands(self):
         for country in ("Remote - Costa Rica", "Remote United States", "India only",

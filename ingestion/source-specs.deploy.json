@@ -30,6 +30,66 @@
     "retries": 1
   },
   {
+    "source_id": "wordpress-jobs",
+    "source_type": "wordpress_discovery",
+    "adapter": "wordpressjobs",
+    "account": "general",
+    "endpoint": "https://jobs.wordpress.net/job_category/general/feed/",
+    "listing_language": "en",
+    "max_jobs": 80,
+    "options": {
+      "discovery_only": true
+    },
+    "max_response_bytes": 1048576,
+    "timeout_seconds": 12,
+    "retries": 1
+  },
+  {
+    "source_id": "wordpress-jobs",
+    "source_type": "wordpress_discovery",
+    "adapter": "wordpressjobs",
+    "account": "support",
+    "endpoint": "https://jobs.wordpress.net/job_category/support/feed/",
+    "listing_language": "en",
+    "max_jobs": 80,
+    "options": {
+      "discovery_only": true
+    },
+    "max_response_bytes": 1048576,
+    "timeout_seconds": 12,
+    "retries": 1
+  },
+  {
+    "source_id": "wordpress-jobs",
+    "source_type": "wordpress_discovery",
+    "adapter": "wordpressjobs",
+    "account": "plugin-development",
+    "endpoint": "https://jobs.wordpress.net/job_category/plugin-development/feed/",
+    "listing_language": "en",
+    "max_jobs": 80,
+    "options": {
+      "discovery_only": true
+    },
+    "max_response_bytes": 1048576,
+    "timeout_seconds": 12,
+    "retries": 1
+  },
+  {
+    "source_id": "wordpress-jobs",
+    "source_type": "wordpress_discovery",
+    "adapter": "wordpressjobs",
+    "account": "performance",
+    "endpoint": "https://jobs.wordpress.net/job_category/performance/feed/",
+    "listing_language": "en",
+    "max_jobs": 80,
+    "options": {
+      "discovery_only": true
+    },
+    "max_response_bytes": 1048576,
+    "timeout_seconds": 12,
+    "retries": 1
+  },
+  {
     "source_id": "greenhouse",
     "source_type": "ats",
     "adapter": "greenhouse",
@@ -37,7 +97,8 @@
     "employer": "Automattic",
     "max_jobs": 20000,
     "options": {
-      "registry_source_id": "company-automattic"
+      "registry_source_id": "company-automattic",
+      "original_date_detail_limit": 8
     }
   },
   {
@@ -72,7 +133,8 @@
     "employer": "Acquia",
     "max_jobs": 20000,
     "options": {
-      "registry_source_id": "company-acquia"
+      "registry_source_id": "company-acquia",
+      "original_date_detail_limit": 8
     }
   },
   {
@@ -113,7 +175,8 @@
     "employer": "GitLab",
     "max_jobs": 20000,
     "options": {
-      "registry_source_id": "company-gitlab"
+      "registry_source_id": "company-gitlab",
+      "original_date_detail_limit": 8
     }
   },
   {
@@ -124,7 +187,8 @@
     "employer": "DigitalOcean",
     "max_jobs": 20000,
     "options": {
-      "registry_source_id": "company-digitalocean"
+      "registry_source_id": "company-digitalocean",
+      "original_date_detail_limit": 8
     }
   },
   {
@@ -135,18 +199,8 @@
     "employer": "Pantheon",
     "max_jobs": 20000,
     "options": {
-      "registry_source_id": "company-pantheon"
-    }
-  },
-  {
-    "source_id": "ashby",
-    "source_type": "ats",
-    "adapter": "ashby",
-    "account": "zapier",
-    "employer": "Zapier",
-    "max_jobs": 20000,
-    "options": {
-      "registry_source_id": "company-zapier"
+      "registry_source_id": "company-pantheon",
+      "original_date_detail_limit": 8
     }
   },
   {
@@ -187,28 +241,197 @@
     }
   },
   {
-    "source_id": "ashby",
-    "source_type": "ats",
-    "adapter": "ashby",
-    "account": "n8n",
-    "employer": "n8n",
-    "listing_language": "en",
-    "max_jobs": 20000,
-    "options": {
-      "registry_source_id": "company-n8n"
-    }
-  },
-  {
     "source_id": "we-work-remotely",
     "source_type": "job_board",
     "adapter": "weworkremotely",
     "account": "programming",
     "endpoint": "https://weworkremotely.com/categories/remote-programming-jobs.rss",
     "listing_language": "en",
-    "max_jobs": 200,
+    "max_jobs": 400,
     "options": {
       "feed_scope": "programming",
       "attribution_required": true
+    }
+  },
+  {
+    "source_id": "we-work-remotely",
+    "source_type": "job_board",
+    "adapter": "weworkremotely",
+    "account": "design",
+    "endpoint": "https://weworkremotely.com/categories/remote-design-jobs.rss",
+    "listing_language": "en",
+    "max_jobs": 400,
+    "options": {
+      "feed_scope": "design",
+      "attribution_required": true,
+      "canonical_verification_required": true
+    }
+  },
+  {
+    "source_id": "we-work-remotely",
+    "source_type": "job_board",
+    "adapter": "weworkremotely",
+    "account": "front-end",
+    "endpoint": "https://weworkremotely.com/categories/remote-front-end-programming-jobs.rss",
+    "listing_language": "en",
+    "max_jobs": 400,
+    "options": {
+      "feed_scope": "front-end",
+      "attribution_required": true,
+      "canonical_verification_required": true
+    }
+  },
+  {
+    "source_id": "we-work-remotely",
+    "source_type": "job_board",
+    "adapter": "weworkremotely",
+    "account": "all",
+    "endpoint": "https://weworkremotely.com/remote-jobs.rss",
+    "listing_language": "en",
+    "max_jobs": 400,
+    "timeout_seconds": 12,
+    "retries": 0,
+    "max_response_bytes": 4250000,
+    "options": {
+      "feed_scope": "all",
+      "attribution_required": true,
+      "canonical_verification_required": true
+    }
+  },
+  {
+    "source_id": "we-work-remotely",
+    "source_type": "job_board",
+    "adapter": "weworkremotely",
+    "account": "customer-support",
+    "endpoint": "https://weworkremotely.com/categories/remote-customer-support-jobs.rss",
+    "listing_language": "en",
+    "max_jobs": 400,
+    "timeout_seconds": 12,
+    "retries": 0,
+    "max_response_bytes": 4250000,
+    "options": {
+      "feed_scope": "customer-support",
+      "attribution_required": true,
+      "canonical_verification_required": true
+    }
+  },
+  {
+    "source_id": "we-work-remotely",
+    "source_type": "job_board",
+    "adapter": "weworkremotely",
+    "account": "product",
+    "endpoint": "https://weworkremotely.com/categories/remote-product-jobs.rss",
+    "listing_language": "en",
+    "max_jobs": 400,
+    "timeout_seconds": 12,
+    "retries": 0,
+    "max_response_bytes": 4250000,
+    "options": {
+      "feed_scope": "product",
+      "attribution_required": true,
+      "canonical_verification_required": true
+    }
+  },
+  {
+    "source_id": "we-work-remotely",
+    "source_type": "job_board",
+    "adapter": "weworkremotely",
+    "account": "full-stack",
+    "endpoint": "https://weworkremotely.com/categories/remote-full-stack-programming-jobs.rss",
+    "listing_language": "en",
+    "max_jobs": 400,
+    "timeout_seconds": 12,
+    "retries": 0,
+    "max_response_bytes": 4250000,
+    "options": {
+      "feed_scope": "full-stack",
+      "attribution_required": true,
+      "canonical_verification_required": true
+    }
+  },
+  {
+    "source_id": "we-work-remotely",
+    "source_type": "job_board",
+    "adapter": "weworkremotely",
+    "account": "back-end",
+    "endpoint": "https://weworkremotely.com/categories/remote-back-end-programming-jobs.rss",
+    "listing_language": "en",
+    "max_jobs": 400,
+    "timeout_seconds": 12,
+    "retries": 0,
+    "max_response_bytes": 4250000,
+    "options": {
+      "feed_scope": "back-end",
+      "attribution_required": true,
+      "canonical_verification_required": true
+    }
+  },
+  {
+    "source_id": "we-work-remotely",
+    "source_type": "job_board",
+    "adapter": "weworkremotely",
+    "account": "sales-marketing",
+    "endpoint": "https://weworkremotely.com/categories/remote-sales-and-marketing-jobs.rss",
+    "listing_language": "en",
+    "max_jobs": 400,
+    "timeout_seconds": 12,
+    "retries": 0,
+    "max_response_bytes": 4250000,
+    "options": {
+      "feed_scope": "sales-marketing",
+      "attribution_required": true,
+      "canonical_verification_required": true
+    }
+  },
+  {
+    "source_id": "we-work-remotely",
+    "source_type": "job_board",
+    "adapter": "weworkremotely",
+    "account": "management-finance",
+    "endpoint": "https://weworkremotely.com/categories/remote-management-and-finance-jobs.rss",
+    "listing_language": "en",
+    "max_jobs": 400,
+    "timeout_seconds": 12,
+    "retries": 0,
+    "max_response_bytes": 4250000,
+    "options": {
+      "feed_scope": "management-finance",
+      "attribution_required": true,
+      "canonical_verification_required": true
+    }
+  },
+  {
+    "source_id": "we-work-remotely",
+    "source_type": "job_board",
+    "adapter": "weworkremotely",
+    "account": "devops-sysadmin",
+    "endpoint": "https://weworkremotely.com/categories/remote-devops-sysadmin-jobs.rss",
+    "listing_language": "en",
+    "max_jobs": 400,
+    "timeout_seconds": 12,
+    "retries": 0,
+    "max_response_bytes": 4250000,
+    "options": {
+      "feed_scope": "devops-sysadmin",
+      "attribution_required": true,
+      "canonical_verification_required": true
+    }
+  },
+  {
+    "source_id": "we-work-remotely",
+    "source_type": "job_board",
+    "adapter": "weworkremotely",
+    "account": "other",
+    "endpoint": "https://weworkremotely.com/categories/all-other-remote-jobs.rss",
+    "listing_language": "en",
+    "max_jobs": 400,
+    "timeout_seconds": 12,
+    "retries": 0,
+    "max_response_bytes": 4250000,
+    "options": {
+      "feed_scope": "other",
+      "attribution_required": true,
+      "canonical_verification_required": true
     }
   },
   {
@@ -233,7 +456,59 @@
     "options": {
       "query": "wordpress",
       "sort": "recent",
-      "refresh_semantics": "provider data refreshes every 24h"
+      "refresh_semantics": "provider data refreshes every 24h",
+      "country": "NL",
+      "max_pages": 5,
+      "attribution_required": true,
+      "canonical_verification_required": true
+    }
+  },
+  {
+    "source_id": "himalayas",
+    "source_type": "discovery_api",
+    "adapter": "himalayas",
+    "account": "shopify",
+    "max_jobs": 80,
+    "options": {
+      "query": "shopify",
+      "sort": "recent",
+      "refresh_semantics": "provider data refreshes every 24h",
+      "country": "NL",
+      "max_pages": 4,
+      "attribution_required": true,
+      "canonical_verification_required": true
+    }
+  },
+  {
+    "source_id": "himalayas",
+    "source_type": "discovery_api",
+    "adapter": "himalayas",
+    "account": "web-design",
+    "max_jobs": 80,
+    "options": {
+      "query": "web designer",
+      "sort": "recent",
+      "refresh_semantics": "provider data refreshes every 24h",
+      "country": "NL",
+      "max_pages": 4,
+      "attribution_required": true,
+      "canonical_verification_required": true
+    }
+  },
+  {
+    "source_id": "himalayas",
+    "source_type": "discovery_api",
+    "adapter": "himalayas",
+    "account": "frontend",
+    "max_jobs": 120,
+    "options": {
+      "query": "frontend developer",
+      "sort": "recent",
+      "refresh_semantics": "provider data refreshes every 24h",
+      "country": "NL",
+      "max_pages": 6,
+      "attribution_required": true,
+      "canonical_verification_required": true
     }
   },
   {
@@ -241,11 +516,51 @@
     "source_type": "discovery_api",
     "adapter": "jobicy",
     "account": "global",
-    "max_jobs": 200,
+    "max_jobs": 300,
     "options": {
       "tag": "wordpress",
       "attribution_required": true,
-      "rss_fallback_url": "https://jobicy.com/jobs/feed"
+      "rss_fallback_url": "https://jobicy.com/jobs/feed",
+      "max_pages": 3
+    }
+  },
+  {
+    "source_id": "jobicy-api",
+    "source_type": "discovery_api",
+    "adapter": "jobicy",
+    "account": "shopify",
+    "max_jobs": 300,
+    "options": {
+      "tag": "shopify",
+      "attribution_required": true,
+      "rss_fallback_url": "https://jobicy.com/jobs/feed",
+      "max_pages": 3
+    }
+  },
+  {
+    "source_id": "jobicy-api",
+    "source_type": "discovery_api",
+    "adapter": "jobicy",
+    "account": "web-design",
+    "max_jobs": 300,
+    "options": {
+      "tag": "web designer",
+      "attribution_required": true,
+      "rss_fallback_url": "https://jobicy.com/jobs/feed",
+      "max_pages": 3
+    }
+  },
+  {
+    "source_id": "jobicy-api",
+    "source_type": "discovery_api",
+    "adapter": "jobicy",
+    "account": "frontend",
+    "max_jobs": 300,
+    "options": {
+      "tag": "frontend developer",
+      "attribution_required": true,
+      "rss_fallback_url": "https://jobicy.com/jobs/feed",
+      "max_pages": 3
     }
   },
   {
@@ -306,6 +621,219 @@
       "canonical_verification_required": true,
       "discovery_only": true,
       "provider_date_not_original": true
+    }
+  },
+  {
+    "source_id": "teamtailor",
+    "source_type": "ats",
+    "adapter": "teamtailor",
+    "account": "servebolt",
+    "employer": "Servebolt",
+    "endpoint": "https://careers.servebolt.com/jobs.rss",
+    "listing_language": "en",
+    "max_jobs": 50,
+    "max_response_bytes": 1048576,
+    "options": {
+      "registry_source_id": "company-servebolt"
+    }
+  },
+  {
+    "source_id": "greenhouse",
+    "source_type": "ats",
+    "adapter": "greenhouse",
+    "account": "fueledcareers",
+    "employer": "Fueled",
+    "max_jobs": 20000,
+    "options": {
+      "registry_source_id": "company-10up",
+      "original_date_detail_limit": 8
+    }
+  },
+  {
+    "source_id": "workable",
+    "source_type": "ats",
+    "adapter": "workable",
+    "account": "defiant",
+    "employer": "Defiant / Wordfence",
+    "max_jobs": 20000,
+    "listing_language": "en",
+    "options": {
+      "registry_source_id": "company-wordfence"
+    }
+  },
+  {
+    "source_id": "workable",
+    "source_type": "ats",
+    "adapter": "workable",
+    "account": "crowd-favorite",
+    "employer": "Crowd Favorite",
+    "max_jobs": 20000,
+    "listing_language": "en",
+    "options": {
+      "registry_source_id": "company-crowd-favorite"
+    }
+  },
+  {
+    "source_id": "workable",
+    "source_type": "ats",
+    "adapter": "workable",
+    "account": "rocket-dot-n-et",
+    "employer": "Rocket.net",
+    "endpoint": "https://apply.workable.com/api/v1/widget/accounts/587418",
+    "listing_language": "en",
+    "max_jobs": 1000,
+    "timeout_seconds": 12,
+    "retries": 0,
+    "max_response_bytes": 1048576,
+    "options": {
+      "registry_source_id": "company-rocket-net"
+    }
+  },
+  {
+    "source_id": "ashby",
+    "source_type": "ats",
+    "adapter": "ashby",
+    "account": "webflow",
+    "employer": "Webflow",
+    "max_jobs": 20000,
+    "options": {
+      "registry_source_id": "company-webflow"
+    }
+  },
+  {
+    "source_id": "greenhouse",
+    "source_type": "ats",
+    "adapter": "greenhouse",
+    "account": "netlify",
+    "employer": "Netlify",
+    "max_jobs": 20000,
+    "options": {
+      "registry_source_id": "company-netlify",
+      "original_date_detail_limit": 8
+    }
+  },
+  {
+    "source_id": "greenhouse",
+    "source_type": "ats",
+    "adapter": "greenhouse",
+    "account": "vercel",
+    "employer": "Vercel",
+    "max_jobs": 20000,
+    "options": {
+      "registry_source_id": "company-vercel",
+      "original_date_detail_limit": 8
+    }
+  },
+  {
+    "source_id": "remotejobs-org",
+    "source_type": "discovery_api",
+    "adapter": "publicfeeds",
+    "account": "wordpress",
+    "listing_language": "en",
+    "max_jobs": 100,
+    "options": {
+      "attribution_required": true,
+      "canonical_verification_required": true,
+      "query": "wordpress",
+      "discovery_only": true
+    }
+  },
+  {
+    "source_id": "remotejobs-org",
+    "source_type": "discovery_api",
+    "adapter": "publicfeeds",
+    "account": "woocommerce",
+    "listing_language": "en",
+    "max_jobs": 100,
+    "options": {
+      "attribution_required": true,
+      "canonical_verification_required": true,
+      "query": "woocommerce",
+      "discovery_only": true
+    }
+  },
+  {
+    "source_id": "remotejobs-org",
+    "source_type": "discovery_api",
+    "adapter": "publicfeeds",
+    "account": "elementor",
+    "listing_language": "en",
+    "max_jobs": 100,
+    "options": {
+      "attribution_required": true,
+      "canonical_verification_required": true,
+      "query": "elementor",
+      "discovery_only": true
+    }
+  },
+  {
+    "source_id": "remotejobs-org",
+    "source_type": "discovery_api",
+    "adapter": "publicfeeds",
+    "account": "shopify",
+    "listing_language": "en",
+    "max_jobs": 100,
+    "options": {
+      "attribution_required": true,
+      "canonical_verification_required": true,
+      "query": "shopify",
+      "discovery_only": true
+    }
+  },
+  {
+    "source_id": "remotejobs-org",
+    "source_type": "discovery_api",
+    "adapter": "publicfeeds",
+    "account": "web-designer",
+    "listing_language": "en",
+    "max_jobs": 100,
+    "options": {
+      "attribution_required": true,
+      "canonical_verification_required": true,
+      "query": "web designer",
+      "discovery_only": true
+    }
+  },
+  {
+    "source_id": "remotejobs-org",
+    "source_type": "discovery_api",
+    "adapter": "publicfeeds",
+    "account": "web-developer",
+    "listing_language": "en",
+    "max_jobs": 100,
+    "options": {
+      "attribution_required": true,
+      "canonical_verification_required": true,
+      "query": "web developer",
+      "discovery_only": true
+    }
+  },
+  {
+    "source_id": "remotejobs-org",
+    "source_type": "discovery_api",
+    "adapter": "publicfeeds",
+    "account": "frontend-developer",
+    "listing_language": "en",
+    "max_jobs": 100,
+    "options": {
+      "attribution_required": true,
+      "canonical_verification_required": true,
+      "query": "frontend developer",
+      "discovery_only": true
+    }
+  },
+  {
+    "source_id": "remotejobs-org",
+    "source_type": "discovery_api",
+    "adapter": "publicfeeds",
+    "account": "webflow",
+    "listing_language": "en",
+    "max_jobs": 100,
+    "options": {
+      "attribution_required": true,
+      "canonical_verification_required": true,
+      "query": "webflow",
+      "discovery_only": true
     }
   }
 ]

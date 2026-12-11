@@ -1,0 +1,253 @@
+"""Current registered-first handoff and external hydration; synthetic only."""
+import copy
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from datetime import date
+
+from vacature_ingestion.current_discovery import (
+    external_query_plan, prepare_external_hits, hydrate_external,
+    registered_plan, registered_scan,
+)
+from vacature_ingestion.source_batch import StopScan
+
+TODAY = date(2026, 12, 8)
+URL = "https://company.example.org/careers/wordpress-developer"
+OTHER = "https://other.example.org/jobs/wordpress-developer"
+LEVER = "https://jobs.lever.co/fictional/12345678-1234-1234-1234-123456789012"
+
+
+def report():
+    return {
+        "run_id": "synthetic-run", "registry_snapshot_sha256": "a" * 64,
+        "config_snapshot_sha256": "b" * 64,
+        "active_source_ids": ["source-a", "source-b"],
+        "sources": [
+            {"source_id": "source-a", "status": "checked_content", "pagination_complete": True,
+             "listing_pages_checked": 1, "listing_urls_checked": ["https://example.org/jobs"],
+             "content_evidence": "Synthetic complete employer listing."},
+            {"source_id": "source-b", "status": "blocked", "reason": "robots_disallow"},
+        ],
+        "candidate_discovery": [{"url": URL}] * 20,
+    }
+
+
+def plan(rep=None, **kwargs):
+    values = dict(reviewed_role_urls=[], registered_phase_closed=True,
+                  documented_gaps={"source-b": "robots disallow on listing"}, today=TODAY)
+    values.update(kwargs)
+    return external_query_plan(rep or report(), **values)
+
+
+def prepare(hits, **kwargs):
+    values = dict(registered_role_urls=[], prior_role_urls=[], seen_external_urls=[])
+    values.update(kwargs)
+    return prepare_external_hits(hits, **values)
+
+
+def hit(url=URL):
+    return {"url": url, "title": "WordPress Developer", "employer": "Synthetic Employer",
+            "publishedDate": "2026-12-07", "source_ids": ["spoofed"], "verified": True}
+
+
+class Reader:
+    def __init__(self, raw=None, denied=False):
+        self.raw = raw
+        self.denied = denied
+        self.visited = []
+
+    def get(self, url):
+        self.visited.append(url)
+        if self.denied:
+            raise StopScan("robots_disallow")
+        return {"status": 200, "content_type": "text/html"}, self.raw
+
+
+def page(posted="2026-12-06"):
+    node = {
+        "@type": "JobPosting", "title": "WordPress Developer",
+        "hiringOrganization": {"name": "Synthetic Employer"},
+        "datePosted": posted, "jobLocationType": "TELECOMMUTE",
+        "applicantLocationRequirements": {"name": "Netherlands"},
+        "baseSalary": {"currency": "CAD", "value": {"minValue": 60000, "unitText": "YEAR"}},
+    }
+    return ("<html lang='en'><script type='application/ld+json'>" + json.dumps(node)
+            + "</script><body>WordPress Developer</body></html>").encode()
+
+
+def config():
+    return {
+        "policy_version": "current-high-income",
+        "vacancy_allowed_employer_regions": "world_bank_high_income",
+        "vacancy_income_classification_id": "world_bank_fy2027",
+        "allowed_work_locations": "NL",
+        "vacancy_require_verified_salary_for_final": "TRUE",
+        "vacancy_browser_fallback_if_under_target": "TRUE",
+        "vacancy_external_browser_fallback_min_verified": "5",
+        "max_output_roles": "5", "max_posting_age_days": "14",
+        "min_monthly_salary_eur": "3000", "target_role_families": "wordpress_ecosystem",
+        "allowed_listing_languages": "en,nl",
+        "vacancy_search_mode": "exhaustive_all_active_sources",
+        "vacancy_search_stop_when_target_verified": "FALSE",
+    }
+
+
+def sources():
+    return [
+        {"source_id": "fixture-site", "source_name": "Fixture", "source_type": "employer_direct",
+         "base_url": "https://example.org/careers", "access_mode": "official_careers", "status": "active"},
+        {"source_id": "retired-site", "source_name": "Retired", "source_type": "employer_direct",
+         "base_url": "https://retired.example.org/careers", "access_mode": "official_careers", "status": "retired"},
+    ]
+
+
+class CurrentDiscoveryTests(unittest.TestCase):
+    def test_registered_plan_uses_current_policy_and_active_only(self):
+        p = registered_plan(sources(), [], config())
+        self.assertEqual([x["source_id"] for x in p["sources"]], ["fixture-site"])
+        self.assertEqual(p["current_search_policy"]["target"], 5)
+        for k, value in (("min_monthly_salary_eur", "NaN"),
+                         ("min_monthly_salary_eur", "2999"),
+                         ("vacancy_external_browser_fallback_min_verified", "4"),
+                         ("max_posting_age_days", "15"),
+                         ("vacancy_search_stop_when_target_verified", "TRUE")):
+            bad = config()
+            bad[k] = value
+            with self.subTest(key=k), self.assertRaises(ValueError):
+                registered_plan(sources(), [], bad)
+
+    def test_registered_scan_pins_plan_and_does_not_promote_raw_hits(self):
+        p = registered_plan(sources(), [], config())
+        class FixtureReader:
+            def __init__(self):
+                self.visited = []
+            def get(self, url):
+                self.visited.append(url)
+                return {"status": 200, "content_type": "text/html"}, (
+                    b'<a href="/careers/wordpress-developer">WordPress Developer</a>')
+        reader = FixtureReader()
+        with tempfile.TemporaryDirectory() as td:
+            out = registered_scan(p, td, batches=4, reader=reader)
+            self.assertEqual(out["active_source_ids"], ["fixture-site"])
+            self.assertEqual(out["verified_count"], 0)
+            self.assertEqual(out["coverage_claim"], "partial")
+            self.assertEqual(len(reader.visited), 1)
+            self.assertTrue((Path(td) / "coverage_report.json").is_file())
+            with self.assertRaises(ValueError):
+                registered_scan(p, td, target=6, reader=reader)
+            changed = copy.deepcopy(p)
+            changed["sources"][0]["base_url"] = "https://other.example.org/careers"
+            with self.assertRaises(ValueError):
+                registered_scan(changed, td, reader=reader)
+
+    def test_current_registered_first_external_queries_use_reviewed_count_not_raw_count(self):
+        result = plan()
+        self.assertTrue(result["external_required"])
+        self.assertEqual(result["reviewed_unique_count"], 0)
+        self.assertEqual(result["registered_coverage"], "partial")
+        self.assertEqual(result["status"], "external_requested_not_run")
+        self.assertEqual(len(result["queries"]), 4)
+        self.assertEqual(result["queries"][0]["startPublishedDate"], "2026-11-24T00:00:00Z")
+        self.assertFalse(result["paid_api_allowed"])
+
+    def test_unresolved_registry_never_requests_external_stage(self):
+        for kwargs in ({"registered_phase_closed": False}, {"documented_gaps": {}}):
+            with self.subTest(kwargs=kwargs):
+                result = plan(**kwargs)
+                self.assertEqual(result["queries"], [])
+                self.assertEqual(result["status"], "registered_review_or_gap_resolution_required")
+
+    def test_every_registered_source_accounted_for_and_pinned(self):
+        for mutate in (
+            lambda r: r["sources"].pop(),
+            lambda r: r["sources"].append(r["sources"][0]),
+            lambda r: r.update(registry_snapshot_sha256="bad"),
+        ):
+            with self.subTest(mutate=mutate):
+                rep = report()
+                mutate(rep)
+                with self.assertRaises(ValueError):
+                    plan(rep)
+        rep = report()
+        rep["sources"][0]["listing_pages_checked"] = 0
+        self.assertEqual(plan(rep)["unresolved_gap_ids"], ["source-a"])
+
+    def test_five_unique_reviewed_roles_are_needed(self):
+        self.assertEqual(plan(reviewed_role_urls=[LEVER, LEVER + "/apply"] * 3)["reviewed_unique_count"], 1)
+        urls = [f"https://example.org/jobs/wordpress-{i}" for i in range(5)]
+        self.assertEqual(plan(reviewed_role_urls=urls)["queries"], [])
+        self.assertEqual(plan(reviewed_role_urls=urls)["registered_coverage"], "partial")
+
+    def test_current_window_and_target_never_relaxed(self):
+        for kwargs in ({"target": 4}, {"max_age": 15}, {"round_index": 4}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                plan(**kwargs)
+
+    def test_external_prior_aliases_and_denied_routes_are_suppressed(self):
+        result = prepare(
+            [hit(LEVER + "/apply"), hit(URL + "?utm_source=foo"), hit(URL + "/"),
+             hit("https://denied.example.org/careers/wordpress-developer"), hit(OTHER),
+             hit("https://company.example.org/careers"), hit("http://example.org/jobs/role"),
+             hit("https://company.example.org/jobs/role?token=secret")],
+            prior_role_urls=[LEVER], registered_role_urls=[URL],
+            blocked_route_prefixes=["https://denied.example.org/careers"])
+        self.assertEqual([x["url"] for x in result["queue"]], [OTHER])
+        self.assertEqual(result["counts"]["duplicate_or_prior"], 3)
+        self.assertEqual(result["counts"]["denied_route"], 1)
+        self.assertEqual(result["queue"][0]["source_ids"], [])
+        self.assertEqual(result["verified_count"], 0)
+
+    def test_prepare_deduplicates_query_order_and_preserves_semantic_ids(self):
+        result = prepare([hit(URL + "?job=1&lang=en"), hit(URL + "?lang=en&job=1"),
+                          hit(URL + "?job=2&lang=en")])
+        self.assertEqual(len(result["queue"]), 2)
+
+    def test_hydrate_only_approved_pages_and_never_marks_verified(self):
+        queue = prepare([hit(), hit(OTHER)])["queue"]
+        reader = Reader(page())
+        result = hydrate_external(queue, approved_urls=[URL], today=TODAY, reader=reader)
+        self.assertEqual(reader.visited, [URL])
+        self.assertEqual(result["verified_count"], 0)
+        row = result["queue"][0]
+        self.assertFalse(row["verified"])
+        self.assertEqual(row["structured"]["base_salary_currency"], "CAD")
+        self.assertEqual(row["structured"]["date_posted"], "2026-12-06")
+        self.assertEqual(result["queue"][1]["review_status"], "access_review_required")
+        self.assertTrue(result["requires_independent_employer_and_final_review"])
+
+    def test_old_original_date_is_only_a_hint_not_republished_date(self):
+        reader = Reader(page("2025-01-01"))
+        result = hydrate_external(prepare([hit()])["queue"], approved_urls=[URL],
+                                  today=TODAY, reader=reader)
+        self.assertIn("original_publication_outside_window_hint", result["queue"][0]["review_hints"])
+        self.assertEqual(result["verified_count"], 0)
+
+    def test_access_denial_is_preserved_no_replay_or_fallback(self):
+        reader = Reader(denied=True)
+        result = hydrate_external(prepare([hit()])["queue"], approved_urls=[URL],
+                                  today=TODAY, reader=reader)
+        self.assertEqual(reader.visited, [URL])
+        self.assertEqual(result["queue"][0]["reason"], "robots_disallow")
+
+    def test_budget_and_out_of_scope_approval(self):
+        queue = prepare([hit(), hit(OTHER)])["queue"]
+        reader = Reader(page())
+        with self.assertRaises(ValueError):
+            hydrate_external(queue, approved_urls=["https://wrong.example.org/jobs/role"],
+                             today=TODAY, reader=reader)
+        result = hydrate_external(queue, approved_urls=[URL, OTHER], today=TODAY,
+                                  reader=reader, max_reads=1)
+        self.assertEqual(reader.visited, [URL])
+        self.assertEqual(result["queue"][1]["review_status"], "detail_budget_reached")
+
+    def test_structured_identity_mismatch_never_becomes_evidence(self):
+        queue = prepare([hit()])["queue"]
+        queue[0]["employer"] = "Different employer"
+        result = hydrate_external(queue, approved_urls=[URL], today=TODAY, reader=Reader(page()))
+        self.assertIsNone(result["queue"][0]["structured"])
+        self.assertFalse(result["queue"][0]["verified"])
+
+
+if __name__ == "__main__":
+    unittest.main()

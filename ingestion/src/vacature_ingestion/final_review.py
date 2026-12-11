@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from datetime import date, datetime
 from typing import Any
@@ -19,6 +20,7 @@ from vacature_engine.simple import (
     CORE_FIT_ANCHORS, EVIDENCE_FIT_ANCHORS, WORKSTYLE_FIT_ANCHORS,
     VacancyPolicy, eligibility,
 )
+from vacature_engine.current_search_policy import assessment_fields
 from .official_page import verified_source_account
 from .requirement_match import has_positive_requirement_claim, valid_library_cv_source
 from .adapters.serpapi_google import _safe_candidate_url
@@ -146,7 +148,12 @@ def _has_substantial_required_travel(page: dict[str, Any]) -> bool:
 # clients, benefits and audience mentions are NOT residence requirements.
 _FOREIGN_RESIDENCY_REGION = (
     r"(?:north\s+america|united\s+states|u\.s\.a?\.?|usa|canada|"
-    r"australia|india|brazil|mexico|philippines|south\s+africa)"
+    r"australia|india|brazil|mexico|philippines|south\s+africa|"
+    r"germany|deutschland|france|frankrijk|spain|spanje|italy|italia|"
+    r"poland|polen|portugal|austria|belgium|belgie|sweden|denmark|"
+    r"norway|finland|ireland|united\s+kingdom|uk|switzerland|"
+    r"czechia|croatia|hungary|romania|greece|bulgaria|slovakia|"
+    r"slovenia|estonia|latvia|lithuania|luxembourg|malta|iceland)"
 )
 _EXCLUSIVE_FOREIGN_RESIDENCY = re.compile(
     r"\b(?:only|exclusively)\s+"
@@ -169,13 +176,47 @@ _REQUIRED_FOREIGN_RESIDENCY = re.compile(
 )
 
 
+# A broad EU/Europe location tag is not proof of NL hiring if the *visible,
+# exact official role* explicitly requires living in one foreign country.
+# A workplace/office or customer mention is not a residency requirement.
+_ONLY_FOREIGN_RESIDENCY = re.compile(
+    r"\b(?:only|exclusively)\s+(?:candidates?|applicants?|employees?|people)\s+"
+    r"(?:based|located|residing|living)\s+(?:in\s+)?(?:the\s+)?"
+    + _FOREIGN_RESIDENCY_REGION + r"\b",
+    re.IGNORECASE,
+)
+_MUST_RESIDE_FOREIGN = re.compile(
+    r"\b(?:candidates?|applicants?|employees?)\s+must\s+"
+    r"(?:currently\s+)?reside\s+in\s+(?:the\s+)?"
+    + _FOREIGN_RESIDENCY_REGION + r"\b",
+    re.IGNORECASE,
+)
+_OFFICIAL_NL_APPLICANT_EXCLUSION = re.compile(
+    r"\b(?:no\s+(?:applicants?|candidates?|applications?)\s+(?:from|in)|"
+    r"(?:we\s+)?(?:do\s+not|don't)\s+(?:accept|hire)\s+"
+    r"(?:applicants?|candidates?|applications?)\s+(?:from|in)|"
+    r"not\s+(?:hiring|accepting)\s+(?:(?:applicants?|candidates?)\s+)?(?:from|in)|"
+    r"not\s+available\s+to\s+(?:candidates?|applicants?)\s+in|"
+    r"except|excluding)\s+(?:the\s+)?(?:netherlands|nederland|nl)\b",
+    re.IGNORECASE,
+)
+
+
 def _has_exclusive_non_nl_residency(page: dict[str, Any]) -> bool:
     visible = page.get("visible_text")
     return isinstance(visible, str) and any(
         pattern.search(visible[:25_000]) is not None
         for pattern in (_EXCLUSIVE_FOREIGN_RESIDENCY,
-                        _REQUIRED_FOREIGN_RESIDENCY)
+                        _REQUIRED_FOREIGN_RESIDENCY,
+                        _ONLY_FOREIGN_RESIDENCY,
+                        _MUST_RESIDE_FOREIGN)
     )
+
+
+def _has_explicit_nl_applicant_exclusion(page: dict[str, Any]) -> bool:
+    visible = page.get("visible_text")
+    return (isinstance(visible, str) and
+            _OFFICIAL_NL_APPLICANT_EXCLUSION.search(visible[:25_000]) is not None)
 
 
 def automated_ranking_blockers(candidate: dict[str, Any], page: dict[str, Any],
@@ -210,6 +251,9 @@ def automated_ranking_blockers(candidate: dict[str, Any], page: dict[str, Any],
     if (page.get("status") == "matching_first_party_jobposting"
             and _has_exclusive_non_nl_residency(page)):
         missing.append("exclusive_non_nl_residence_on_official_page")
+    if (page.get("status") == "matching_first_party_jobposting"
+            and _has_explicit_nl_applicant_exclusion(page)):
+        missing.append("explicit_nl_applicant_exclusion_on_official_page")
     locations = info.get("applicant_locations")
     if (checks.get("netherlands") != "allowed" or not isinstance(locations, list)
             or not all(isinstance(x, str) for x in locations)
@@ -229,6 +273,75 @@ def automated_ranking_blockers(candidate: dict[str, Any], page: dict[str, Any],
         missing.append("complete_candidate_requirement_evidence")
     missing.append("verified_core_duties_and_score_anchors")
     return missing
+
+
+
+def _verified_first_party_salary(
+    page: dict[str, Any], minimum_eur_monthly: float,
+) -> tuple[str, dict[str, float]]:
+    """Strict optional shortlist gate. Use only the exact employer JobPosting.
+
+    No guessing salary from a listing snippet, USD -> EUR exchange rate,
+    a contractor headline, unproven weekly hours or a missing currency/unit.
+    Annual EUR is converted by twelve *only* when the official unit is YEAR.
+    A below-floor part-time or unclassified role remains pending until an
+    independent, hours-aware review; it must not be auto-discarded or ranked.
+    """
+    info = page.get("structured")
+    if (page.get("status") != "matching_first_party_jobposting"
+            or not isinstance(info, dict) or info.get("base_salary_present") is not True
+            or str(info.get("base_salary_currency") or "").upper() != "EUR"):
+        return "verified_salary_unknown", {}
+    unit = str(info.get("base_salary_unit") or "").strip().upper()
+    if unit in {"MONTH", "MONTHLY"}:
+        divisor = 1.0
+    elif unit in {"YEAR", "YEARLY", "ANNUAL", "ANNUALLY"}:
+        divisor = 12.0
+    else:
+        return "verified_salary_unit_or_currency_unknown", {}
+    observed: dict[str, float] = {}
+    for source, target in (
+        ("base_salary_value", "salary_monthly_eur"),
+        ("base_salary_min_value", "salary_min_monthly_eur"),
+        ("base_salary_max_value", "salary_max_monthly_eur"),
+    ):
+        value = info.get(source)
+        if value is None:
+            continue
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or value <= 0):
+            return "verified_salary_invalid", {}
+        observed[target] = float(value) / divisor
+    exact = observed.get("salary_monthly_eur")
+    low = observed.get("salary_min_monthly_eur")
+    high = observed.get("salary_max_monthly_eur")
+    if (exact is not None and (low is not None or high is not None)
+            or low is not None and high is not None and low > high):
+        return "verified_salary_invalid", {}
+    if exact is None and low is None and high is None:
+        return "verified_salary_unknown", {}
+    if exact is not None and exact >= minimum_eur_monthly:
+        return "verified", observed
+    if low is not None and low >= minimum_eur_monthly:
+        return "verified", observed
+    # An official salary range spanning the floor is not a promise that the
+    # candidate can obtain its higher end.
+    if high is None and exact is None:
+        return "salary_range_lower_bound_too_low_or_unknown", {}
+    if exact is not None and exact < minimum_eur_monthly:
+        below = True
+    elif high is not None and high < minimum_eur_monthly:
+        below = True
+    else:
+        below = False
+    if not below:
+        return "salary_range_spans_minimum_or_unknown", {}
+    types = info.get("employment_types")
+    if not isinstance(types, list) or {
+        str(item).strip().upper() for item in types
+    } != {"FULL_TIME"}:
+        return "salary_below_floor_hours_not_comparable", {}
+    return "verified_salary_below_minimum", {}
 
 
 def validate_assessment(
@@ -397,6 +510,28 @@ def validate_assessment(
             or not set(families).issubset(set(candidate.get("role_family_hints") or []))):
         result["missing"] = ["verified_material_role_family"]
         return result
+    # The user's live Config owns the stricter presentation requirement.
+    # Keep backward-compatible scoring for other workflows unless opted in.
+    salary_fields: dict[str, Any] = {}
+    if policy.high_income_required:
+        salary_fields, errors = assessment_fields(
+            assessment.get("search_policy_evidence"), visible=visible,
+            employer_url=employer["employer_url"], role_url=row["canonical_url"],
+            structured=info, today=today, floor=policy.min_monthly_salary_eur,
+        )
+        if errors:
+            result["missing"] = errors
+            return result
+    elif config.get("vacancy_require_verified_salary_for_final", "").strip().upper() == "TRUE":
+        salary_status, salary_fields = _verified_first_party_salary(
+            page, policy.min_monthly_salary_eur,
+        )
+        if salary_status == "verified_salary_below_minimum":
+            result.update(status="ineligible", missing=[], reasons=[salary_status])
+            return result
+        if salary_status != "verified":
+            result["missing"] = [salary_status]
+            return result
     normalized = {
         "title": row["title"], "employer": row["employer"],
         "canonical_url": row["canonical_url"], "posted_date": info.get("date_posted"),
@@ -404,8 +539,9 @@ def validate_assessment(
         "central_hard_mismatch": False, "listing_language": page.get("page_language"),
         "application_language": application_language, "required_languages": languages,
         "authenticity": "verified", "role_open": True, **values,
-        # Salary stays unknown: no inference or currency/unit conversion.
-        "salary_monthly_eur": None,
+        # Strictly first-party EUR salary only when the live policy opts in;
+        # otherwise preserve the existing optional-salary ranking contract.
+        **(salary_fields if salary_fields else {"salary_monthly_eur": None}),
         "verification": {"assessment_sha256": proof_digest(assessment), **context,
                          "reviewed_on": today.isoformat(), "requirements": len(requirements),
                          "mandatory_requirements": sum(r["mandatory"] for r in requirements),
