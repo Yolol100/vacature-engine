@@ -539,49 +539,86 @@ def official_role_cards(task, url, raw, meta, state):
             if len(titles) == 1 and None not in titles]
 
 
-# This employer publishes roles inline, without unique vacancy links. These
-# cards only establish a listing observation, never a candidate or freshness.
+# These employers publish roles inline without separate detail links. They
+# supply bounded listing evidence, never a synthetic application or role URL.
 MALLARD_CAREERS = "https://mallardandclaret.com/careers/"
 
 
-class _MallardPositions(HTMLParser):
-    def __init__(self):
+@dataclass(frozen=True)
+class _InlineProfile:
+    source: str
+    company: str
+    section: tuple
+    listing: tuple
+    card: tuple
+    section_id: str | None = None
+    count: tuple | None = None
+    count_pattern: str | None = None
+    marker: tuple | None = None
+    title_parent: tuple | None = None
+
+
+_INLINE = {
+    MALLARD_CAREERS: _InlineProfile(
+        "company-mallard-claret", "Mallard & Claret", sel("section","open-positions"),
+        sel("ul","open-positions__list"), sel("li","open-positions__list__item"),
+        section_id="open-positions", count=sel("span","open-positions__count"),
+        count_pattern=r"\(([0-9]{1,3})\)"),
+    "https://wpbay.com/careers/": _InlineProfile(
+        "company-wpbay", "WPBay", sel("section","wpbay-careers"), sel("div","wpbay-grid"),
+        sel("article","wpbay-role"), count=sel("span","wpbay-count"),
+        count_pattern=r"([0-9]{1,3}) positions"),
+    "https://superbthemes.com/careers/": _InlineProfile(
+        "company-superbthemes", "SuperbThemes", sel("div","superbthemes-careers-page-inner"),
+        sel("div","superbthemes-job-wrapper"), sel("div","superbthemes-job"),
+        marker=sel("h3"), title_parent=sel("div","superbthemes-job-description")),
+}
+
+
+class _InlinePositions(HTMLParser):
+    def __init__(self, profile):
         super().__init__(convert_charrefs=True)
+        self.profile = profile
         self.stack = []
         self.counts = []
         self.titles = []
-        self.sections = 0
+        self.listings = 0
         self.card_count = 0
 
     def handle_starttag(self, tag, attrs):
         a = {}
         for k, v in attrs:
             a.setdefault(k, v)
-        cls = set((a.get("class") or "").split())
+        node = (tag, set((a.get("class") or "").split()))
         hidden = (tag in HIDDEN or "hidden" in a
                   or (a.get("aria-hidden") or "").casefold() == "true"
                   or bool(re.search(r"(?:display\s*:\s*none|visibility\s*:\s*hidden)\b",
                                     a.get("style") or "", re.I))
                   or bool(self.stack and self.stack[-1][1]))
+        p = self.profile
         context = {n[2] for n in self.stack}
+        parent = self.stack[-1] if self.stack else None
         kind = None
         if not hidden:
-            if tag == "section" and a.get("id") == "open-positions" and "open-positions" in cls:
+            if matches(node,p.section) and (not p.section_id or a.get("id")==p.section_id):
                 kind = "section"
-                self.sections += 1
-            elif "section" in context:
-                parent = self.stack[-1][2]
-                if tag == "ul" and "open-positions__list" in cls:
+            elif "section" in context and parent:
+                if matches(node,p.listing) and (not p.marker or parent[2]=="section" and parent[3]==["open positions"]):
                     kind = "list"
-                elif tag == "li" and parent == "list" and "open-positions__list__item" in cls:
+                    self.listings += 1
+                elif parent[2]=="list" and matches(node,p.card):
                     kind = "card"
                     self.card_count += 1
-                elif tag == "h3" and parent == "card":
+                elif tag=="h3" and (parent[2]=="card" and not p.title_parent or
+                        p.title_parent and matches(parent[0],p.title_parent)
+                        and len(self.stack)>=2 and self.stack[-2][2]=="card"):
                     kind = "title"
-                elif tag == "span" and "open-positions__count" in cls and "card" not in context:
+                elif p.count and matches(node,p.count) and "card" not in context:
                     kind = "size"
+                elif p.marker and parent[2]=="section" and matches(node,p.marker):
+                    kind = "marker"
         if tag not in VOID:
-            self.stack.append((tag, hidden, kind, []))
+            self.stack.append((node,hidden,kind,[]))
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
@@ -591,38 +628,46 @@ class _MallardPositions(HTMLParser):
     def handle_data(self, data):
         if self.stack and not self.stack[-1][1]:
             for _, _, kind, pieces in self.stack:
-                if kind in {"title", "size"}:
+                if kind in {"title","size","marker"}:
                     pieces.append(data)
 
     def handle_endtag(self, tag):
         for i in range(len(self.stack)-1, -1, -1):
-            t, _, kind, pieces = self.stack[i]
-            if t == tag:
-                value = re.sub(r"\s+", " ", "".join(pieces)).strip()
-                if kind == "title" and self.stack[i-1][2] == "card":
-                    self.stack[i-1][3].append(value)
-                elif kind == "card":
-                    self.titles.append(value if len(pieces) == 1 else "")
-                elif kind == "size":
+            node, _, kind, pieces = self.stack[i]
+            if node[0]==tag:
+                value = re.sub(r"\s+"," ","".join(pieces)).strip()
+                if kind=="title":
+                    for _,_,role,titles in reversed(self.stack[:i]):
+                        if role=="card":
+                            titles.append(value)
+                            break
+                elif kind=="card":
+                    self.titles.append(value if len(pieces)==1 else "")
+                elif kind=="size":
                     self.counts.append(value)
+                elif kind=="marker":
+                    self.stack[i-1][3].append(fold(value))
                 del self.stack[i:]
                 return
 
 
 def official_inline_card_records(task, url, raw, meta, state):
-    if (task.get("base_url") != url or url != MALLARD_CAREERS
-            or task.get("kind") != "html" or task.get("source_ids") != ["company-mallard-claret"]
+    profile = _INLINE.get(url)
+    if (profile is None or task.get("base_url") != url
+            or task.get("kind") != "html" or task.get("source_ids") != [profile.source]
             or task.get("params") or state.get("page") != 1 or state.get("cursor") is not None
             or meta.get("status") != 200
             or "text/html" not in str(meta.get("content_type","")).lower()):
         return []
-    parser = _MallardPositions()
-    parser.feed(raw.decode("utf-8", "replace"))
+    parser = _InlinePositions(profile)
+    parser.feed(raw.decode("utf-8","replace"))
     count = parser.card_count
-    if (parser.sections != 1 or len(parser.counts) != 1
-            or re.fullmatch(r"\([0-9]{1,3}\)", parser.counts[0]) is None
-            or not 0 < count <= 100 or int(parser.counts[0][1:-1]) != count
+    if profile.count_pattern:
+        size = re.fullmatch(profile.count_pattern,parser.counts[0]) if len(parser.counts)==1 else None
+        if size is None or int(size[1]) != count:
+            return []
+    if (parser.listings != 1 or not 0 < count <= 100
             or len(parser.titles) != count or len({fold(t) for t in parser.titles}) != count
             or any(not 3 <= len(t) <= 180 for t in parser.titles)):
         return []
-    return [{"title": t, "company": "Mallard & Claret"} for t in parser.titles]
+    return [{"title":t,"company":profile.company} for t in parser.titles]
