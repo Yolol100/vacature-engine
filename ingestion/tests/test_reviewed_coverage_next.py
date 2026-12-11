@@ -6,6 +6,12 @@ from vacature_ingestion.source_batch import parse_page
 META = {"status": 200, "content_type": "text/html"}
 STATE = {"page": 1, "cursor": None, "page_keys": []}
 FIXTURES = [
+    ("https://sitecare.com/careers/", "https://sitecare.applytojob.com/apply/AbC0123456/Fixture-Role?source=Our%20Career%20Page%20Widget",
+     '<div class="sitecare-careers"><details class="sitecare-job"><summary><span class="sitecare-job-title">{title}</span></summary><div><a class="wp-block-button__link wp-element-button" href="{href}">Apply</a></div></details></div>'),
+    ("https://sylius.com/company/join/", "/job-offer/fixture-role/",
+     '<div class="post-type-page"><div class="wp-block-group alignwide"><a class="lead-bold text-lead mb-2 d-inline-block" href="{href}">{title}</a><a href="{href}">Read more</a></div></div>'),
+    ("https://careers.shopware.com/en/", "https://shopwareag.recruitee.com/l/en/o/fixture-role",
+     '<ul class="collapsible--content"><li><a class="tw-group tw-relative tw-flex tw-flex-col tw-gap-2" href="{href}"><span class="type-body-lg tw-font-semibold">{title}</span><span>Remote</span></a></li></ul>'),
     ("https://wpmudev.com/careers/", "/career/fixture-role/",
      '<div class="dev-jobs__items"><div class="dev-jobs__item"><a class="dev-jobs__item-link" href="{href}" aria-label="Visit job posting page"></a><div><h4>{title}</h4></div></div></div>'),
     ("https://www.refokus.com/careers", "/careers/fixture-role",
@@ -28,6 +34,7 @@ class ReviewedCoverageTests(unittest.TestCase):
                 self.assertEqual(len(cards), 1)
                 self.assertEqual(cards[0]["title"], "WordPress Developer")
                 self.assertEqual(cards[0]["company"], profile.company)
+                self.assertNotIn("?", cards[0]["url"])
                 result = parse_page(task, url, raw, META, STATE)
                 self.assertTrue(result["listing"])
                 self.assertFalse(result["complete"])
