@@ -573,6 +573,10 @@ _INLINE = {
         sel("div","elementor-loop-container elementor-grid"),
         sel("div","e-loop-item jobs type-jobs status-publish"), section_id="positions",
         title_parent=sel("div","elementor-widget-theme-post-title")),
+    "https://theme.co/careers": _InlineProfile(
+        "company-themeco", "Themeco", sel("section", "tco-careers-section"),
+        sel("ul", "tco-careers-available-positions"), sel("li"),
+        title_parent=sel("header", "tco-flex")),
     "https://superbthemes.com/careers/": _InlineProfile(
         "company-superbthemes", "SuperbThemes", sel("div","superbthemes-careers-page-inner"),
         sel("div","superbthemes-job-wrapper"), sel("div","superbthemes-job"),
