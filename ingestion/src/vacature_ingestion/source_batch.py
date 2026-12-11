@@ -1119,9 +1119,12 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                         s["reason"]=("provider_page_cap_reached_cursor_preserved"
                                      if task["kind"]=="remotejobs" and len(s["pages"])>=2
                                      else "page_budget_reached_cursor_preserved")
-                update(key,s)
+                # A terminal page and its completion timestamp are one atomic
+                # checkpoint. Intermediate pages are still saved before the
+                # next request, and failures use the common final write below.
                 if s["status"] in TERMINAL:
                     break
+                update(key,s)
             if s["status"]=="in_progress":
                 s["status"]="partial"
                 s["reason"]=("provider_page_cap_reached_cursor_preserved"
@@ -1196,10 +1199,17 @@ def report(plan,state,*,target=7,web_queries=()):
     for row in plan["sources"]:
         tasks=[state["tasks"][x] for x in row["task_ids"]]
         pages=[p for s in tasks for p in s["pages"] if p["listing_content"]]
+        observations=[{"url":page["url"],"checked_at":page["checked_at"],
+                       "body_sha256":page["body_sha256"],**page["official_no_hiring_statement"]}
+                      for task_state in tasks for page in task_state["pages"]
+                      if page.get("official_no_hiring_statement",{}).get("source_id")==row["source_id"]]
+        # A generic ATS tenant subset and bounded/filtered board cannot prove
+        # coverage across the provider. Keep operational status compatible;
+        # add a separate evidence signal for actual records versus empty responses.
+        complete=(bool(tasks) and row["source_type"]!="ats"
+                  and all(task_by_id[k]["scope"]=="tenant_listing" for k in row["task_ids"])
+                  and all(s["status"]=="complete_query" for s in tasks))
         if pages:
-            # A generic ATS tenant subset and bounded/filtered board cannot
-            # prove all relevant postings across an entire provider.
-            complete=(row["source_type"]!="ats" and all(task_by_id[k]["scope"]=="tenant_listing" for k in row["task_ids"]) and all(s["status"]=="complete_query" for s in tasks))
             sources.append({"source_id":row["source_id"],"status":"checked_content","checked_at":max(p["checked_at"] for p in pages),"listing_urls_checked":list(dict.fromkeys(p["url"] for p in pages)),"listing_pages_checked":len(pages),"content_evidence":f"Parsed {len(pages)} listing response(s); {sum(p['record_count'] for p in pages)} provider records, discovery only.","pagination_complete":complete,"next_cursors":[{"task_id":k,"cursor":state["tasks"][k].get("cursor"),"reason":state["tasks"][k].get("reason")} for k in row["task_ids"] if state["tasks"][k]["status"]!="complete_query"]})
         else:
             attempted=[s for s in tasks if s.get("attempted_at") or s.get("started_at")]
@@ -1208,10 +1218,6 @@ def report(plan,state,*,target=7,web_queries=()):
             item={"source_id":row["source_id"],"status":status,"reason":"; ".join(reasons) or row.get("reason") or "batch_not_reached"}
             if attempted:
                 item["checked_at"]=max(s.get("finished_at",s.get("started_at")) for s in attempted)
-            observations=[{"url":page["url"],"checked_at":page["checked_at"],
-                           "body_sha256":page["body_sha256"],**page["official_no_hiring_statement"]}
-                          for task_state in tasks for page in task_state["pages"]
-                          if page.get("official_no_hiring_statement",{}).get("source_id")==row["source_id"]]
             if observations:item["official_no_hiring_observations"]=observations
             cursors=[{"task_id":k,"cursor":state["tasks"][k].get("cursor"),
                       "reason":UNPROVEN_PAGINATION_REASON}
@@ -1220,6 +1226,18 @@ def report(plan,state,*,target=7,web_queries=()):
                      and state["tasks"][k].get("cursor") is not None]
             if cursors:item["next_cursors"]=cursors
             sources.append(item)
+        if any(p["record_count"]>0 for p in pages):
+            outcome="records_observed"
+        elif complete and pages and all(s["pages"] and all(
+                p["listing_content"] and p["record_count"]==0 for p in s["pages"]) for s in tasks):
+            outcome="empty_tenant_listing"
+        elif len(tasks)==1 and observations and all(p["record_count"]==0 for p in tasks[0]["pages"]):
+            outcome="official_no_hiring_observed"
+        elif sources[-1]["status"] in {"blocked","not_reached"}:
+            outcome=sources[-1]["status"]
+        else:
+            outcome="listing_unconfirmed"
+        sources[-1]["listing_outcome"]=outcome
     candidates={}
     for s in state["tasks"].values():
         for c in s["candidates"]:
@@ -1241,7 +1259,8 @@ def report(plan,state,*,target=7,web_queries=()):
         "discovery_stages":[{"provider":provider,"status":"not_reached",
             "reason":"retired_by_user" if provider == "google" else "excluded_by_caller" if provider in excluded else "direct_only_no_connector"}
             for provider in ("exa","chatgpt_web_browser","google")],
-        "source_counts":dict(Counter(s["status"] for s in sources)),"task_counts":dict(Counter(s["status"] for s in state["tasks"].values())),
+        "source_counts":dict(Counter(s["status"] for s in sources)),
+        "listing_outcome_counts":dict(Counter(s["listing_outcome"] for s in sources)),"task_counts":dict(Counter(s["status"] for s in state["tasks"].values())),
         "network_pages":sum(len(s["pages"]) for s in state["tasks"].values()),"register_writes":0,"external_submissions":0}
 
 
