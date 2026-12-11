@@ -86,6 +86,12 @@ PROFILES = {
         (sel("div", "framer-1aj2m11-container"),),
         title_node=sel("div", "framer-1v5vf84"), card_node=sel("div", "framer-hh9m2w"),
         trailing_slash=False),
+    # First-party Framer role cards use ./slug under the registered /careers/ URL.
+    "https://www.framer.com/careers/": Profile(
+        "company-framer", "Framer", CAREER,
+        sel("a", "framer-1jjs129 framer-15ri6b4"),
+        (sel("div", "framer-qb8tyw"), sel("div", "framer-i6kktg")),
+        title_node=sel("div", "framer-lrntck"), trailing_slash=False),
     # The employer publishes these exact tenant links on its own career page.
     "https://www.hostinger.com/careers": Profile(
         "company-hostinger", "Hostinger",
@@ -284,6 +290,8 @@ def exact_role_url(href, base):
         path = path.removesuffix("?source=Our%20Career%20Page%20Widget")
     if base == "https://directus.com/careers" and path.startswith("./careers/"):
         path = path[1:]
+    if base == "https://www.framer.com/careers/" and re.fullmatch(r"\./" + SLUG, path):
+        path = "/careers/" + path[2:]
     if not re.fullmatch(profile.path, path):
         return None
     return origin + path.rstrip("/") + ("/" if profile.trailing_slash else "")
