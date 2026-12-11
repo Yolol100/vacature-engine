@@ -169,8 +169,6 @@ PUBLIC_BOARD_BROWSER_HINTS = {
         "https://aworkado.co/remote/software-engineering/netherlands"),
     "consultant-nl-freelance": ("https://www.consultant.nl/freelance", "public_web",
         "https://www.consultant.nl/freelance"),
-    "remote-com": ("https://remote.com/jobs", "public_web",
-        "https://remote.com/jobs/all"),
     "remote-rebellion": ("https://remoterebellion.com/weekly-remote-jobs", "public_web",
         "https://remoterebellion.com/weekly-remote-jobs"),
     "remoteleaf": ("https://remoteleaf.com/", "public_web",
@@ -180,7 +178,6 @@ PUBLIC_BOARD_BROWSER_HINTS = {
 }
 
 PUBLIC_DISCOVERY_BROWSER_HINTS = {
-    "jobdex-eu": ("https://jobdex.io/", "public_web", "https://jobdex.io/jobs"),
     "openjobseu": ("https://openjobseu.org/", "public_web", "https://openjobseu.org/"),
 }
 
@@ -233,8 +230,6 @@ EXACT_REVIEW_HINTS = {
                          "https://poststatus.com/jobs/", "https://poststatus.com/jobs/"),
     "remote-io-europe": ("job_board", "https://remote.io/remote-jobs/europe", "public_web",
                          "https://remote.io/remote-jobs/europe", "https://remote.io/remote-jobs/europe"),
-    "remote-rocketship": ("job_board", "https://www.remoterocketship.com/", "public_web",
-                          "https://www.remoterocketship.com/", "https://www.remoterocketship.com/"),
     "justremote": ("job_board", "https://justremote.co/remote-jobs", "public_web",
                    "https://justremote.co/remote-jobs", "https://justremote.co/remote-jobs-in-netherlands"),
     # Public search forms and official career pages, not proof of fresh roles.
