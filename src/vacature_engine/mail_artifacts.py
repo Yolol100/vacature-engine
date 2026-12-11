@@ -16,6 +16,11 @@ from .cv_artifacts import CV_ARTIFACT_MIME, sha256_bytes
 
 def _outer_message_parts(message):
     """Visit outer parts; count named containers but never enter attached content."""
+    # Reject ambiguous headers and malformed outer containers before traversal.
+    content_types = message.get_all("Content-Type", [])
+    if (len(content_types) != 1 or message.defects
+            or any(getattr(header, "defects", ()) for header in content_types)):
+        raise ValueError("malformed MIME Content-Type or outer container")
     if message.get_content_maintype() == "message":
         yield message
         return

@@ -179,3 +179,30 @@ class MailArtifactTests(unittest.TestCase):
                 outer.get_payload()[-1].replace_header("Content-Disposition", "inline")
                 with self.assertRaisesRegex(ValueError, "exactly one DOCX"):
                     self.check(outer.as_bytes())
+
+    def test_ambiguous_content_type_headers_fail_closed(self):
+        raw = draft()
+        root_header = b"Content-Type: multipart/mixed;"
+        self.assertIn(root_header, raw)
+        with self.assertRaisesRegex(ValueError, "malformed MIME"):
+            self.check(raw.replace(root_header, b"Content-Type: text/plain\n" + root_header, 1))
+        part_header = b"Content-Type: application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        self.assertIn(part_header, raw)
+        with self.assertRaisesRegex(ValueError, "malformed MIME"):
+            self.check(raw.replace(part_header, part_header + b"\nContent-Type: text/plain", 1))
+
+    def test_intermediate_multipart_missing_closing_boundary_fails(self):
+        outer = BytesParser(policy=policy.default).parsebytes(draft())
+        outer.set_boundary("outer-mixed-test")
+        payload = outer.get_payload()
+        nested = EmailMessage()
+        nested.make_mixed()
+        nested.set_boundary("inner-mixed-test")
+        nested.attach(payload[-1])
+        outer.set_payload([payload[0], nested])
+        valid = outer.as_bytes()
+        self.check(valid)
+        damaged = valid.replace(b"--inner-mixed-test--", b"", 1)
+        self.assertNotEqual(damaged, valid)
+        with self.assertRaisesRegex(ValueError, "malformed MIME"):
+            self.check(damaged)
