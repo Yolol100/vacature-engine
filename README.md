@@ -19,6 +19,8 @@ Alleen ingestion/source-specs.deploy.json en het actuele Register bepalen de dir
 
 ## Scheiding van taken
 `vacature-engine` does not generate CV or motivation prose.
+
+Voor een lokaal `.eml`-concept kan `vacature_engine.mail_artifacts.verify_unsent_eml_cv` controleren of de actuele DOCX exact als bijlage is opgenomen. Controleer desgewenst ook ontvanger en onderwerp. De helper leest alleen aangeleverde bytes; hij verstuurt geen e-mail en wijzigt het Register niet.
 The `Feedback` tab in the Vacature Register is mandatory input before preparing a shortlist.
 
 ## Veiligheidsgrenzen
