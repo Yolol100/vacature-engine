@@ -35,6 +35,21 @@ SLUG = r"[a-z0-9][a-z0-9-]{0,239}"
 CAREER = r"/careers/" + SLUG + r"/?"
 JOB = r"/job/" + SLUG + r"/?"
 PROFILES = {
+    "https://sitecare.com/careers/": Profile(
+        "company-sitecare", "SiteCare", r"/apply/[A-Za-z0-9]{10}/[A-Za-z0-9][A-Za-z0-9-]{0,180}",
+        sel("a", "wp-block-button__link wp-element-button"), (sel("div", "sitecare-careers"),),
+        title_node=sel("span", "sitecare-job-title"), card_node=sel("details", "sitecare-job"),
+        trailing_slash=False, role_origin="https://sitecare.applytojob.com"),
+    "https://sylius.com/company/join/": Profile(
+        "company-sylius", "Sylius", r"/job-offer/" + SLUG + r"/?",
+        sel("a", "lead-bold text-lead mb-2 d-inline-block"),
+        (sel("div", "post-type-page"), sel("div", "wp-block-group alignwide"))),
+    "https://careers.shopware.com/en/": Profile(
+        "company-shopware", "Shopware", r"/l/en/o/" + SLUG,
+        sel("a", "tw-group tw-relative tw-flex tw-flex-col tw-gap-2"),
+        (sel("ul", "collapsible--content"),),
+        title_node=sel("span", "type-body-lg tw-font-semibold"),
+        trailing_slash=False, role_origin="https://shopwareag.recruitee.com"),
     # Independently reviewed visible cards, limited to their official source.
     "https://wpmudev.com/careers/": Profile(
         "company-wpmu-dev", "WPMU DEV", r"/career/" + SLUG + r"/?",
@@ -249,6 +264,8 @@ def exact_role_url(href, base):
     if profile.role_origin and not href.startswith(origin + "/"):
         return None
     path = href[len(origin):] if href.startswith(origin + "/") else href
+    if base == "https://sitecare.com/careers/":
+        path = path.removesuffix("?source=Our%20Career%20Page%20Widget")
     if base == "https://directus.com/careers" and path.startswith("./careers/"):
         path = path[1:]
     if not re.fullmatch(profile.path, path):
