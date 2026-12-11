@@ -38,6 +38,10 @@ from .source_recovery import (
 )
 from .source_nodesk import nodesk_card_dates, nodesk_role_key
 from .source_contract import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS
+from .recruitee_public import (
+    CAREERS as AYBI_CAREERS, FEED as AYBI_FEED, KIND as AYBI_KIND,
+    SOURCE as AYBI_SOURCE, DESIGN as AYBI_DESIGN, date_hint, parse_public_feed,
+)
 
 RETIRED_SOURCE_IDS = frozenset({"google-jobs", "serpapi", "searxng"})
 TERMS = ("wordpress", "woocommerce", "elementor", "gutenberg", "acf")
@@ -362,8 +366,12 @@ def routes_for(rows, specs, policy):
                     or not active[provider]["access_mode"].startswith("public_")))):
             continue
         add([sid],endpoint,kind,params,scope)
+    aybi = active.get(AYBI_SOURCE)
+    if (aybi and aybi["base_url"] == AYBI_CAREERS and aybi["source_type"] == "employer_direct"
+            and aybi["access_mode"] == "official_careers"):
+        add([AYBI_SOURCE], AYBI_FEED, AYBI_KIND, scope="tenant_listing")
     for sid,row in active.items():
-        if sid in RETIRED_SOURCE_IDS or source_tasks[sid] or sid in FIXED:
+        if sid in RETIRED_SOURCE_IDS or sid == AYBI_SOURCE or source_tasks[sid] or sid in FIXED:
             continue
         if (sid == "company-hostinger" and row["source_type"] == "employer_direct"
                 and row["base_url"] == "https://www.hostinger.com/career"
@@ -386,7 +394,7 @@ def routes_for(rows, specs, policy):
         source_rows.append({**row,"task_ids":route_ids,
             "reason":"retired_by_user" if sid in RETIRED_SOURCE_IDS else "excluded_marketplace" if sid in marketplace_ids else source_holds.get(sid) or (None if route_ids else "exact_listing_or_tenant_search_required")})
     # Prioritize precise WordPress routes, not a specific employer.
-    order = sorted(tasks, key=lambda k: (0 if tasks[k]["kind"] in {"himalayas","jobicy","remoshift","jsonfeed","remotejobs","rss","wpjson"} else 1 if tasks[k]["kind"] in {"ashby","greenhouse","lever","workable","personio"} else 2,k))
+    order = sorted(tasks, key=lambda k: (0 if tasks[k]["kind"] in {"himalayas","jobicy","remoshift","jsonfeed","remotejobs","rss","wpjson"} else 1 if tasks[k]["kind"] in {"ashby","greenhouse","lever","workable","personio",AYBI_KIND} else 2,k))
     plan = {"sources":source_rows,"tasks":[tasks[k] for k in order],
             "registry_snapshot_sha256":digest(list(active.values())),"config_snapshot_sha256":digest(policy)}
     # Only the new controller mode adds this binding; legacy direct plans and
@@ -564,7 +572,9 @@ def candidate(record,task):
     ext=record.get("_job") if isinstance(record.get("_job"),dict) else {}
     title=textval(record.get("jobTitle") or record.get("job_title") or record.get("position") or record.get("title") or record.get("text") or record.get("name"),240)
     body=textval(record.get("jobDescription") or record.get("description") or record.get("descriptionPlain") or record.get("content") or record.get("content_text") or record.get("content_html") or record.get("summary"),12000)
-    if not title or not (MATCH.search(title+" "+body+" "+textval(record.get("tags"),1000))):
+    exact_aybi_design = (kind == AYBI_KIND and task.get("source_ids") == [AYBI_SOURCE]
+                         and task.get("base_url") == AYBI_FEED and AYBI_DESIGN.search(title))
+    if not title or not (exact_aybi_design or MATCH.search(title+" "+body+" "+textval(record.get("tags"),1000))):
         return None
     if not ROLE.search(title) and not MATCH.search(title):
         return None
@@ -599,7 +609,7 @@ def candidate(record,task):
         return None
     return {"identity":digest([kind,company,rid,title if kind=="html" else None]),"source_ids":task["source_ids"],"provider":kind,
         "title":title,"employer":company,"url":url or apply,"apply_url_hint":apply,
-        "provider_date":textval(record.get("datePosted") or record.get("date_published") or record.get("pubDate") or record.get("pub_date") or record.get("publication_date") or record.get("posted_at") or record.get("published_at") or record.get("publishedAt") or record.get("created_at") or record.get("date"),80),
+        "provider_date":textval((date_hint(record.get("first_published")) if kind == "greenhouse" else "") or record.get("datePosted") or record.get("date_published") or record.get("pubDate") or record.get("pub_date") or record.get("publication_date") or record.get("posted_at") or record.get("published_at") or record.get("publishedAt") or record.get("created_at") or record.get("date"),80),
         "location_hint":textval(record.get("jobGeo") or record.get("location") or record.get("locationRestrictions") or record.get("candidate_required_location") or record.get("region") or ext.get("location"),260),
         "salary_hint":textval(record.get("salary") or record.get("salary_text") or record.get("annualSalaryMin") or record.get("baseSalary") or record.get("compensation") or ext.get("salary"),200),
         "wordpress_in_title":bool(MATCH.search(title)),"shopify_mentioned":bool(re.search(r"\bshopify\b",title+" "+body,re.I)),
@@ -670,6 +680,13 @@ def parse_page(task,url,raw,meta,state):
         listing=bool(records)
         complete=False  # generic markup is not an exhaustive listing contract.
         no_hiring=official_no_hiring_statement(task,url,raw,meta,state,records,p.next)
+    elif kind == AYBI_KIND:
+        records = parse_public_feed(task, url, raw, meta, state)
+        listing = bool(records)
+        complete = True
+        if not listing:
+            no_hiring = {"source_id":AYBI_SOURCE,"scope":"public_employer_feed_only",
+                         "proves_complete_listing":True,"evidence_kind":"validated_empty_xml_offers"}
     elif kind=="personio":
         if re.search(br"<!\s*(?:DOCTYPE|ENTITY)", raw, re.I):
             raise StopScan("unsafe_xml")
@@ -1082,7 +1099,8 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                 s["cursor"]=obs["next"]
                 if obs["complete"]:
                     s["status"]="complete_query"
-                    s["reason"]="documented_end_of_query_or_tenant_listing"
+                    s["reason"]=("official_no_active_hiring_statement_observed" if obs.get("official_no_hiring_statement") else
+                                 "documented_end_of_query_or_tenant_listing")
                 elif not obs["listing"] and is_unproven_pagination_route(task):
                     # A source-specific unproven HTML page with rel=next is
                     # an open evidence gap, not a complete or empty listing.
