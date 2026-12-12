@@ -47,7 +47,7 @@ The exact active WPRiders and Pressable careers URLs now recognize their observe
 
 The existing source-card parser uses declarative exact-URL profiles with same-origin role paths, observed card/container and title structure, visible content, and explicit status markers where required. The additional profiles cover Multidots, Zen WP (two specific support role paths), Authentic Jobs, WP Career Hub, NoDesk Europe, 4dayweek, EU Remote Jobs and Awwwards. They recognize listing content without changing WordPress-fit filtering, adding role requests, claiming pagination complete or treating a board as an employer. The three additional no-hiring declarations (InstaWP, Strategy11, Upstatement) remain provisional observations. The shared pages of FixMySite, Themeco, FixRunner, iThemeland, WPBay, StoreApps, SuperbThemes and Mallard & Claret require individual role verification; a browser hint is not a source visit. No changes to authorization, Register rows, ATS tenants, network scope or candidate acceptance policy.
 
-4dayweek also uses streamed hidden HTML in its public listing. The static card profile intentionally rejects hidden cards. For the exact active public board binding, a content-gap result emits a non-executing rendered-browser review hint instead; it does not imply permission to sign in, pay, automatically apply, bypass access controls or count the board as checked. A future visible card can use the existing profile normally. The controller verifies exact employer, role and original publication independently.
+Historical 4dayweek streamed HTML/card evidence has been superseded by the documented public v2 API below. The automated registered listing no longer fetches 4dayweek HTML or emits a browser-recovery URL. Existing saved markup can still be parsed offline; no network permission follows from it.
 
 ### Second batched career-evidence pass
 
@@ -231,3 +231,89 @@ positive final ranking, measured browser-request savings, current cloud quota
 or deployed MCP compatibility is established by this sample. See PR #427
 for the exact final test revision and verification results.
 
+
+
+### Second data-first conversion: systematic HTML route audit (2026-12-13)
+
+The 152 HTML routes remaining after the first data-first tranche were
+inventoried once in a bounded parallel pass using the existing PublicReader,
+one exact listing URL each (21.02 seconds): 141 HTTP-successful captures,
+11 unavailable, 12 sources with publisher-advertised data links, ten with
+recognizable ATS links (these sets can overlap). No guessed tenant or
+redirect follow. This is a visible-link/markup audit, not proof that every
+remaining employer has no API. All 198 current Register IDs remain accounted
+for. Eleven unavailable HTML sources were recorded, not retried: actiris-be
+(301), company-wp-engine (307), dynamite-jobs (timeout), france-travail (301),
+hn-who-is-hiring (crawl-delay limit), infojobs-es (405), jobup-ch (301),
+remote-io-europe (503), wearedevelopers (302), workindenmark-dk (timeout),
+workremotely-eu-nl (crawl-delay limit).
+
+Sixteen bounded public data endpoint probes followed: twelve explicit feed
+links, three documented ATS feed derivations from exact observed tenant
+links, and the documented 4dayweek API. Fifteen parseable responses, one
+malformed XML. Only the following five routes replace their previous HTML
+tasks in this candidate:
+
+| Registered source | Replacement | Actual observed raw items | Decision and evidence limits |
+|---|---|---:|---|
+| company-wpmu-dev | https://wpmudev.com/careers/feed/ | 3 | Exact channel and same-host /career/ links; all three previous candidate identities present. Prefer richer publisher content:encoded, not necessarily complete role text. |
+| company-shopware | https://shopwareag.recruitee.com/api/feeds/offers.xml | 6 | Exact ATS tenant linked by employer. Require shopware AG, stable numeric ID and matching slug/role link; retain description and requirements, exclude observed open application inbox. No complete catalog or closure claim. |
+| authentic-jobs | https://authenticjobs.com/job-feed.xml | 49 | Exact publisher RSS and same-host job paths; no prior candidate identities lost in sample. Bounded recent feed, not full employer text. |
+| trulyremotework | https://trulyremotework.com/feed.json | 50 | Exact publisher JSON Feed, same-host /jobs/ path; no prior candidate identities lost in sample. Bounded feed. |
+| four-day-week | https://4dayweek.io/api/v2/jobs | 20 | One actual WordPress query, 14-day provider window, limit 25; five current-policy keyword tasks with cursor/shape checks. Provider date not original publication proof; pay fields in cents remain unverified raw fields. |
+
+Sources: [Teamtailor RSS documentation](https://support.teamtailor.com/en/articles/11171756-rss-feed-how-to-guide),
+[Recruitee feed documentation](https://support.recruitee.com/en/articles/8213076-faq-api),
+[Recruitee published job export](https://support.recruitee.com/en/articles/8206006-faq-data-export),
+[4dayweek developer API](https://4dayweek.io/developers),
+[4dayweek terms](https://4dayweek.io/terms).
+4dayweek's terms prohibit automated site scraping and allow the documented
+public API/MCP under its terms, attribution and rate limits; no competing
+job board or bulk replication. Its free API can be up to 48h delayed. The
+engine now allows only the exact listing API path for automated reads on
+that host, with a per-host minimum 1.1-second request interval, no HTML
+fallback and no automatic browser review hint. Use provider attribution
+and the exact returned board URL in provisional discovery. No paid access,
+new key or additional MCP service. The earlier HTML audit occurred before
+that specific terms restriction was established; it is not repeated.
+
+Non-replacement decisions from the same measured probes:
+- Passionate Agency: 10 feed items but one prior unique candidate absent;
+  retain HTML rather than discard it.
+- Djinni (100) and DOU (50): broad recent RSS; equivalence to registered
+  search/listing scope not established. No replacement.
+- EU Remote Jobs and WP Career Hub: site-wide blog article feeds (15 and
+  10 items); not vacancy sources despite valid RSS. Reject, do not ingest
+  blog titles as jobs.
+- Remote Rebellion and Smashing Jobs: valid but empty feed; insufficient
+  evidence of equivalent vacancy scope, retain existing route.
+- RemoteYeah: invalid XML, keep current HTML; no guess-based repair.
+- Hygraph: documented Recruitee XML returned empty; no replacement or
+  no-hiring conclusion.
+- WP Media: 13 group Teamtailor RSS items but no division/employer field
+  in sample; do not assign group roles to WP Media.
+- 4dayweek's RSS (50) superseded by explicitly licensed JSON API, not
+  activated. Hostinger's exact Ashby link is a tenant hint; prior API-host
+  robots refusal is retained. Other recognized ATS links (including contact
+  inbox, shared group, localized Rippling routes and Collage roles) lack a
+  demonstrated permitted bulk interface. Do not guess private endpoints.
+
+Planning comparison: 198 source IDs before/after, 230 -> 234 tasks,
+46 -> 51 data-route source IDs, 152 -> 147 HTML-route source IDs. Additional
+tasks are the five 4dayweek keyword queries replacing its one HTML task.
+This does not establish complete source coverage; the remaining HTML routes
+use bounded automatic extraction where permitted. Feed/API output is
+discovery-only; no salary/date/remote/employer inference or final ranking.
+
+Implementation: reuse existing source planner, RSS/JSON feed parser,
+Recruitee XML parser, HTTP guards, checkpoint and dedupe; no new service,
+database, dependencies, provider registration, credential, schedule, or
+production change. Eight focused synthetic tests cover exact feed identity,
+foreign links/articles, source binding, API pagination, duplicate IDs,
+raw salary cents, no HTML route, preservation of role text and separation
+of discovery from acceptance. Existing recovery tests reflect the
+superseded HTML path. 978 offline tests and all 13 controlled mutations
+passed on implementation revision d52b8298779fc8c33192b6fe2aa257bb20396539,
+with zero in-process network attempts. Final code and actual bounded
+workflow test evidence are recorded in PR #427; full final eligibility,
+external fallback and live worker deployment are not implied.
