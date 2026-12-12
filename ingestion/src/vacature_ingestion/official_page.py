@@ -399,10 +399,13 @@ class _DirectMarkup(_Markup):
         self.route_override = False
         self.headings = []
         self._heading = None
+        self.jsonld_count = 0
 
     def handle_starttag(self, tag, attrs):
         super().handle_starttag(tag, attrs)
         info = dict(attrs)
+        if tag == "script" and str(info.get("type") or "").strip().casefold() == "application/ld+json":
+            self.jsonld_count += 1
         if tag == "base" or "formaction" in info or "form" in info:
             self.route_override = True
         if not self._hidden_depth:
@@ -498,7 +501,7 @@ def _no_jobposting_markup(html, markup):
         if "jobposting" in json.dumps(data, ensure_ascii=False).casefold():
             return False
     # A capped or incompletely captured JSON-LD block is not proof of absence.
-    return len(markup._scripts) < 12 and not markup._json_active
+    return markup.jsonld_count == len(markup._scripts) < 12 and not markup._json_active
 
 
 _ORIGINAL_DATE = re.compile(
@@ -528,7 +531,8 @@ _DIRECT_NEGATIVE = re.compile(
     r"\b(?:hybrid|hybride|on[- ]site|office attendance required|"
     r"required (?:office|in-person) attendance|must (?:work|attend) (?:in|at|from) (?:the )?office|"
     r"\d+\s+(?:days|dagen)\s+(?:in (?:the )?office|op kantoor)|"
-    r"vacancy (?:is )?closed|applications (?:are )?closed|no longer accepting applications|"
+    r"(?:vacancy|position|job) (?:is )?(?:closed|filled)|applications (?:are )?closed|"
+    r"no longer (?:accepting applications|open)|"
     r"vacature gesloten|niet meer solliciteren)\b", re.I)
 _SALARY_CUE = re.compile(
     r"\b(?:salary|base pay|compensation|remuneration|salaris|basissalaris|loon|"
@@ -559,12 +563,16 @@ def _visible_role_facts(markup, today):
             return None, None
 
     posted, posted_quote = explicit_date(_ORIGINAL_DATE)
+    if any(c != posted_quote and re.search(
+            r"\b(?:originally posted|original publication date|oorspronkelijk gepubliceerd|"
+            r"oorspronkelijke publicatiedatum)\b", c, re.I) for c in clauses):
+        posted, posted_quote = None, None
     deadline, deadline_quote = explicit_date(_CLOSING_DATE)
     # An ambiguous or unsupported explicit closing-date claim cannot certify
     # an open role, even if the embedded form still appears.
-    deadline_unknown = any(re.search(
-        r"\b(?:application deadline|applications close|sollicitatiedeadline|solliciteren tot)\b",
-        c, re.I) for c in clauses) and deadline is None
+    deadline_unknown = any(c != deadline_quote and re.search(
+        r"\b(?:application deadline|applications close|sollicitatiedeadline|solliciteren tot|apply by)\b",
+        c, re.I) for c in clauses)
     negative = any(_DIRECT_NEGATIVE.search(c) for c in clauses)
     remote, nl = unique(_REMOTE_TEXT), unique(_NL_TEXT)
     salary = unique(_SALARY_TEXT)
