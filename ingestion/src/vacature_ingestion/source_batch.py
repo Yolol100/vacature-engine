@@ -247,6 +247,8 @@ def routes_for(rows, specs, policy):
             safe_url(base)
         except StopScan:
             return
+        if kind != "fourdayweek" and safe_url(base).hostname.removeprefix("www.") == "4dayweek.io":
+            return
         ids = set(ids)
         # A shared ATS route is authorized only when every required Register
         # source is eligible. Never strip an excluded employer and keep the ATS.
@@ -507,6 +509,11 @@ class PublicReader:
     def get(self,url):
         u = safe_url(url)
         host = u.hostname
+        # 4dayweek terms authorize the documented API, not automated site
+        # scraping. No arbitrary alternate route or recovery HTML read.
+        if host.removeprefix("www.") == "4dayweek.io" and not (
+                host == "4dayweek.io" and u.path == "/api/v2/jobs"):
+            raise StopScan("terms_disallow")
         with self.meta_lock:
             lock = self.locks[host]
         with lock:
@@ -949,23 +956,27 @@ def parse_page(task,url,raw,meta,state):
                 or type(data.get("has_more")) is not bool or not isinstance(data.get("data"),list)):
             raise ValueError("fourdayweek_response_scope")
         records=data["data"]
+        if state.get("cursor") != (None if page == 1 else page):
+            raise ValueError("fourdayweek_cursor")
         offset=(page-1)*25
         if (len(records)>25 or (offset+len(records)>data["total"] and records)
                 or data["has_more"]!=(offset+len(records)<data["total"])
                 or (data["has_more"] and len(records)!=25)):
             raise ValueError("fourdayweek_pagination")
         seen=set()
+        seen_slugs=set()
         for row in records:
             if not isinstance(row,dict):
                 raise ValueError("fourdayweek_record")
             rid, slug, company = row.get("id"), row.get("slug"), row.get("company")
             if (not isinstance(rid,str) or not rid or len(rid)>120 or rid in seen
                     or not isinstance(slug,str) or not re.fullmatch(r"[a-z0-9-]{1,240}",slug)
-                    or row.get("url")!="https://4dayweek.io/job/"+slug
+                    or slug in seen_slugs or row.get("url")!="https://4dayweek.io/job/"+slug
                     or not textval(row.get("title"))
                     or not isinstance(company,dict) or not textval(company.get("name"))):
                 raise ValueError("fourdayweek_role_identity")
             seen.add(rid)
+            seen_slugs.add(slug)
         complete=not data["has_more"]
         next_cursor=None if complete else page+1
     else:
