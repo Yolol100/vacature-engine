@@ -56,3 +56,178 @@ Eight further exact static card profiles cover team.blue, DailyRemote, ITJobs Po
 ### Third batched employer-card evidence pass
 
 Eight additional exact card profiles recognize Encelyte, Infinum, IVL Creatives, Parachute Design, Sanity, That Works, Vaimo and Saytar. Infinum's general application is not counted as a role. Saytar's visible title and single detail link are bound within one reviewed card container; missing, nested, unfinished or conflicting cards provide no evidence. No role URL is inferred from a title or slug. EvoEX, Finsweet and Litz Digital provide provisional no-hiring observations. Thirteen exact official careers bindings provide review-only hints for sibling-title, rendered or linked listings. These hints are not visits or complete coverage. Shopify and other non-WordPress roles remain outside final acceptance, and the existing network-denial and candidate verification gates remain intact.
+
+
+## Data-first modernization: research, inventory and acceptance checklist (2026-12-13)
+
+This section is the implementation checklist for PR #427, not a second register,
+a new crawler, a deployment authorization, or a claim of live coverage.
+Use this data-first route within the existing registered-first engine. Source
+ownership, current policy, private history, and the final review remain binding.
+
+### Inventory and architecture decision
+
+The live Register read contained 198 active source IDs (111 direct employers,
+63 boards, 7 discovery APIs, 6 ATS, 3 WordPress-specific and 8 other discovery
+sources). There are 64 technical deploy specs; those are not 64 live providers.
+The original candidate plan accounted for 198 IDs in 230 tasks: 44 source IDs
+with data routes and 154 with HTML routes. The two proven Teamtailor RSS
+replacements move this to 46 data / 152 HTML IDs, with 230 tasks and no source
+removed. A planned source is not a visited source. HTML routes already use a
+bounded automated reader; not all require an interactive browser.
+
+Preferred path: authorized employer ATS/API or feed -> normalize provider
+records -> preserve bounded description and provenance -> exact identity
+deduplication and authoritative-copy preference -> local preliminary matching
+-> one bounded review of missing/conflicting evidence -> specialist final gate.
+Use the already existing reader, adapters, checkpoint, private SQLite/runner
+where appropriate, MCP, GitHub, NovaCloud and Cloudflare access controls.
+No second acquisition service, scheduler, database or scoring authority.
+
+### External research: reuse patterns, not unapproved collectors
+
+| Project / reference | Adopt | Do not adopt |
+|---|---|---|
+| [Freehire](https://github.com/strelov1/freehire) | Board catalog, source adapters, normalized records, change detection and one search API | Whole new stack, paid original-link access, bulk third-party data without terms review; repository license does not license job data |
+| [Job Forager](https://github.com/nipunsomani/job-forager) | Small Python collectors, SQLite, incremental processing and provider-specific limits | Unrestricted scheduled scraping or scraping behind authentication; no new CI live crawler |
+| [Ever Jobs](https://github.com/ever-co/jobs) | ATS adapter boundaries and uniform MCP search contract | Second NestJS service, unofficial scraping, proxy rotation |
+| [ATS Job Board APIs](https://github.com/Mersetti/ats-job-board-apis) | Candidate endpoint and schema inventory | Treat community endpoint suggestions as grants of access or current provider contracts |
+| [ATS job boards reference](https://github.com/gubidonius/ats-job-boards-reference) | Compare observed data availability, schema coverage and field semantics | Assume the research dataset is current, complete or authoritative |
+| [Schema.org JobPosting](https://schema.org/JobPosting), [Google job posting specification](https://developers.google.com/search/docs/appearance/structured-data/job-posting) | Explicit date, hiring organization, job location, applicant location and salary unit | Confuse indexed, updated or refreshed timestamps with original publication |
+
+Before copying any external implementation, inspect its license, dependencies,
+security and maintained version; prefer a minimal compatible implementation
+using the documented data contract. This tranche copies no external code.
+
+### Acquisition inventory and order
+
+| Family | Public route or reference | Contract / validation | Decision |
+|---|---|---|---|
+| Greenhouse | [Job Board API](https://docs.greenhouse.io/job-board), boards-api.greenhouse.io/v1/boards/{board}/jobs?content=true | Known employer board token; list IDs, content; exact detail when necessary for first_published and other missing facts; never updated_at as original date | Existing adapter first; pinned Automattic board returned 404 in sample; reassess exact official route, do not guess tokens |
+| Lever | [Postings API](https://github.com/lever/postings-api), api.lever.co/v0/postings/{site}?mode=json | Explicit global/EU binding, limit/skip; descriptionPlain, lists, additional, salaryRange and categories; createdAt alone not proven original date | Existing adapter; preserve separate text sections |
+| Ashby | [Public job posting API](https://developers.ashbyhq.com/docs/public-job-posting-api), api.ashbyhq.com/posting-api/job-board/{name}?includeCompensation=true | Published list, description, workplaceType, employmentType, compensation; isRemote does not prove NL and last published is not original | Existing exact employer binding; Webflow robots route returned 401, leave blocked |
+| Workable | Explicit approved public employer widget endpoint | Validate account, details, title, stable ID and completeness; posted date/locations only with correct semantics | Existing adapter; sample Human Made public data successful; no private recruiting API |
+| Teamtailor | [Official support](https://support.teamtailor.com/), careers page /jobs.rss where documented | Exact channel and active employer/provider; preserve subsidiary company_name, stable role URL, remoteStatus, locations, pubDate and description; bounded feed is not complete catalog | Implemented replacements for team.blue and Vaimo; do not infer legal employer from group |
+| Personio | [Personio support](https://support.personio.de/), existing jobs.personio.com/xml?language=en | Exact employer/language; parse valid XML; zero rows do not prove all languages closed | Existing adapter; Syde sample empty |
+| Recruitee | [Recruitee support](https://support.recruitee.com/), existing approved exact employer XML | Use only exposed public employer feed, current terms/authentication requirements, exact role binding | Reuse exact All Your BI route; no guessed private endpoints |
+| WordPress REST | [WP REST API](https://developer.wordpress.org/rest-api/) and existing Elementor public job endpoint | Exact exposed public post type, pagination and rendered fields; no administrative endpoints | Existing adapter; sample empty |
+| SmartRecruiters | [Posting API documentation](https://developers.smartrecruiters.com/) | Verify current public interface, tenant, paging, origin and Register eligibility | Dormant technical spec is not active authorization |
+| Workday | Official employer link and current vendor documentation | Do not infer internal/undocumented POST endpoints or bypass controls | Investigate legal public GET or permitted page extraction, not a new default API |
+| Rippling, BambooHR, Breezy, Pinpoint, JazzHR, iCIMS, Comeet, Jobylon, TalentLyft | Official employer published pages and current vendor documentation | Check whether a documented public job list exists, legal employer/tenant, methods, scope, schema, terms, pagination and origin | Candidate families for per-source research; no guessed endpoint or enabled adapter |
+| Jobicy, RemoteOK, Remotive, Arbeitnow, Himalayas, RemoteJobs, RemoteLanders, WorkingNomads, RemoShift, DevRemotely | Existing exact registered public APIs/feeds | Provider-specific limits, attribution, date semantics, delayed feeds, query scope, exact link back to employer | Reuse eligible routes; provider results are discovery evidence |
+| We Work Remotely, WordPress Jobs | Existing approved RSS/category feeds | Scope, terms, original employer link and feed freshness; do not assert complete employer listing | Existing routes; WWR programming sample returned 25 raw items |
+| Other employer or board HTML | Authorized exact listing with visible roles, embedded JobPosting, rel=alternate/feed, sitemap or explicit ATS link | Identify public machine-readable route once; validate ownership and terms before replacing HTML; use exact source binding and no hidden/ambiguous content as proof | Existing bounded static parser first; rendered fallback only for eligible unresolved content |
+| External web discovery / Exa | Existing authorized specialist route, proven free entitlement only | After registered accounting; preserve queries, blockers and unique new roles; no replay of a denied route | Existing fallback; do not convert arbitrary external hits to verified or automatically register sources |
+
+For each of the 152 remaining HTML IDs: record the exact active ID, source
+type, registered URL, owner and scope; inspect already available evidence for
+explicit ATS links, feeds, sitemaps or structured data; verify current public
+access and terms and precise provider/tenant; test one authorized bounded
+listing; inspect actual counts, descriptions, stable IDs, date and compensation
+semantics, pagination/cursors and attribution; compare against current route;
+replace only on evidence. If no safe machine-readable route exists, keep the
+existing automated static reader or an explicit controller-review gap. Never
+invent an endpoint from a brand or perform discovery through a blocked route.
+Do not remove a source because its data is missing, its response is empty, or
+its roles are not suitable in one sample.
+
+### Free cloud capabilities and decision
+
+- NovaCloud: use the existing private bounded runtime and checkpoint for
+  actual permitted acquisition. No additional VPS service, credentials or
+  egress expansion.
+- Cloudflare: retain current gateway/access security. Browser Run can obtain
+  Markdown/HTML/JSON and bounded rendered content when an authorized static
+  read cannot render a public listing. Official docs:
+  https://developers.cloudflare.com/browser-rendering/ and
+  https://developers.cloudflare.com/browser-rendering/platform/limits/ .
+  Research at this date indicated a free 10 browser minutes/day, one Quick
+  Action per 10 seconds and five crawl jobs/day with up to 100 pages/job.
+  These advertised limits do not establish this account's entitlement or
+  remaining quota. Never run a paid fallback or bypass a refusal.
+- Workers: request, CPU, subrequest and concurrent connection limits make a
+  thin gateway more suitable than moving the full collector into edge
+  requests. See https://developers.cloudflare.com/workers/platform/limits/ .
+- D1, R2, KV, Queues, Cron Triggers, Workflows, Workers AI, Vectorize:
+  consider only if an identified measured requirement cannot be met by the
+  existing private runtime, storage and MCP. See official product pricing
+  and limits before any activation. Free allocations can have paid overages,
+  per-operation constraints and retention limits. No new resource or paid
+  entitlement is enabled by this PR.
+- GitHub: versioned adapters, unit/integration tests and CodeQL on synthetic
+  fixtures only, not recurring production acquisition. Use the existing
+  draft branch; no deployment or automatic application.
+- MCP: use existing authenticated status/page contract and bounded report
+  pages. Check payload size and compatibility end-to-end before release; do
+  not expose private CV, mailbox history, credentials or broad report dumps.
+
+### Maximum implementation / verification checklist
+
+**Scope and research**
+- [x] Read live Register/Config; pin exact candidate revision and active IDs.
+- [x] Inventory current provider specs, plan, worker status and missing data handoff.
+- [x] Compare open-source architectures, documented ATS/feed interfaces and free cloud capabilities; decide reuse versus avoid.
+- [x] Preserve the current policy and authorization boundary: no paid services, new credentials, schedules, applications, Register writes or production changes.
+- [ ] Finish per-ID endpoint/terms/ownership inventory for all remaining HTML sources; do not claim untested availability.
+
+**Source catalog and acquisition**
+- [x] Prioritize exact active tenant and employer data routes, then other data routes, then HTML, while retaining source accounting.
+- [x] Test two exact public Teamtailor feeds and replace their existing HTML routes; require active employer and ATS bindings.
+- [x] Preserve group subsidiary attribution; employer hints are attached only to a single already-registered tenant when provider employer is missing, not legal proof.
+- [x] Test bounded sample of existing APIs/feeds; retain 404/401 as unresolved; do not replay denials.
+- [ ] Recover the exact permitted Automattic route, if available; assess Ashby access only through current official permission.
+- [ ] Audit remaining employer/board HTML IDs for public data routes; introduce provider adapters only where current route cannot fulfill a proven contract.
+- [ ] Verify real listing completeness, pagination, empty/invalid/truncated responses, redirects/denials and original dates per active source.
+- [ ] Independently evaluate legitimate additional provider catalogs; never automatically activate external sources.
+
+**Normalization and evidence**
+- [x] Preserve bounded provider text with paragraph/list structure and selected provider fields rather than discarding descriptions after preliminary filtering.
+- [x] Include Lever requirement sections, additional text and pay description; distinguish missing, summary-only, truncated and provided text.
+- [x] Attach source IDs, response URL/hash, provider record ID, text hash and scope; bound text and metadata, remove executable/hidden markup from text.
+- [x] Retain selected salary, currency, range/units, workplace, location and raw date fields without claiming eligibility or semantic equivalence.
+- [x] Prefer the exact tenant copy at deduplication and keep all source provenance separate; do not blend incompatible salary/date facts.
+- [x] Expose bounded text during the already permitted external detail read rather than requesting the same page again.
+- [ ] Validate upstream/provider truncation (including existing Recruitee behavior), language/encoding, malformed/ambiguous records and complete extraction across providers.
+- [ ] Derive explicit per-field evidence and date meanings from documented provider contracts; no silent default for unknown currency, hours, minimum or origin.
+- [ ] Hydrate only necessary unresolved fields/links with one approved bounded official read; compare request counts before/after, do not assume every review is eliminated.
+
+**Persistence, lifecycle and matching**
+- [x] Keep current per-run atomic checkpoint, URL/ATS deduplication and provisional classification.
+- [ ] Validate private SQLite/checkpoint integration for cross-run content hashes, freshness, new/changed/closed/unknown status, retention and restart. Existing storage is not proof of an active cross-run cache.
+- [ ] Add conditional refresh only where supported and measured useful; never accept stale or inaccessible jobs as current.
+- [ ] Reconcile exact URL/role aliases with private application/mail history; employer/title heuristics cannot prove identical roles.
+- [ ] Use the retained text for local preliminary semantic matching to current WordPress-only profile and existing candidate evidence; no external disclosure of CV/history and no paid inference.
+- [ ] Independently verify original publication within current 14-day limit, open role and actual employer, remote eligibility from NL, high-income origin, guaranteed actual contractual monthly minimum EUR 3,000, working hours/units, language, seniority and fit. Exclude Shopify/non-WordPress and other policy failures. Unknown stays unresolved.
+- [ ] Produce five unique verified suitable roles if available; complete authorized external fallback if fewer; report remaining coverage gaps, not fabricated positives.
+
+**Orchestration, security, cost**
+- [x] Keep one current engine/controller; do not add DB, scheduler, broad crawler, separate web service or cloud resources.
+- [x] Existing request/response caps, exact allowed hosts, robots, DNS pin, TLS and timeout/denial guards remain in place; no proxy/identity rotation.
+- [x] Store only aggregate QA evidence in the public repo; test snapshots and real response bytes remain private and are cleaned up after acceptance.
+- [ ] Validate the existing MCP page/status response contract with enriched text, including maximum serialized page size, truncation indicators and cursor resume.
+- [ ] Verify end-to-end private runtime using authorized connectors, limited output and no data leaks, no new secrets and actual zero incremental cost.
+- [ ] If a permitted rendered route remains necessary, first prove current Cloudflare quota and hard no-charge enforcement. Do not bypass robots/access, login, CAPTCHA or HTTP 401/403/429.
+
+**Quality and release**
+- [x] Add targeted synthetic tests of feed/source binding, extraction, caps, hidden markup, authoritative copy, provider field provenance, employer hint, external same-read text and final-gate separation.
+- [x] Capture exact real public response samples with SHA-256 and replay them offline against old/new code; verify no common-route candidate identities lost, no premature verified matches.
+- [ ] Complete regression, mutation and CI checks for the exact final candidate; record actual outcomes in PR.
+- [ ] Full registered coverage/accounting with actual provider responses, not just a plan; measure no silent loss, repeat requests, source errors, latency, page/token sizes and costs against comparable baseline.
+- [ ] Independent original-vacancy benchmark: representative positives, negatives and unknowns, all final-policy evidence and real current fit; no synthetic positive substituted for real evidence.
+- [ ] Demonstrate existing MCP/worker integration, performance and rollback; obtain release authorization before merge/deploy. A green suite alone is not acceptance.
+
+### Actual bounded sample evidence
+
+Nine exact public data probes, seven successful payloads and two unresolved
+routes (Greenhouse 404, Ashby robots 401). The same saved bytes were parsed
+offline: 134 raw records total, 13 preliminary candidates with text, 61,568
+UTF-8 description bytes in the first tested revision, zero clipped descriptions.
+The five common successful routes contained nine candidates previously but no
+retained descriptions; their exact keys were preserved. The two newly selected
+RSS feeds returned 92 raw records and four additional preliminary candidates
+from the group feed. Empty/nonmatching feeds do not certify closure or
+completeness. All 13 remain discovery-only. No full 198-source network scan,
+positive final ranking, measured browser-request savings, current cloud quota
+or deployed MCP compatibility is established by this sample. See PR #427
+for the exact final test revision and verification results.
+
