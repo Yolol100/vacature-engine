@@ -211,3 +211,58 @@ handoff cannot override failed automatic page, date, remote, NL or form checks.
 - [Google JobPosting documentation](https://developers.google.com/search/docs/appearance/structured-data/job-posting): original date, visible content consistency, and expiry signals.
 - [Ashby public job posting API](https://developers.ashbyhq.com/docs/public-job-posting-api): `publishedAt` is the last publication, not guaranteed original publication.
 - [SerpApi account API](https://serpapi.com/account-api): inspect free account/quota before any search; missing or insufficient quota keeps the existing free source route available.
+
+
+## Imported-text review before any supplemental read (2026-12-13)
+
+The current registered scan adds an advisory `review_needs` map to the
+existing deduplicated `candidate_discovery` record. It refers to the already
+retained provider fields and numbered lines of the supplied text, without
+copying the text into a second evidence store. For publication, location,
+remote, pay, hours and languages it distinguishes provider-field presence,
+text mentions, and information not found in the import. Only the exact
+Greenhouse tenant API's first_published field is labelled an original-date
+provider hint; creation, feed, index, updated and last-published timestamps
+never gain that meaning automatically. A supplied description does not
+establish completeness; structured pay/remote/location fields do not prove
+actual contractual terms. The role-link hint is advisory, not an access
+grant. All official and candidate proof gates remain unchanged.
+
+The existing private controller may call
+`current_discovery.prepare_registered_review(report, prior_role_urls=...,
+candidate_evidence=..., config=..., today=...)` or its existing CLI's
+`review --input <private.json> --out <private.json>` phase. The input is a
+private object with those five named arguments (today ISO date in CLI).
+Read only a trusted current registered report and the live Config, prior
+exact role URLs and CandidateEvidence in the authorized private controller.
+Never transmit history or candidate claims to the fixed discovery worker,
+a public search service, GitHub/Actions, or a third-party vacancy provider.
+The same-day report check does not certify that every underlying saved
+response is current; refresh official role evidence before final acceptance.
+The engine uses the existing verified-evidence index and requirement
+comparison functions without fabricating an ATS observation. All
+technical/dimensional mappings are provisional, unknown remains unknown,
+and private claims/IDs/locators do not appear in the output. A missing or
+changed import returns to review. No new scoring model, automatic
+application, or external request is introduced.
+
+For callers already using `registered_scan_with_review`, pass optional
+`private_review_context={"config": ..., "candidate_evidence": ..., "today": ...}`
+only in the private runtime. It automatically maps the final deduplicated
+import before invoking the existing callback once per exact non-history
+role, preventing early inferior board copies from starting repetitive review.
+Without private context the existing streaming behavior remains unchanged.
+The coverage report stored by registered_scan contains public imported data
+and availability hints, not private requirement matches or candidate evidence.
+This is a provisional review worklist, not a second ranking path. The private
+controller continues with the existing official-page cache and validated
+assessment/ranking handoff; no new authorization to fetch or promote roles.
+
+The official detail verifier reuses a single HTML parse for visible text and
+JobPosting identity. The existing evaluator passes its live age window to the
+same definitive official-page exclusion helper; an exact matching expired
+or too-old role no longer requests its separate application page. Unknown,
+ambiguous, current and conflicting role metadata retain the usual verification
+checks. Existing same-session page_cache reuse and all final salary, geography,
+language, employer ownership, application and candidate-evidence gates remain
+mandatory. No final facts inferred from imported text or its availability map.
