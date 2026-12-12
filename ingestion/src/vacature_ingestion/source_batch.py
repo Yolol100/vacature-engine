@@ -973,7 +973,8 @@ def parse_page(task,url,raw,meta,state):
                     or not isinstance(slug,str) or not re.fullmatch(r"[a-z0-9-]{1,240}",slug)
                     or slug in seen_slugs or row.get("url")!="https://4dayweek.io/job/"+slug
                     or not textval(row.get("title"))
-                    or not isinstance(company,dict) or not textval(company.get("name"))):
+                    or (company is not None and (not isinstance(company,dict)
+                                                or not textval(company.get("name"))))):
                 raise ValueError("fourdayweek_role_identity")
             seen.add(rid)
             seen_slugs.add(slug)
