@@ -126,6 +126,24 @@ class DataFirstHandoffTests(unittest.TestCase):
         self.assertFalse(any(s.get("pagination_complete") for s in rep["sources"]))
         self.assertEqual(rep["verified_count"],0)
 
+    def test_registered_employer_hint_is_bound_and_not_used_for_groups(self):
+        employer = row("company-fixture","https://fixture.example.org/careers",
+                       "employer_direct","official_careers")
+        employer["source_name"] = "Registered Fixture"
+        rows = [employer, row("lever","https://jobs.lever.co/","ats","public_api")]
+        specs = [{"source_id":"lever","adapter":"lever","account":"fixture",
+                  "options":{"registry_source_id":"company-fixture"}}]
+        p = registered_plan(rows,specs,config())
+        t = p["tasks"][0]
+        c = candidate(record(company=None, descriptionPlain="WordPress"),t)
+        self.assertEqual(c["employer"], "Registered Fixture")
+        self.assertEqual(c["listing_evidence"]["registered_employer_hint"]["source_id"],
+                         "company-fixture")
+        c2 = candidate(record(company="Provider employer"),t)
+        self.assertEqual(c2["employer"], "Provider employer")
+        group = task("rss",scope="bounded_group_feed")
+        self.assertEqual(candidate(record(company=None),group)["employer"],"")
+
     def test_dedupe_keeps_primary_tenant_payload_and_all_discovery_ids(self):
         rows = [row("board","https://example.org/jobs"),
                 row("greenhouse","https://boards.greenhouse.io/","ats","official_ats"),
