@@ -42,6 +42,7 @@ from .source_contract import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS
 from .recruitee_public import (
     CAREERS as AYBI_CAREERS, FEED as AYBI_FEED, KIND as AYBI_KIND,
     SOURCE as AYBI_SOURCE, DESIGN as AYBI_DESIGN, date_hint, parse_public_feed,
+    SHOPWARE_SOURCE, SHOPWARE_CAREERS, SHOPWARE_FEED,
 )
 
 RETIRED_SOURCE_IDS = frozenset({"google-jobs", "serpapi", "searxng"})
@@ -66,7 +67,9 @@ FIXED = {
     "working-nomads": ("https://www.workingnomads.com/api/exposed_jobs/", "workingnomads"),
     "remote-landers-api": ("https://remotelanders.com/api/jobs", "remotelanders"),
 }
-PAGED = {"himalayas", "jobicy", "remoshift", "remotejobs", "arbeitnow", "lever", "wpjson"}
+FOURDAY_API = "https://4dayweek.io/api/v2/jobs"
+FOURDAY_SOURCE = "four-day-week"
+PAGED = {"himalayas", "jobicy", "remoshift", "remotejobs", "arbeitnow", "lever", "wpjson", "fourdayweek"}
 TERMINAL = {"complete_query", "partial", "blocked", "unavailable", "page_only"}
 FEEDS = {"rss", "jsonfeed", "remoteok", "remotive", "workingnomads", "remotelanders"}
 
@@ -356,6 +359,10 @@ def routes_for(rows, specs, policy):
          "https://careers.team.blue/jobs.rss", "rss", {}, "bounded_group_feed"),
         ("company-vaimo", "teamtailor", "https://careers.vaimo.com/jobs",
          "https://careers.vaimo.com/jobs.rss", "rss", {}, "bounded_employer_feed"),
+        ("company-wpmu-dev", None, "https://wpmudev.com/careers/",
+         "https://wpmudev.com/careers/feed/", "rss", {}, "bounded_employer_feed"),
+        (SHOPWARE_SOURCE, None, SHOPWARE_CAREERS, SHOPWARE_FEED,
+         AYBI_KIND, {}, "bounded_employer_feed"),
         ("company-godaddy", None, "https://careers.godaddy/",
          "https://careers.godaddy/jobs/search", "html", {}, "bounded_discovery"),
     )
@@ -373,12 +380,33 @@ def routes_for(rows, specs, policy):
                             or (provider=="teamtailor" and active[provider]["access_mode"]=="official_ats"))))):
             continue
         add([sid, provider] if provider=="teamtailor" else [sid],endpoint,kind,params,scope)
+    # Exact publisher-advertised job feeds. These are bounded discovery,
+    # never complete catalogs. No blog/feed guessing or broad URL following.
+    for sid, base, mode, endpoint, kind in (
+        ("authentic-jobs", "https://authenticjobs.com/", "public_web",
+         "https://authenticjobs.com/job-feed.xml", "rss"),
+        ("trulyremotework", "https://trulyremotework.com/", "public_web",
+         "https://trulyremotework.com/feed.json", "jsonfeed"),
+    ):
+        row = active.get(sid)
+        if (row and not source_tasks[sid] and row["base_url"] == base
+                and row["source_type"] == "job_board" and row["access_mode"] == mode):
+            add([sid], endpoint, kind)
+    row = active.get(FOURDAY_SOURCE)
+    if (row and not source_tasks[FOURDAY_SOURCE]
+            and row["source_type"] == "job_board"
+            and row["base_url"] == "https://4dayweek.io/jobs"
+            and row["access_mode"] == "public_web+account_optional"):
+        for term in TERMS:
+            add([FOURDAY_SOURCE], FOURDAY_API, "fourdayweek",
+                {"q": term, "posted_after": min(14, int(policy["max_posting_age_days"])),
+                 "limit": 25}, "keyword_query")
     aybi = active.get(AYBI_SOURCE)
     if (aybi and aybi["base_url"] == AYBI_CAREERS and aybi["source_type"] == "employer_direct"
             and aybi["access_mode"] == "official_careers"):
         add([AYBI_SOURCE], AYBI_FEED, AYBI_KIND, scope="tenant_listing")
     for sid,row in active.items():
-        if sid in RETIRED_SOURCE_IDS or sid == AYBI_SOURCE or source_tasks[sid] or sid in FIXED:
+        if sid in RETIRED_SOURCE_IDS or sid in {AYBI_SOURCE, FOURDAY_SOURCE} or source_tasks[sid] or sid in FIXED:
             continue
         if (sid == "company-hostinger" and row["source_type"] == "employer_direct"
                 and row["base_url"] == "https://www.hostinger.com/career"
@@ -399,7 +427,7 @@ def routes_for(rows, specs, policy):
     for sid,row in active.items():
         route_ids = source_tasks[sid]
         source_rows.append({**row,"task_ids":route_ids,
-            "reason":"retired_by_user" if sid in RETIRED_SOURCE_IDS else "excluded_marketplace" if sid in marketplace_ids else source_holds.get(sid) or (None if route_ids else "exact_listing_or_tenant_search_required")})
+            "reason":"retired_by_user" if sid in RETIRED_SOURCE_IDS else "excluded_marketplace" if sid in marketplace_ids else source_holds.get(sid) or (None if route_ids else "documented_api_binding_required_no_html" if sid==FOURDAY_SOURCE else "exact_listing_or_tenant_search_required")})
     # Prioritize precise WordPress routes, not a specific employer.
     order = sorted(tasks, key=lambda k: (0 if tasks[k]["kind"] in {"himalayas","jobicy","remoshift","jsonfeed","remotejobs","rss","wpjson"} else 1 if tasks[k]["kind"] in {"ashby","greenhouse","lever","workable","personio",AYBI_KIND} else 2,k))
     if policy.get("provider_chain") is True:
@@ -500,7 +528,8 @@ class PublicReader:
             rp = self.robots[host]
             if rp is not None and not rp.can_fetch(UA,url):
                 raise StopScan("robots_disallow")
-            delay = max(0.35,float((rp.crawl_delay(UA) if rp else None) or 0))
+            delay = max(1.1 if host == "4dayweek.io" else 0.35,
+                        float((rp.crawl_delay(UA) if rp else None) or 0))
             rate = rp.request_rate(UA) if rp else None
             if rate and rate.requests:
                 delay = max(delay,rate.seconds/rate.requests)
@@ -593,7 +622,9 @@ _LISTING_FIELDS = (
     "candidate_required_location", "jobGeo", "country", "categories",
     "employmentType", "employment_type", "salaryRange", "compensation",
     "baseSalary", "salary", "salary_text", "annualSalaryMin", "annualSalaryMax",
-    "salaryMin", "salaryMax", "currency",
+    "salaryMin", "salaryMax", "currency", "posted_at", "expires_at",
+    "work_arrangement", "contract_type", "schedule_type", "hours_per_week_min",
+    "hours_per_week_max", "salary_min", "salary_max", "salary_currency", "salary_period",
 )
 
 
@@ -616,6 +647,9 @@ def _listing_evidence(record, task, rid):
 
     primary = ("descriptionPlain", "full_description", "descriptionHtml", "jobDescription",
                "description", "content_text", "content_html", "encoded", "content", "summary")
+    if task.get("base_url") == "https://wpmudev.com/careers/feed/":
+        # Publisher content:encoded can be richer than the description excerpt.
+        primary = ("encoded", "description")
     for field in primary:
         if append(record.get(field), field):
             break
@@ -827,8 +861,8 @@ def parse_page(task,url,raw,meta,state):
     elif kind == AYBI_KIND:
         records = parse_public_feed(task, url, raw, meta, state)
         listing = bool(records)
-        complete = True
-        if not listing:
+        complete = task.get("source_ids") == [AYBI_SOURCE]
+        if not listing and complete:
             no_hiring = {"source_id":AYBI_SOURCE,"scope":"public_employer_feed_only",
                          "proves_complete_listing":True,"evidence_kind":"validated_empty_xml_offers"}
     elif kind=="personio":
@@ -869,6 +903,22 @@ def parse_page(task,url,raw,meta,state):
                 if body_field and len(value)>cap:
                     row["_description_truncated"]=True
                 row[name]=value[:cap]
+            if task["base_url"] in {"https://wpmudev.com/careers/feed/",
+                                    "https://authenticjobs.com/job-feed.xml"}:
+                employer_feed = task["base_url"] == "https://wpmudev.com/careers/feed/"
+                expected_source, channel, host, pattern = (
+                    ("company-wpmu-dev", "Jobs – WPMU DEV – Your All-in-One WordPress Platform",
+                     "wpmudev.com", r"/career/[a-z0-9-]+/?") if employer_feed else
+                    ("authentic-jobs", "Authentic Jobs", "authenticjobs.com",
+                     r"/job/[1-9][0-9]*/[a-z0-9-]+/?"))
+                link = linkval(row.get("link"))
+                if (task.get("source_ids") != [expected_source]
+                        or url != task["base_url"] or root.findtext("channel/title") != channel
+                        or not link or safe_url(link).hostname != host
+                        or safe_url(link).query or not re.fullmatch(pattern, safe_url(link).path)):
+                    raise ValueError("exact_published_rss_identity")
+                if employer_feed:
+                    row["company"] = "WPMU DEV"
             if task["base_url"] in {"https://careers.team.blue/jobs.rss","https://careers.vaimo.com/jobs.rss"}:
                 # Group feed identifies the actual subsidiary, not the group.
                 # Vaimo's feed contains same-host role links and no company_name.
@@ -883,6 +933,41 @@ def parse_page(task,url,raw,meta,state):
                 elif root.findtext("channel/title")!="team.blue Global":
                     raise ValueError("teamblue_feed_identity")
             records.append(row)
+    elif kind=="fourdayweek":
+        data=json.loads(raw)
+        params=task.get("params",{})
+        page=state.get("page")
+        if (task.get("source_ids") != [FOURDAY_SOURCE] or task.get("base_url") != FOURDAY_API
+                or task.get("scope") != "keyword_query" or set(params)!={"q","posted_after","limit"}
+                or params["q"] not in TERMS or type(params["posted_after"]) is not int
+                or not 1<=params["posted_after"]<=14 or params["limit"]!=25
+                or url != task_url(task,state) or not isinstance(data,dict)
+                or type(page) is not int or page<1
+                or type(data.get("page")) is not int or data["page"]!=page
+                or type(data.get("limit")) is not int or data["limit"]!=25
+                or type(data.get("total")) is not int or data["total"]<0
+                or type(data.get("has_more")) is not bool or not isinstance(data.get("data"),list)):
+            raise ValueError("fourdayweek_response_scope")
+        records=data["data"]
+        offset=(page-1)*25
+        if (len(records)>25 or (offset+len(records)>data["total"] and records)
+                or data["has_more"]!=(offset+len(records)<data["total"])
+                or (data["has_more"] and len(records)!=25)):
+            raise ValueError("fourdayweek_pagination")
+        seen=set()
+        for row in records:
+            if not isinstance(row,dict):
+                raise ValueError("fourdayweek_record")
+            rid, slug, company = row.get("id"), row.get("slug"), row.get("company")
+            if (not isinstance(rid,str) or not rid or len(rid)>120 or rid in seen
+                    or not isinstance(slug,str) or not re.fullmatch(r"[a-z0-9-]{1,240}",slug)
+                    or row.get("url")!="https://4dayweek.io/job/"+slug
+                    or not textval(row.get("title"))
+                    or not isinstance(company,dict) or not textval(company.get("name"))):
+                raise ValueError("fourdayweek_role_identity")
+            seen.add(rid)
+        complete=not data["has_more"]
+        next_cursor=None if complete else page+1
     else:
         data=json.loads(raw)
         if isinstance(data,dict) and (data.get("success") is False or data.get("error")):
@@ -923,6 +1008,15 @@ def parse_page(task,url,raw,meta,state):
                 raise ValueError("missing_expected_records")
             if kind=="jsonfeed" and not str(data.get("version","")).startswith("https://jsonfeed.org/version/"):
                 raise ValueError("jsonfeed_version")
+            if kind=="jsonfeed" and task["base_url"]=="https://trulyremotework.com/feed.json":
+                if task.get("source_ids")!=["trulyremotework"] or url!=task["base_url"]:
+                    raise ValueError("trulyremotework_feed_binding")
+                for row in records:
+                    link=linkval(row.get("url")) if isinstance(row,dict) else None
+                    if (not link or safe_url(link).hostname!="trulyremotework.com"
+                            or safe_url(link).query or not re.fullmatch(
+                                r"/jobs/[a-z0-9-]+/?",safe_url(link).path)):
+                        raise ValueError("trulyremotework_role_identity")
             if kind=="himalayas":
                 complete=not records
                 next_cursor=None if complete else state["page"]+1
@@ -1072,7 +1166,7 @@ def task_url(task,state):
     kind=task["kind"]
     params=dict(task["params"])
     cursor=state.get("cursor")
-    if kind in {"himalayas","remoshift","arbeitnow"}:
+    if kind in {"himalayas","remoshift","arbeitnow","fourdayweek"}:
         params["page"]=state["page"]
     elif kind=="jobicy" and cursor:
         params["cursor"]=cursor
