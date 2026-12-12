@@ -503,9 +503,58 @@ class VerifiedRankingFlowTests(unittest.TestCase):
                 if change == "inactive": t["CandidateEvidence"][0]["active"] = "FALSE"
                 if change == "changed": t["CandidateEvidence"][0]["claim"] = "Different scope."
                 if change == "unavailable": ref["source_status"] = "unavailable"
-                if change == "stale": ref["source_checked_on"] = "2026-10-19"
+                if change == "stale": ref["source_checked_on"] = "2026-10-18"
                 if change == "no_source": t["CandidateEvidence"][0]["source_ref"] = ""
                 self.assertEqual(evaluate(t, row, page, a)["final_recommendations"], [])
+
+    def test_unchanged_user_confirmation_can_be_reused_but_mutable_source_cannot(self):
+        for checked_on, allowed in (("2026-10-19", True), ("2026-10-18", False),
+                                    ("2026-10-21", False), ("bad-date", False)):
+            with self.subTest(checked_on=checked_on):
+                t, row, page, a = fixture()
+                a["requirements"][0]["candidate_evidence"][0]["source_checked_on"] = checked_on
+                self.assertEqual(bool(evaluate(t, row, page, a)["final_recommendations"]), allowed)
+        t, row, page, a = fixture()
+        live = t["CandidateEvidence"][0]
+        live.update(source_type="library_cv", source_ref="file_" + "0" * 32,
+                    source_locator="Experience, page 1")
+        for req in a["requirements"]:
+            for ref in req["candidate_evidence"]:
+                if ref["evidence_id"] == live["evidence_id"]:
+                    ref.update(source_ref=live["source_ref"], source_checked_on="2026-10-19")
+        config = {r["key"]: r["value"] for r in t["Config"]}
+        a.update(assessment_context(row, page, config, t["CandidateEvidence"]))
+        self.assertEqual(evaluate(t, row, page, a)["final_recommendations"], [])
+        for req in a["requirements"]:
+            for ref in req["candidate_evidence"]:
+                if ref["evidence_id"] == live["evidence_id"]:
+                    ref["source_checked_on"] = TODAY.isoformat()
+        self.assertEqual(len(evaluate(t, row, page, a)["final_recommendations"]), 1)
+
+    def test_unsupported_optional_requirement_is_not_a_gate_or_score_anchor(self):
+        for outcome in ("met", "not_met"):
+            with self.subTest(outcome=outcome):
+                t, row, page, a = fixture()
+                a["requirements"][-1]["outcome"] = outcome
+                result = evaluate(t, row, page, a)
+                self.assertEqual(result["final_recommendations"][0]["score"], 85)
+                a["anchors"]["evidence_fit"]["requirement_ids"] = ["optional"]
+                self.assertEqual(evaluate(t, row, page, a)["final_recommendations"], [])
+
+    def test_workstyle_without_positive_evidence_is_zero_not_an_extra_gate(self):
+        for value in (None, {"value": 0, "requirement_ids": []}):
+            with self.subTest(value=value):
+                t, row, page, a = fixture()
+                if value is None:
+                    a["anchors"].pop("workstyle_fit")
+                else:
+                    a["anchors"]["workstyle_fit"] = value
+                result = evaluate(t, row, page, a)
+                self.assertEqual(result["final_recommendations"][0]["score"], 75)
+                self.assertEqual(result["final_recommendations"][0]["workstyle_fit"], 0)
+        t, row, page, a = fixture()
+        a["anchors"]["workstyle_fit"] = {"value": 15, "requirement_ids": []}
+        self.assertEqual(evaluate(t, row, page, a)["final_recommendations"], [])
 
     def test_policy_observation_and_page_changes_require_new_assessment(self):
         for change in ("policy", "observation", "page"):
