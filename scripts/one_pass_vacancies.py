@@ -38,6 +38,7 @@ from vacature_ingestion.official_review import (
 from vacature_ingestion.official_page import (
     fetch_official_page_evidence, probe_discovery_official_ats_link,
     verified_source_account, verified_direct_page, exact_official_role_page, official_role_facts,
+    official_page_exclusion,
 )
 from vacature_ingestion.requirement_match import compare_requirements, compare_requirement_dimensions
 from vacature_ingestion.final_review import (
@@ -995,23 +996,8 @@ def screen_review_candidates(observations: list[dict[str, Any]],
 
 def _official_page_exclusion(page: dict[str, Any], policy: VacancyPolicy,
                              today: date) -> str | None:
-    """Only definitive first-party closure/expiry/old-original proof can drop a role."""
-    if page.get("status") == "closed_at_exact_ats_route":
-        return "official_job_route_closed"
-    if not exact_official_role_page(page):
-        return None
-    info = official_role_facts(page)
-    if info.get("expired_by_valid_through") is True:
-        return "official_job_expired"
-    posted = info.get("date_posted")
-    if isinstance(posted, str) and info.get("date_posted_valid") is True:
-        try:
-            age = (today - date.fromisoformat(posted)).days
-        except ValueError:
-            return None
-        if age >= 0 and policy.max_posting_age_days > 0 and age > policy.max_posting_age_days:
-            return "official_original_post_too_old"
-    return None
+    return official_page_exclusion(page, today=today,
+                                   max_posting_age_days=policy.max_posting_age_days)
 
 
 def _missing_ranking_evidence(candidate: dict[str, Any],
@@ -1121,6 +1107,7 @@ def evaluate_observations(observations: list[dict[str, Any]],
             def fetch_one(item: tuple[str, dict[str, Any]]) -> dict[str, Any]:
                 return fetch_official_page_evidence(
                     item[1], active_ids=active_ids, today=today,
+                    max_posting_age_days=policy.max_posting_age_days,
                 )
             with ThreadPoolExecutor(max_workers=min(3, len(queued))) as pool:
                 for (url, _), page in zip(queued, pool.map(fetch_one, queued)):
@@ -1173,6 +1160,7 @@ def evaluate_observations(observations: list[dict[str, Any]],
                 continue
             page_cache[url] = fetch_official_page_evidence(
                 original, active_ids=active_ids, today=today,
+                max_posting_age_days=policy.max_posting_age_days,
             )
         page = page_cache[url]
         candidate["official_page_status"] = page["status"]
