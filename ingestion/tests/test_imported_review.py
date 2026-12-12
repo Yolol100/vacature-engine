@@ -10,7 +10,7 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from vacature_ingestion.current_discovery import (
-    registered_plan, registered_scan, prepare_registered_review,
+    registered_plan, registered_scan, prepare_registered_review, registered_scan_with_review,
 )
 from vacature_ingestion.source_batch import task_url
 from test_current_discovery import config
@@ -143,6 +143,33 @@ class ImportedReviewTests(unittest.TestCase):
         c, = prepare(rep)["queue"]
         self.assertIsNone(c["review_needs"]["fields"]["publication"]["original_date_provider_hint"])
         self.assertIn("original_publication_semantics", c["review_needs"]["missing_or_unresolved_in_import"])
+
+    def test_existing_review_callback_consumes_private_mapped_final_import(self):
+        p=setup_plan()
+        t,=p["tasks"]
+        raw={"jobs":[{"id":123,"title":"WordPress Developer","absolute_url":URL,
+                      "content":DESCRIPTION,"first_published":TODAY.isoformat()}]}
+        reader=FixtureReader({task_url(t,STATE):raw})
+        visited=[]
+        def review(item):
+            visited.append(item["url"])
+            self.assertEqual(item["technical_requirement_review"]["status"],
+                             "imported_text_mapping_only")
+            self.assertGreaterEqual(item["technical_requirement_review"]["requirements_with_candidate_evidence"],2)
+            self.assertEqual(item["review_needs"]["official_role_url_hint"],URL)
+            self.assertFalse(item["review_needs"]["automatic_fetch"])
+            return {"status":"provisional"}
+        with tempfile.TemporaryDirectory() as td:
+            rep,log=registered_scan_with_review(p,td,review_candidate=review,
+                prior_role_urls=[],private_review_context={"config":config(),
+                    "candidate_evidence":[CLAIM],"today":TODAY},
+                batches=2,batch_size=8,reader=reader)
+            self.assertEqual(log["outcomes"][0]["status"],"review_returned")
+            self.assertEqual(len(visited),1)
+            self.assertEqual(len(reader.urls),1)
+            self.assertNotIn(CLAIM["claim"],(Path(td)/"coverage_report.json").read_text())
+            self.assertNotIn("technical_requirement_review",rep["candidate_discovery"][0])
+            self.assertEqual(rep["verified_count"],0)
 
     def test_stale_or_non_current_report_rejected(self):
         rep = imported_report()
