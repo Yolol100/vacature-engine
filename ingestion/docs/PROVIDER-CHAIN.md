@@ -70,12 +70,43 @@ api_ats_feed_first is the replacement mode. The old direct
 scripts/one_pass_vacancies.py live CLI fails closed; its private history and
 ranking helpers remain importable. Older parser/receipt and explicit technical
 adapter fixtures remain for compatibility, not automatic primary acquisition.
-The active fixed NovaCloud gateway still needs a separately verified and
-authorized candidate deployment. The new test contract uses
-connector-data-first-v1 with run_id, issued_at, config and bindings, no
-sources field. Keep the existing five owner-gated MCP methods, snapshot hash,
-private socket, network pins and bounded next_offset pagination.
-No old live scan, comparison with an old runner, new permissions or
-production change is authorized by this documentation.
+The existing live NovaCloud discovery worker remains pinned to the
+verified data-first release d1642dd835b24e96c69a782b2a33b97aad0726f1
+(PR #427). Its contract is connector-data-first-v1 with run_id, issued_at,
+config and bindings, no sources field. Keep the existing five owner-gated
+MCP methods, snapshot hash, private socket, network pins and bounded
+next_offset pagination. Use separate fresh run IDs for offline planning
+and live acquisition, since planning reserves its run ID.
+
+### Private review release boundary
+
+The same controller owns both acquisition and private review. The fixed
+worker is discovery-only; never pass candidate evidence or application
+history to it. The controller uses the tested, merged private review
+implementation in PR #428 (merge f3dc7f81ccc0d35363f1532a99e45a8e08f7536e,
+final_review.py blob 64e2a4db5fd3cb2ad2fc1d858358ced6c375aeed) for
+private final assessment, with its existing dependencies and verified
+evidence. Read the exact approved review revision for the private
+assessment, not the worker's discovery pin. Do not count imported hints
+as final evidence. This is one existing workflow, not a second live
+worker or a new scoring system.
+
+PR #428 only changes private assessment rules and their tests/docs.
+The acquisition planner, source_batch and deploy manifest, current
+policy, role matcher, official-page and ranking modules have identical
+blobs to the live discovery release. The changed final_review module is
+imported by current_discovery for the private evidence-index function;
+its date parsing is a behavior-preserving extraction. The changed
+source-check and optional scoring rules are called during private
+assessment, not by registered_scan. Thus the approved existing
+acquisition release need not be replaced solely for this review-only
+change. CI passed on the exact PR #428 head. Reuse unchanged active
+user-confirmed proof within valid dates, check mutable sources as
+before, and leave unsupported optional requirements/optional workstyle
+at unknown or zero. Preserve all mandatory evidence and eligibility
+gates. For future updates affecting acquisition or the runtime
+contract, still require the separately authorized deployment and live
+pin verification. This release note does not authorize production
+host changes, old live scans, new permissions or scheduled searches.
 
 Historical evidence: ../../docs/REGISTERED-FIRST-DISCOVERY-OFFLOAD.md .
