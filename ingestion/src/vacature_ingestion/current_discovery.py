@@ -25,6 +25,7 @@ from .ats_resolver import resolve_ats_url
 from .provider_chain import _public_url
 from .normalize import LISTING_TEXT_BYTES
 from .requirement_match import compare_imported_requirements
+from .role_scope import imported_scope_review
 from .final_review import _verified_evidence
 from vacature_engine.current_search_policy import current_scope
 from .source_batch import (
@@ -264,14 +265,17 @@ def _listing_review_needs(candidate, active_ids):
             if url and resolve_ats_url(url):
                 direct_hint = url
                 break
+    scope = imported_scope_review(candidate.get("title"), text, text_status)
     return {
         "status": "imported_evidence_review_only",
+        "scope_review": scope,
         "reuse_imported_text": bool(text),
         "text_status": text_status,
         "fields": groups,
         "missing_or_unresolved_in_import": list(dict.fromkeys(gaps)),
         "official_role_url_hint": direct_hint,
-        "detail_read": ("verify_exact_current_official_role_once" if direct_hint else
+        "detail_read": ("no_automatic_detail_scope_review_first" if not scope["automatic_detail_candidate"] else
+                        "verify_exact_current_official_role_once" if direct_hint else
                         "resolve_exact_official_employer_role_first"),
         "automatic_fetch": False,
         "still_requires_official_verification": [
@@ -316,10 +320,11 @@ def prepare_registered_review(report, *, prior_role_urls, candidate_evidence, co
     # independently verified by the owning specialist, not this matcher.
     evidence = list(_verified_evidence(candidate_evidence, today, config).values())
     prior = _unique_role_keys(prior_role_urls)
-    seen, queue = set(), []
+    seen, queue, held_scope = set(), [], []
     counts = {"raw_candidates": len(candidates), "prior_or_duplicate": 0,
               "prior_roles": 0, "duplicates": 0, "invalid_or_unapproved": 0, "with_imported_text": 0,
-              "without_imported_text": 0, "accepted": 0}
+              "without_imported_text": 0, "accepted": 0,
+              "scope_excluded": 0, "scope_deferred": 0}
     public_keys = ("identity", "source_ids", "provider", "title", "employer",
                    "url", "apply_url_hint", "provider_date", "location_hint",
                    "salary_hint", "wordpress_in_title", "shopify_mentioned",
@@ -350,13 +355,19 @@ def prepare_registered_review(report, *, prior_role_urls, candidate_evidence, co
                 "provider_fields", "omitted_fields", "response_url", "response_sha256",
                 "verification_status") if k in ev}
         out["review_needs"] = _listing_review_needs(item, active_ids)
+        scope = out["review_needs"]["scope_review"]
+        if not scope["automatic_detail_candidate"]:
+            counts["scope_excluded" if scope["disposition"] == "excluded_import_scope"
+                   else "scope_deferred"] += 1
+            held_scope.append({"url": url, "title": out["title"], "scope_review": scope})
+            continue
         text = ev["text"] if ev else ""
         out.update(compare_imported_requirements(text, evidence))
         counts["with_imported_text" if text else "without_imported_text"] += 1
         queue.append(out)
     counts["accepted"] = len(queue)
     return {"schema": "private-registered-review-queue.v1",
-            "status": "provisional_review_only", "queue": queue, "counts": counts,
+            "status": "provisional_review_only", "queue": queue, "held_scope": held_scope, "counts": counts,
             "verified_count": 0, "register_writes": 0, "network_requests": 0}
 
 
@@ -447,6 +458,7 @@ def registered_scan_with_review(plan, directory, *, review_candidate,
         raise ValueError("Invalid private review context")
     seen, pending, skipped = set(), [], {"history": 0, "deferred": 0, "non_exact": 0}
     non_exact = set()
+    scope_held = {}
     with ThreadPoolExecutor(max_workers=1) as worker:
         def enqueue(candidates):
             for candidate in candidates:
@@ -460,10 +472,17 @@ def registered_scan_with_review(plan, directory, *, review_candidate,
                 key = _role_key(url)
                 if key in seen:
                     continue
-                seen.add(key)
                 if key in prior:
+                    seen.add(key)
+                    scope_held.pop(key, None)
                     skipped["history"] += 1
                     continue
+                scope = candidate["review_needs"]["scope_review"]
+                if not scope["automatic_detail_candidate"]:
+                    scope_held[key] = scope["disposition"]
+                    continue
+                scope_held.pop(key, None)
+                seen.add(key)
                 if len(pending) >= max_review_candidates:
                     skipped["deferred"] += 1
                     continue
@@ -479,7 +498,12 @@ def registered_scan_with_review(plan, directory, *, review_candidate,
             skipped["history"] = prepared["counts"]["prior_roles"]
             skipped["duplicate"] = prepared["counts"]["duplicates"]
             skipped["non_exact"] = prepared["counts"]["invalid_or_unapproved"]
+            skipped["scope_excluded"] = prepared["counts"]["scope_excluded"]
+            skipped["scope_deferred"] = prepared["counts"]["scope_deferred"]
             enqueue(prepared["queue"])
+        if private_review_context is None:
+            skipped["scope_excluded"] = sum(v == "excluded_import_scope" for v in scope_held.values())
+            skipped["scope_deferred"] = sum(v == "held_scope_review" for v in scope_held.values())
         outcomes = []
         for url, future in pending:
             try:

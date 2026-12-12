@@ -266,3 +266,61 @@ ambiguous, current and conflicting role metadata retain the usual verification
 checks. Existing same-session page_cache reuse and all final salary, geography,
 language, employer ownership, application and candidate-evidence gates remain
 mandatory. No final facts inferred from imported text or its availability map.
+
+
+## Imported material-scope gate before detail reads
+
+The same project-owned WordPress title and clause matcher is now shared via
+`vacature_ingestion.role_scope`. Existing official-observation review semantics
+remain in place, with the clear sales-support title exclusion added. The
+registered imported-text phase uses a conservative stronger material-task
+hint, not an automatic final eligibility decision. Explicit nontechnical
+business/Shopify titles skip detail review. A WordPress role title or a
+material WordPress task hint can enter the detail worklist. Generic optional
+skill lists, competing CMS alternatives, corporate boilerplate and incomplete
+or unclear texts are held for local scope review, not deleted or declared
+finally ineligible. Full supplied text is not necessarily a complete role.
+Generic technical support and multilingual scope wording still need semantic
+interpretation. The report retains all original discovery records. Both
+existing review-callback paths apply the gate before submitting detail work;
+the private review recomputes the hint from validated imported evidence
+instead of accepting a supplied verdict. The stream may reconsider a held
+identity if richer imported evidence arrives. No new reader, dependency,
+scoring model, worker or approval route.
+
+### Bounded real-input A/B, 2026-12-12 Europe/Amsterdam
+
+Six existing source IDs (WPMU DEV, team.blue and its Teamtailor binding,
+Authentic Jobs, TrulyRemoteWork, 4dayweek) were read once via their nine
+API/feed tasks under the existing approved host/IP pins. Nine responses and
+parsed pages, five complete queries, four partial routes; six checked_content
+sources, sixteen unique provisional records with text, 6.06 seconds.
+Both code versions processed the identical report bytes (SHA-256
+`3aed6303d9f4e516394e2a9088ce115db0cd5897adf9e4e6e6dd297a077dbdb2`)
+offline with empty history in both arms to isolate scope. Baseline
+`c12883c3fb0d009735c9b4432b9858c3a11996ff`: 16 detail-worklist records.
+Initial candidate: 4 detail candidates, 12 held. A real sales-support title
+incorrectly passed the title hint; the shared clear-sales exclusion and
+regression case now reduce the worklist to 3, with 1 explicit exclusion
+and 12 held (13 fewer prospective detail tasks, 81.25%). Text inspection
+of the held sample found seven clear nonmaterial-domain roles and five
+mixed/uncertain roles, not an independent exhaustive reference set.
+The three retained roles are scope hints, not proven eligible vacancies.
+No automatic detail GET was made in either arm, so the reduction is in
+prospective review workload, not a measured reduction in production HTTP
+traffic or latency. No complete source pagination or fresh full search.
+
+Private evidence comparison on those same three retained roles:
+two previously rechecked claims versus twenty rechecked/reanchored/narrowed
+claims from accessible existing sources; 1 -> 5 of 5 literal recognized
+technical terms supported, 4 -> 0 unknown terms. Eight of the 28 active
+Register evidence records were not used. Eleven stale-reference repairs
+are prepared only in the private test context; twelve claims were narrowed
+rather than invented. These are literal mapping counts, not complete
+candidate eligibility, language/experience certification or final score.
+The temporary test evidence date was corrected from the user's Dec 13
+Vietnam calendar date to the actual Dec 12 Amsterdam date (same verification
+session), preserving the future-evidence rejection. Both A/B arms used the
+same report date; zero in-process network attempts or verified matches.
+No private claims, evidence identifiers, source locators, history, or raw
+listing payloads in the public repository. No Register/production changes.
