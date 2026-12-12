@@ -117,6 +117,38 @@ class CurrentDiscoveryTests(unittest.TestCase):
             with self.subTest(key=k), self.assertRaises(ValueError):
                 registered_plan(sources(), [], bad)
 
+    def test_registered_limits_reject_truncation_and_nonfinite_values(self):
+        cases = (
+            ("max_posting_age_days", 14.9),
+            ("max_posting_age_days", True),
+            ("max_posting_age_days", float("inf")),
+            ("max_posting_age_days", None),
+            ("vacancy_external_browser_fallback_min_verified", 5.9),
+            ("vacancy_external_browser_fallback_min_verified", float("nan")),
+            ("vacancy_external_browser_fallback_min_verified", False),
+            ("max_output_roles", 5.9),
+            ("max_output_roles", float("inf")),
+            ("min_monthly_salary_eur", "2999.999999999999999999"),
+            ("min_monthly_salary_eur", "Infinity"),
+            ("min_monthly_salary_eur", None),
+        )
+        for key, value in cases:
+            with self.subTest(key=key, value=value):
+                bad = config()
+                bad[key] = value
+                with self.assertRaises(ValueError):
+                    registered_plan(sources(), [], bad)
+
+    def test_registered_integral_config_numbers_remain_compatible(self):
+        for age, target, output in ((14, 5, 5), (14.0, 5.0, 5.0), ("14", "5", "5")):
+            with self.subTest(age=age, target=target):
+                cfg = config()
+                cfg.update(max_posting_age_days=age,
+                           vacancy_external_browser_fallback_min_verified=target,
+                           max_output_roles=output)
+                self.assertEqual(registered_plan(sources(), [], cfg)["current_search_policy"],
+                                 {"target": 5, "max_age": 14, "salary_floor_eur": 3000.0})
+
     def test_registered_scan_pins_plan_and_does_not_promote_raw_hits(self):
         p = registered_plan(sources(), [], config())
         class FixtureReader:
