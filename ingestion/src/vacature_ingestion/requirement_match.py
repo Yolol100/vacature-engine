@@ -239,7 +239,30 @@ def _requirement_groups(description: str) -> tuple[list[set[str]], int]:
     return groups, uncertain
 
 
-def compare_requirements(row: dict[str, Any], evidence: list[dict[str, str]]) -> dict[str, Any]:
+def _review_description(row, direct_page):
+    if direct_page is not None:
+        from .official_page import _DirectEmployerPage, _direct_url
+        if not isinstance(direct_page, _DirectEmployerPage):
+            return None
+        binding = direct_page.get("direct_binding") or {}
+        if (row.get("source_type") != "employer_direct"
+                or binding.get("source_id") != row.get("source_id")
+                or binding.get("role_url") != _direct_url(row.get("canonical_url"))
+                or binding.get("title") != row.get("title")
+                or binding.get("employer") != row.get("employer")):
+            return None
+        description = direct_page.get("direct_requirement_text")
+    else:
+        metadata = row.get("source_metadata")
+        if (row.get("source_type") != "ats" or not isinstance(metadata, dict)
+                or metadata.get("provider") != row.get("source_id")):
+            return None
+        description = row.get("description")
+    return description if isinstance(description, str) else None
+
+
+def compare_requirements(row: dict[str, Any], evidence: list[dict[str, str]], *,
+                         direct_page=None) -> dict[str, Any]:
     """Return aggregate, privacy-safe proof coverage only.
 
     In particular, **absence from CandidateEvidence is not proof of inability**.
@@ -254,13 +277,10 @@ def compare_requirements(row: dict[str, Any], evidence: list[dict[str, str]]) ->
         "ambiguous_or_unparsed_requirements": 0,
         "final_score_authorized": False,
     }
-    metadata = row.get("source_metadata")
-    if (row.get("source_type") != "ats"
-            or not isinstance(metadata, dict)
-            or metadata.get("provider") != row.get("source_id")
-            or not isinstance(row.get("description"), str)):
+    description = _review_description(row, direct_page)
+    if description is None:
         return result
-    groups, unresolved = _requirement_groups(row["description"])
+    groups, unresolved = _requirement_groups(description)
     required = set().union(*groups) if groups else set()
     result["explicit_technical_requirements"] = len(required)
     result["ambiguous_or_unparsed_requirements"] = unresolved
@@ -391,7 +411,8 @@ def _language_level_matches(required: str, candidate: str) -> bool:
 
 
 def compare_requirement_dimensions(row: dict[str, Any],
-                                   evidence: list[dict[str, str]]) -> dict[str, Any]:
+                                   evidence: list[dict[str, str]], *,
+                                   direct_page=None) -> dict[str, Any]:
     """Map explicit public requirements to traceable, literal candidate claims.
 
     Unknown prose and absent evidence remain unknown. Even a present literal
@@ -407,11 +428,8 @@ def compare_requirement_dimensions(row: dict[str, Any],
         "ambiguous_or_unparsed_requirements": 0,
         "semantic_review_required": True, "final_score_authorized": False,
     }
-    metadata = row.get("source_metadata")
-    description = row.get("description")
-    if (row.get("source_type") != "ats" or not isinstance(metadata, dict)
-            or metadata.get("provider") != row.get("source_id")
-            or not isinstance(description, str)):
+    description = _review_description(row, direct_page)
+    if description is None:
         return result
     claims = [claim for claim in _verified_claims(evidence, require_provenance=True)
               if has_positive_requirement_claim(claim)]
