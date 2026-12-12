@@ -163,8 +163,6 @@ PUBLIC_BOARD_BROWSER_HINTS = {
     "the-hub": ("https://thehub.io/jobs", "public_web", "https://thehub.io/jobs?countryCode=REMOTE&sorting=mostPopular"),
     "together-abroad": ("https://www.togetherabroad.nl/jobs/", "public_web", "https://www.togetherabroad.nl/jobs/"),
     # Registered URL, exact access mode, separately reviewed public target.
-    "four-day-week": ("https://4dayweek.io/jobs", "public_web+account_optional",
-        "https://4dayweek.io/jobs"),
     "aworkado-nl-remote": ("https://aworkado.co/remote/software-engineering/netherlands", "public_web",
         "https://aworkado.co/remote/software-engineering/netherlands"),
     "consultant-nl-freelance": ("https://www.consultant.nl/freelance", "public_web",
@@ -173,8 +171,6 @@ PUBLIC_BOARD_BROWSER_HINTS = {
         "https://remoterebellion.com/weekly-remote-jobs"),
     "remoteleaf": ("https://remoteleaf.com/", "public_web",
         "https://remoteleaf.com/"),
-    "trulyremotework": ("https://trulyremotework.com/", "public_web",
-        "https://trulyremotework.com/"),
 }
 
 PUBLIC_DISCOVERY_BROWSER_HINTS = {
@@ -380,6 +376,8 @@ def annotate_recovery(plan, state, sources):
                                else "provider_refused_do_not_retry")
         elif items and any(s["status"] not in TERMINAL for s in items):
             action["route"] = "existing_engine_batch_pending"
+        elif sid == "four-day-week" and source["status"] != "checked_content":
+            action["route"] = "documented_api_review_only"
         elif source.get("pagination_complete") is True:
             action["route"] = "content_available_review_candidates"
         elif source["status"] == "checked_content":
