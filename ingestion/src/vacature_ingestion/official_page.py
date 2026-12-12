@@ -395,15 +395,20 @@ class _DirectMarkup(_Markup):
         super().__init__()
         self.links = []
         self.form_actions = []
+        self.form_methods = []
+        self.route_override = False
 
     def handle_starttag(self, tag, attrs):
         super().handle_starttag(tag, attrs)
+        info = dict(attrs)
+        if tag == "base" or "formaction" in info or "form" in info:
+            self.route_override = True
         if not self._hidden_depth:
-            info = dict(attrs)
             if tag == "a" and info.get("href"):
                 self.links.append(info["href"])
             if tag == "form":
                 self.form_actions.append(info.get("action") or "")
+                self.form_methods.append(str(info.get("method") or "").casefold())
 
 
 def _direct_url(value):
@@ -440,7 +445,8 @@ def _direct_source_binding(row, source):
             or not row.get("title")
             or _direct_url(row.get("apply_url") or role) != role):
         return None
-    return {"source_id": source["source_id"], "employer_url": base, "role_url": role,
+    return {"source_id": source["source_id"], "employer_url": base,
+            "registered_base_url": source["base_url"], "role_url": role,
             "title": row["title"], "employer": row["employer"]}
 
 
@@ -460,7 +466,8 @@ def direct_employer_page(row, source, *, role_html, careers_html, today):
     role, base = binding["role_url"], binding["employer_url"]
     listing = _DirectMarkup()
     listing.feed(careers_html)
-    if role not in {_direct_url(urljoin(source["base_url"], href)) for href in listing.links}:
+    if listing.route_override or role not in {
+            _direct_url(urljoin(source["base_url"], href)) for href in listing.links}:
         return None
     markup = _DirectMarkup()
     markup.feed(role_html)
@@ -473,6 +480,7 @@ def direct_employer_page(row, source, *, role_html, careers_html, today):
     action = (_direct_url(urljoin(row["canonical_url"], markup.form_actions[0]))
               if len(markup.form_actions) == 1 and markup.form_actions[0] else role)
     form_ok = (len(markup.form_actions) == 1
+               and markup.form_methods == ["post"] and not markup.route_override
                and markup.application_form_with_candidate_fields
                and action in {role, role + "/apply", role + "/application"}
                and _direct_url(row.get("apply_url") or role) == role)
