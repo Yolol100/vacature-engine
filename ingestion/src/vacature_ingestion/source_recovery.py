@@ -83,16 +83,16 @@ OFFICIAL_BROWSER_HINTS = {
         "official_employer_listing"),
     "company-wp-engine": (
         "https://wpengine.com/careers/",
-        "https://wpengine.wd1.myworkdayjobs.com/WP_Engine",
-        "official_linked_ats_listing"),
+        "https://wpengine.com/careers",
+        "official_listing_review_linked_roles"),
     "company-wp-media": (
         "https://wp-media.me/",
         "https://saasglobal.teamtailor.com/jobs",
         "shared_group_listing_verify_exact_employer"),
     "company-yoast": (
         "https://yoast.com/careers/",
-        "https://yoast.com/jobs/",
-        "official_employer_listing"),
+        "https://yoast.com/careers/",
+        "shared_group_listing_verify_exact_employer"),
     "company-wpmu-dev": (
         "https://wpmudev.com/careers/",
         "https://wpmudev.com/careers/",
@@ -213,6 +213,8 @@ EXACT_REVIEW_HINTS = {
                     "https://xwp.co/about/careers/", "https://xwp.co/about/careers/"),
     "company-xfive": ("employer_direct", "https://www.xfive.co/jobs", "official_careers",
                       "https://www.xfive.co/jobs", "https://www.xfive.co/jobs"),
+    "company-genips": ("employer_direct", "https://genips.nl/werken-bij", "official_careers",
+                       "https://genips.nl/werken-bij", "https://genips.nl/werken-bij"),
     "company-wpzoom": ("employer_direct", "https://www.wpzoom.com/careers/", "official_careers",
                        "https://www.wpzoom.com/careers/", "https://www.wpzoom.com/careers/"),
     "company-codeable": ("employer_direct", "https://codeable.applytojob.com/", "official_careers",
