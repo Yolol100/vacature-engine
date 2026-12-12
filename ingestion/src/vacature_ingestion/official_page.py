@@ -165,13 +165,20 @@ def extract_ats_page_signals(html: str, *, title: str, employer: str, today: dat
     """Read only matching first-party JSON-LD; schema alone is not a hiring proof."""
     parser = _Markup()
     parser.feed(html[:_LIMIT])
+    return _parsed_role_signals(parser, title=title, employer=employer, today=today,
+                                include_visible_text=include_visible_text,
+                                input_truncated=len(html) > _LIMIT)
+
+
+def _parsed_role_signals(parser, *, title, employer, today,
+                         include_visible_text=False, input_truncated=False):
     text_fields = {}
     if include_visible_text:
         # Reuse the very same parse. This is page text (including possible
         # navigation/boilerplate), not proof of a complete role description.
         chunks = [" ".join(part.split()) for part in parser._visible]
         data = "\n".join(part for part in chunks if part).encode("utf-8", errors="replace")
-        clipped = (len(html) > _LIMIT or sum(map(len, parser._visible)) >= 100_000
+        clipped = (input_truncated or sum(map(len, parser._visible)) >= 100_000
                    or len(data) > LISTING_TEXT_BYTES)
         text = data[:LISTING_TEXT_BYTES].decode("utf-8", errors="ignore")
         text_fields = {"page_text": text, "page_text_status": "truncated" if clipped else
@@ -340,8 +347,9 @@ def _fetch_html(url: str) -> tuple[int, str | None]:
 
 
 def fetch_official_page_evidence(row: dict[str, Any], *,
-                                 active_ids: set[str], today: date) -> dict[str, Any]:
-    """Fetch the exact listed job + apply route only after a trusted ATS gate."""
+                                 active_ids: set[str], today: date,
+                                 max_posting_age_days: int | None = None) -> dict[str, Any]:
+    """Fetch the exact role; read the separate apply route only if still useful."""
     source = verified_source_account(row, active_ids=active_ids)
     report: dict[str, Any] = {"status": "unverified", "job_http_status": None,
                               "apply_http_status": None, "page_language": None,
@@ -366,11 +374,20 @@ def fetch_official_page_evidence(row: dict[str, Any], *,
     # public review report or sent to a search provider.
     report["visible_text"] = " ".join(" ".join(markup._visible).split())
     report["job_html_sha256"] = hashlib.sha256(body.encode("utf-8")).hexdigest()
-    parsed = extract_ats_page_signals(body, title=str(row.get("title") or ""),
-                                      employer=str(row.get("employer") or ""), today=today)
+    parsed = _parsed_role_signals(markup, title=str(row.get("title") or ""),
+                                  employer=str(row.get("employer") or ""), today=today)
     report["page_language"] = parsed["page_language"]
     report["structured"] = parsed["structured"]
     report["status"] = parsed["status"]
+    if max_posting_age_days is not None:
+        exclusion = official_page_exclusion(report, today=today,
+                                            max_posting_age_days=max_posting_age_days)
+        if exclusion is not None:
+            # The role is already definitively outside the unchanged policy.
+            # An extra form request cannot make it eligible. Missing/ambiguous
+            # metadata does not use this shortcut.
+            report["application_check_skipped"] = exclusion
+            return report
 
     apply = row.get("apply_url") or url
     if not _trusted_tenant_url(apply, provider=provider, account=account):
@@ -506,6 +523,26 @@ def official_role_facts(page):
     key = "direct_visible_facts" if _visible_direct_role(page) else "structured"
     value = page.get(key)
     return value if isinstance(value, dict) else {}
+
+
+def official_page_exclusion(page, *, today, max_posting_age_days):
+    """Shared definitive first-party exclusion; unknown evidence stays pending."""
+    if page.get("status") == "closed_at_exact_ats_route":
+        return "official_job_route_closed"
+    if not exact_official_role_page(page):
+        return None
+    info = official_role_facts(page)
+    if info.get("expired_by_valid_through") is True:
+        return "official_job_expired"
+    posted = info.get("date_posted")
+    if isinstance(posted, str) and info.get("date_posted_valid") is True:
+        try:
+            age = (today - date.fromisoformat(posted)).days
+        except ValueError:
+            return None
+        if age >= 0 and max_posting_age_days > 0 and age > max_posting_age_days:
+            return "official_original_post_too_old"
+    return None
 
 
 def _no_jobposting_markup(html, markup):
