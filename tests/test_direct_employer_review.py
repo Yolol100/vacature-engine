@@ -172,10 +172,12 @@ class DirectEmployerReviewTests(unittest.TestCase):
             {"replace_text": ("Guaranteed actual contract base pay CAD 60000 per year.",
                               "Estimated compensation CAD 60000 per year.")},
             {"extra_text": "Originally posted on 2026-09-01."},
+            {"extra_text": "Originally posted on September 1, 2026."},
             {"extra_text": "Salary CAD 20000 per year."},
             {"extra_text": "Applications are closed."},
             {"extra_text": "Application deadline: 2026-10-01."},
             {"extra_text": "Application deadline: next Friday."},
+            {"extra_text": "Application deadline: 2026-11-01. Apply by October 1."},
             {"extra_text": "Hybrid work is required."},
             {"extra_text": "Candidates must be based in Germany."},
             {"extra_text": "No applicants from the Netherlands."},
@@ -211,6 +213,44 @@ class DirectEmployerReviewTests(unittest.TestCase):
         a["search_policy_evidence"]["salary_evidence"]["lower_bound_amount"] = 80000
         self.assertEqual(run(t, [row], {row["canonical_url"]: page}, {row["canonical_url"]: a})
                          ["final_recommendations"], [])
+
+    def test_visible_hourly_salary_requires_exact_guaranteed_hours(self):
+        for hours in (20, None, 40):
+            with self.subTest(hours=hours):
+                quote = "Guaranteed actual contract base pay CAD 60 per hour."
+                hours_quote = "Guaranteed hours per week: 20."
+                t, row, page, a = direct_fixture(
+                    without_schema=True,
+                    replace_text=("Guaranteed actual contract base pay CAD 60000 per year.", quote),
+                    extra_text=hours_quote,
+                )
+                proof = a["search_policy_evidence"]
+                proof.update(salary_quote=quote, guaranteed_hours_quote=hours_quote)
+                pay = proof["salary_evidence"]
+                pay.update(lower_bound_amount=60, period="hour")
+                if hours is not None:
+                    pay["guaranteed_hours_per_week"] = hours
+                ranked = run(t, [row], {row["canonical_url"]: page},
+                             {row["canonical_url"]: a})["final_recommendations"]
+                if hours == 20:
+                    self.assertEqual(len(ranked), 1)
+                    self.assertAlmostEqual(ranked[0]["salary_floor_monthly_eur"], 3380)
+                else:
+                    self.assertEqual(ranked, [])
+
+    def test_visible_only_top_five_without_duplicate_or_schema(self):
+        t, _, _, _ = direct_fixture(without_schema=True)
+        rows, pages, assessments = [], {}, {}
+        for i in range(1, 7):
+            _, row, page, a = direct_fixture(i, days=i, without_schema=True)
+            rows.append(row)
+            pages[row["canonical_url"]] = page
+            assessments[row["canonical_url"]] = a
+        result = run(t, rows + [copy.deepcopy(rows[0])], pages, assessments)
+        ranked = result["final_recommendations"]
+        self.assertEqual(len(ranked), 5, result["review_candidates"])
+        self.assertEqual({r["canonical_url"] for r in ranked},
+                         {r["canonical_url"] for r in rows[:5]})
 
     def test_visible_only_plain_mapping_cannot_rank(self):
         t, row, page, a = direct_fixture(without_schema=True)
