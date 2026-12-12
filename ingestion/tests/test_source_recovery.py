@@ -225,7 +225,8 @@ class SourceRecoveryTests(unittest.TestCase):
                 source = rows[sid]
                 action = source["controller_recovery"]
                 self.assertEqual(source["status"], "unavailable")
-                self.assertFalse(source["pagination_complete"])
+                self.assertIsNot(source.get("pagination_complete"), True)
+                self.assertEqual(source["listing_outcome"], "listing_unconfirmed")
                 self.assertEqual(action["route"], "chatgpt_browser_review_required")
                 self.assertEqual(action["public_url"], target)
                 self.assertEqual(action["scope"], scope)
