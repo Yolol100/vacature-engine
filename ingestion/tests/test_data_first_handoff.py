@@ -155,7 +155,7 @@ class DataFirstHandoffTests(unittest.TestCase):
         queue = prepare([hit()])["queue"]
         reader = Reader(raw=page())
         out = hydrate_external(queue,approved_urls=[URL],today=date(2026,12,13),reader=reader)
-        self.assertEqual(reader.calls,[URL])
+        self.assertEqual(reader.visited,[URL])
         item = out["queue"][0]
         self.assertIn("WordPress", item["page_text"])
         self.assertEqual(item["page_text_sha256"],hashlib.sha256(item["page_text"].encode()).hexdigest())
