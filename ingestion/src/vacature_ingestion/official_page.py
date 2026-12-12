@@ -386,6 +386,120 @@ def fetch_official_page_evidence(row: dict[str, Any], *,
     return report
 
 
+class _DirectEmployerPage(dict):
+    """In-memory evidence from explicitly supplied same-session public captures."""
+
+
+class _DirectMarkup(_Markup):
+    def __init__(self):
+        super().__init__()
+        self.links = []
+        self.form_actions = []
+
+    def handle_starttag(self, tag, attrs):
+        super().handle_starttag(tag, attrs)
+        if not self._hidden_depth:
+            info = dict(attrs)
+            if tag == "a" and info.get("href"):
+                self.links.append(info["href"])
+            if tag == "form":
+                self.form_actions.append(info.get("action") or "")
+
+
+def _direct_url(value):
+    # Reuse the bounded discovery URL security policy; no network calls.
+    from .source_batch import safe_url, StopScan
+    from vacature_engine.observations import normalize_canonical_url
+    try:
+        parts = safe_url(value)
+    except (StopScan, ValueError, TypeError):
+        return None
+    if parts.query or "%" in parts.path or any(
+            s in {".", ".."} for s in parts.path.split("/")):
+        return None
+    return normalize_canonical_url(value)
+
+
+def _direct_source_binding(row, source):
+    if (not isinstance(source, dict) or source.get("status") != "active"
+            or source.get("source_type") != "employer_direct"
+            or row.get("source_type") != "employer_direct"
+            or not source.get("source_id")
+            or row.get("source_id") != source["source_id"]):
+        return None
+    access = str(source.get("access_mode") or "")
+    if not (access == "official_careers" or access.startswith("public_")):
+        return None
+    employer = str(row.get("employer") or "").strip().casefold()
+    if not employer or employer != str(source.get("source_name") or "").strip().casefold():
+        return None
+    base = _direct_url(source.get("base_url"))
+    role = _direct_url(row.get("canonical_url"))
+    if (not base or not role or base == role or not is_role_specific_vacancy_url(role)
+            or urlsplit(base).hostname != urlsplit(role).hostname
+            or not row.get("title")):
+        return None
+    return {"source_id": source["source_id"], "employer_url": base, "role_url": role,
+            "title": row["title"], "employer": row["employer"]}
+
+
+def direct_employer_page(row, source, *, role_html, careers_html, today):
+    """Parse trusted private GET-200 captures, never fetch or submit.
+
+    Initial scope: active exact same-host employer source, visible listing link,
+    matching JobPosting, embedded candidate form with exact same-role action.
+    Caller must independently verify response URL/status and source ownership.
+    Missing proof stays pending; no arbitrary external host or second fetcher.
+    """
+    from urllib.parse import urljoin
+    binding = _direct_source_binding(row, source)
+    if binding is None or any(not isinstance(x, str) or not x
+            or len(x.encode("utf-8")) > _LIMIT for x in (role_html, careers_html)):
+        return None
+    role, base = binding["role_url"], binding["employer_url"]
+    listing = _DirectMarkup()
+    listing.feed(careers_html)
+    if role not in {_direct_url(urljoin(base + "/", href)) for href in listing.links}:
+        return None
+    markup = _DirectMarkup()
+    markup.feed(role_html)
+    parsed = extract_ats_page_signals(role_html, title=row["title"],
+                                      employer=row["employer"], today=today)
+    if parsed["status"] != "matching_first_party_jobposting":
+        return None
+    # Only one visible form, and it must belong to this role. Do not confuse
+    # newsletters, other openings, or cross-origin submission targets with it.
+    action = (_direct_url(urljoin(role + "/", markup.form_actions[0]))
+              if len(markup.form_actions) == 1 and markup.form_actions[0] else role)
+    form_ok = (len(markup.form_actions) == 1
+               and markup.application_form_with_candidate_fields
+               and action in {role, role + "/apply", role + "/application"}
+               and _direct_url(row.get("apply_url") or role) == role)
+    visible = " ".join(" ".join(markup._visible).split())
+    return _DirectEmployerPage(
+        **parsed, direct_binding=binding, direct_checked_on=today.isoformat(),
+        careers_html_sha256=hashlib.sha256(careers_html.encode("utf-8")).hexdigest(),
+        job_html_sha256=hashlib.sha256(role_html.encode("utf-8")).hexdigest(),
+        job_http_status=200, apply_http_status=200 if form_ok else None,
+        application_form_detected=form_ok, application_language=None,
+        application_page_language=markup.language if form_ok else None,
+        visible_text=visible, application_visible_text=visible if form_ok else "",
+    )
+
+
+def verified_direct_page(row, page, *, source_rows, today):
+    """Only the explicitly constructed page object may use direct admission."""
+    if (not isinstance(page, _DirectEmployerPage)
+            or page.get("direct_checked_on") != today.isoformat()
+            or page.get("status") != "matching_first_party_jobposting"
+            or page.get("job_http_status") != 200):
+        return False
+    matches = [s for s in source_rows if isinstance(s, dict)
+               and s.get("source_id") == row.get("source_id")]
+    return (len(matches) == 1 and _direct_source_binding(row, matches[0]) is not None
+            and _direct_source_binding(row, matches[0]) == page.get("direct_binding"))
+
+
 def probe_discovery_official_ats_link(row: dict[str, Any], *,
                                       active_ids: set[str], today: date) -> dict[str, Any]:
     """Bounded first-party read for an ATS link found via Google or a board.
