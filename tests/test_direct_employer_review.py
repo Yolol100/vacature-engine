@@ -43,7 +43,7 @@ def direct_fixture(index=1, *, form_action="", listing_url=None, salary=60000,
                              "minValue": salary, "maxValue": 80000, "unitText": "YEAR"}}}
     html = ("<html lang='en'><script type='application/ld+json'>" + json.dumps(schema)
             + "</script><body><p>" + visible + "</p><p>" + extra_text
-            + "</p><form action='" + form_action
+            + "</p><form method='post' action='" + form_action
             + "'><input type='email'><input type='file' name='resume'>"
               "<button>Apply</button></form></body></html>")
     listing = "<html><body><a href='" + (listing_url or url) + "'>" + title + "</a></body></html>"
@@ -115,6 +115,9 @@ class DirectEmployerReviewTests(unittest.TestCase):
         for kwargs in (
             {"form_action": "https://other.example.org/submit"},
             {"form_action": BASE + "/different-role/apply"},
+            {"extra_text": "<base href='https://other.example.org/'>"},
+            {"extra_text": "<button formaction='https://other.example.org/submit'>Other</button>"},
+            {"extra_text": "<input form='other' name='email'>"},
             {"salary": 50000 - 1},
             {"days": 15},
             {"extra_text": "Candidates must be based in Germany."},
@@ -132,6 +135,12 @@ class DirectEmployerReviewTests(unittest.TestCase):
         a["requirements"][0]["quote"] = "Invented requirement not on the official page."
         cfg = {r["key"]: r["value"] for r in t["Config"]}
         a.update(assessment_context(row, page, cfg, t["CandidateEvidence"]))
+        self.assertEqual(run(t, [row], {row["canonical_url"]: page}, {row["canonical_url"]: a})
+                         ["final_recommendations"], [])
+
+    def test_unknown_mandatory_candidate_requirement_remains_pending(self):
+        t, row, page, a = direct_fixture()
+        a["requirements"][0].update(outcome="unknown", candidate_evidence=[])
         self.assertEqual(run(t, [row], {row["canonical_url"]: page}, {row["canonical_url"]: a})
                          ["final_recommendations"], [])
 
