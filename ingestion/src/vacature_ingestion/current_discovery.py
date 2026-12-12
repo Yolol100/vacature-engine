@@ -449,10 +449,13 @@ def hydrate_external(queue, *, approved_urls, today, max_age=14,
             else:
                 evidence = extract_ats_page_signals(
                     raw.decode("utf-8", "replace"), title=out["title"],
-                    employer=out["employer"], today=today)
+                    employer=out["employer"], today=today, include_visible_text=True)
                 out.update(review_status=evidence["status"],
                            structured=evidence.get("structured"),
                            page_language=evidence.get("page_language"),
+                           page_text=evidence.get("page_text"),
+                           page_text_status=evidence.get("page_text_status"),
+                           page_text_sha256=evidence.get("page_text_sha256"),
                            page_sha256=hashlib.sha256(raw).hexdigest(),
                            checked_at=now())
                 info = out["structured"] or {}
