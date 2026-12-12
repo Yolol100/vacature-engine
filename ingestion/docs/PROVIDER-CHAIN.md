@@ -1,9 +1,17 @@
-# On-demand provider chain
+# On-demand provider chain (legacy compatibility)
 
-This is the preferred discovery path for an explicitly requested WordPress
-vacancy search. The current Register, Config and the executing vacature-search
-workflow remain authoritative. No new service, paid subscription, schedule,
-Register write, or application submission is needed.
+For the current high-income / NL / verified-salary policy, the authoritative
+path is [registered-first discovery](../../docs/REGISTERED-FIRST-DISCOVERY-OFFLOAD.md).
+The current `source_batch` CLI rejects provider-chain mode and delegates to
+`registered_plan` and `registered_scan`. External discovery takes place only
+after registered review and gap accounting, when the verified target is unmet.
+Use the executing vacature-search skill's authorized ChatGPT web/browser route.
+The order and CLI example below describe legacy compatibility only, not the
+current search policy or authorization for a second controller, schedule or scan.
+
+The current Register, Config and executing vacature-search workflow remain
+authoritative. No new service, paid subscription, schedule, Register write,
+or application submission is needed.
 
 ## One controller, one run
 
