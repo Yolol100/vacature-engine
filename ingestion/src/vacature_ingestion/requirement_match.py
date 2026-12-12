@@ -239,13 +239,40 @@ def _requirement_groups(description: str) -> tuple[list[set[str]], int]:
     return groups, uncertain
 
 
-def compare_requirements(row: dict[str, Any], evidence: list[dict[str, str]]) -> dict[str, Any]:
+def _review_description(row, direct_page):
+    if direct_page is not None:
+        from .official_page import _DirectEmployerPage, _direct_url
+        if not isinstance(direct_page, _DirectEmployerPage):
+            return None
+        binding = direct_page.get("direct_binding") or {}
+        if (row.get("source_type") != "employer_direct"
+                or binding.get("source_id") != row.get("source_id")
+                or binding.get("role_url") != _direct_url(row.get("canonical_url"))
+                or binding.get("title") != row.get("title")
+                or binding.get("employer") != row.get("employer")):
+            return None
+        description = direct_page.get("direct_requirement_text")
+    else:
+        metadata = row.get("source_metadata")
+        if (row.get("source_type") != "ats" or not isinstance(metadata, dict)
+                or metadata.get("provider") != row.get("source_id")):
+            return None
+        description = row.get("description")
+    return description if isinstance(description, str) else None
+
+
+def compare_requirements(row: dict[str, Any], evidence: list[dict[str, str]], *,
+                         direct_page=None) -> dict[str, Any]:
     """Return aggregate, privacy-safe proof coverage only.
 
     In particular, **absence from CandidateEvidence is not proof of inability**.
     A positive technical token match is not semantic/core fit, legal work
     eligibility, application language or an authorized score anchor.
     """
+    return _compare_requirement_text(_review_description(row, direct_page), evidence)
+
+
+def _compare_requirement_text(description, evidence):
     result: dict[str, Any] = {
         "status": "requirements_unverified",
         "explicit_technical_requirements": 0,
@@ -254,13 +281,9 @@ def compare_requirements(row: dict[str, Any], evidence: list[dict[str, str]]) ->
         "ambiguous_or_unparsed_requirements": 0,
         "final_score_authorized": False,
     }
-    metadata = row.get("source_metadata")
-    if (row.get("source_type") != "ats"
-            or not isinstance(metadata, dict)
-            or metadata.get("provider") != row.get("source_id")
-            or not isinstance(row.get("description"), str)):
+    if description is None:
         return result
-    groups, unresolved = _requirement_groups(row["description"])
+    groups, unresolved = _requirement_groups(description)
     required = set().union(*groups) if groups else set()
     result["explicit_technical_requirements"] = len(required)
     result["ambiguous_or_unparsed_requirements"] = unresolved
@@ -391,13 +414,18 @@ def _language_level_matches(required: str, candidate: str) -> bool:
 
 
 def compare_requirement_dimensions(row: dict[str, Any],
-                                   evidence: list[dict[str, str]]) -> dict[str, Any]:
+                                   evidence: list[dict[str, str]], *,
+                                   direct_page=None) -> dict[str, Any]:
     """Map explicit public requirements to traceable, literal candidate claims.
 
     Unknown prose and absent evidence remain unknown. Even a present literal
     match needs specialist interpretation of scope and level. No private claim,
     evidence ID, source locator, candidate duration or language level is emitted.
     """
+    return _compare_dimension_text(_review_description(row, direct_page), evidence)
+
+
+def _compare_dimension_text(description, evidence):
     dimensions: dict[str, list[dict[str, Any]]] = {key: [] for key in (
         "mandatory_skills", "optional_skills", "experience_years", "languages",
         "responsibilities", "work_style", "projects",
@@ -407,11 +435,7 @@ def compare_requirement_dimensions(row: dict[str, Any],
         "ambiguous_or_unparsed_requirements": 0,
         "semantic_review_required": True, "final_score_authorized": False,
     }
-    metadata = row.get("source_metadata")
-    description = row.get("description")
-    if (row.get("source_type") != "ats" or not isinstance(metadata, dict)
-            or metadata.get("provider") != row.get("source_id")
-            or not isinstance(description, str)):
+    if description is None:
         return result
     claims = [claim for claim in _verified_claims(evidence, require_provenance=True)
               if has_positive_requirement_claim(claim)]
@@ -498,3 +522,23 @@ def compare_requirement_dimensions(row: dict[str, Any],
     if any(dimensions.values()) or unresolved:
         result["status"] = "requirement_dimensions_review_only"
     return result
+
+
+def compare_imported_requirements(description, evidence):
+    """Private preliminary mapping of already imported text; no ATS authority.
+
+    Use the existing literal requirement extraction and candidate comparison
+    without forging an official observation. Absence of a claim is unknown.
+    The owning reviewer must still verify complete role text and source claims.
+    """
+    text = description if isinstance(description, str) and description.strip() else None
+    technical = _compare_requirement_text(text, evidence)
+    dimensions = _compare_dimension_text(text, evidence)
+    # Keep this explicit even where every recognized technical term is covered.
+    # No downstream consumer may mistake a provider listing for verified fit.
+    technical["status"] = ("imported_text_mapping_only" if text else
+                           "imported_text_missing")
+    dimensions["status"] = technical["status"]
+    return {"technical_requirement_review": technical,
+            "requirement_dimensions": dimensions,
+            "semantic_review_required": True, "final_score_authorized": False}

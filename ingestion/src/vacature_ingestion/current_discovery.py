@@ -1,4 +1,4 @@
-"""Current registered-first vacancy discovery and private external review queue.
+"""Current data-first vacancy discovery and private external review queue.
 
 This is a project-owned, on-demand helper, not a scheduler or a search provider.
 Only the trusted controller may attest source access, prior application history
@@ -13,17 +13,25 @@ import hashlib
 import json
 import math
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from vacature_engine.observations import is_role_specific_vacancy_url, normalize_canonical_url
 from .official_page import extract_ats_page_signals
+from .ats_resolver import resolve_ats_url
 from .provider_chain import _public_url
+from .normalize import LISTING_TEXT_BYTES
+from .requirement_match import compare_imported_requirements
+from .role_scope import imported_scope_review
+from .final_review import _verified_evidence
+from .registry_filter import required_registry_ids
 from vacature_engine.current_search_policy import current_scope
 from .source_batch import (
     PublicReader, StopScan, atomic_json, digest, job_key, now, report as build_report,
-    routes_for, run_batch, textval,
+    routes_for, run_batch, textval, safe_url, RETIRED_SOURCE_IDS, is_marketplace,
 )
 
 QUERY_ROUNDS = (
@@ -89,20 +97,39 @@ def _unique_role_keys(values):
     return keys
 
 
-def registered_plan(rows, specs, config):
-    """Trusted controller: call only after a fresh authorized Register read.
+def _config_integer(config, key):
+    """Read integral Config values without bool coercion or truncation."""
+    value = config.get(key)
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise ValueError("Invalid integer Config key: " + key)
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Invalid integer Config key: " + key) from exc
+    if isinstance(value, float) and value != number:
+        raise ValueError("Invalid integer Config key: " + key)
+    return number
+
+
+def registered_plan(rows, specs, config, *, _data_only=False):
+    """Historical Register-plan compatibility; new runs use data_first_plan.
 
     This is not an alternate account authorization mechanism. Only public
     source fields and the minimum search config enter the pinned plan.
     """
     if not isinstance(config, dict) or not current_scope(config):
         raise ValueError("Current high-income Config required")
-    target = int(config["vacancy_external_browser_fallback_min_verified"])
-    age = int(config["max_posting_age_days"])
-    salary = float(config["min_monthly_salary_eur"])
-    if (not 5 <= target <= 50 or int(config["max_output_roles"]) < target
-            or not 1 <= age <= 14 or not math.isfinite(salary) or salary < 3000
-            or config.get("vacancy_search_mode") != "exhaustive_all_active_sources"
+    target = _config_integer(config, "vacancy_external_browser_fallback_min_verified")
+    age = _config_integer(config, "max_posting_age_days")
+    max_output = _config_integer(config, "max_output_roles")
+    try:
+        exact_salary = Decimal(str(config["min_monthly_salary_eur"]))
+        salary = float(exact_salary)
+    except (KeyError, InvalidOperation, ValueError, OverflowError) as exc:
+        raise ValueError("Invalid minimum salary Config") from exc
+    if (not 5 <= target <= 50 or max_output < target
+            or not 1 <= age <= 14 or not math.isfinite(salary) or exact_salary < 3000
+            or config.get("vacancy_search_mode") not in ({"exhaustive_all_active_sources", "api_ats_feed_first"} if _data_only else {"exhaustive_all_active_sources"})
             or config.get("vacancy_search_stop_when_target_verified") != "FALSE"
             or config.get("target_role_families") != "wordpress_ecosystem"):
         raise ValueError("Current hard policy cannot be weakened")
@@ -115,10 +142,363 @@ def registered_plan(rows, specs, config):
     policy = {k: config[k] for k in keys if k in config}
     policy.update(provider_chain=True, target_count=target, requested_language="en",
                   excluded_providers=["exa", "chatgpt_web_browser", "google", "searxng"])
+    if _data_only:
+        policy["data_only"] = True
     plan = routes_for(rows, specs, policy)
     plan["current_search_policy"] = {"target": target, "max_age": age, "salary_floor_eur": salary}
     plan["plan_sha256"] = digest({k: v for k, v in plan.items() if k != "plan_sha256"})
     return plan
+
+# The compact, versioned data-source inventory replaces Bronnen as the primary
+# runtime input. The existing deploy manifest remains the adapter definition;
+# it is not an authorization to start every old tenant or generic website.
+_DATA_SOURCE_FIELDS = ("source_id", "source_name", "source_type", "base_url", "access_mode")
+_DATA_SOURCE_ROWS = (
+    ('authentic-jobs', 'Authentic Jobs', 'job_board', 'https://authenticjobs.com/', 'public_web'),
+    ('company-10up', 'Fueled', 'employer_direct', 'https://fueled.com/careers/', 'official_careers'),
+    ('company-acquia', 'Acquia', 'employer_direct', 'https://www.acquia.com/careers/open-positions', 'official_careers'),
+    ('company-awesome-motive', 'Awesome Motive', 'employer_direct', 'https://www.workable.com/api/accounts/awesomemotive?details=true', 'public_api'),
+    ('company-crowd-favorite', 'Crowd Favorite', 'employer_direct', 'https://crowdfavorite.com/about/careers/', 'official_careers'),
+    ('company-elementor', 'Elementor', 'employer_direct', 'https://elementor.careers/wp-json/wp/v2/internal-jobs', 'public_api'),
+    ('company-human-made', 'Human Made', 'employer_direct', 'https://www.workable.com/api/accounts/humanmade?details=true', 'public_api'),
+    ('company-pantheon', 'Pantheon', 'employer_direct', 'https://pantheon.io/about/careers/openings', 'official_careers'),
+    ('company-rocket-net', 'Rocket.net', 'employer_direct', 'https://rocket.net/careers/', 'official_careers'),
+    ('company-servebolt', 'Servebolt', 'employer_direct', 'https://careers.servebolt.com/jobs', 'official_careers'),
+    ('company-syde', 'Syde', 'employer_direct', 'https://syde.com/career/', 'official_careers'),
+    ('company-team-blue', 'team.blue', 'employer_direct', 'https://careers.team.blue/', 'public_rss'),
+    ('company-vaimo', 'Vaimo (digital commerce agency)', 'employer_direct', 'https://careers.vaimo.com/jobs', 'official_careers'),
+    ('company-wordfence', 'Wordfence / Defiant', 'employer_direct', 'https://www.wordfence.com/employment/', 'official_careers'),
+    ('company-wpmu-dev', 'WPMU DEV', 'employer_direct', 'https://wpmudev.com/careers/', 'official_careers'),
+    ('four-day-week', '4dayweek.io', 'job_board', 'https://4dayweek.io/jobs', 'public_web+account_optional'),
+    ('greenhouse', 'Greenhouse public ATS', 'ats', 'https://boards.greenhouse.io/', 'official_ats'),
+    ('himalayas', 'Himalayas', 'job_board', 'https://himalayas.app/jobs', 'public_web'),
+    ('jobicy-api', 'Jobicy Remote Jobs API', 'discovery_api', 'https://jobicy.com/api/jobs', 'public_api+attribution'),
+    ('personio', 'Personio public ATS', 'ats', 'https://www.personio.com/', 'official_ats'),
+    ('teamtailor', 'Teamtailor public ATS', 'ats', 'https://www.teamtailor.com/', 'official_ats'),
+    ('trulyremotework', 'TrulyRemoteWork', 'job_board', 'https://trulyremotework.com/', 'public_web'),
+    ('we-work-remotely', 'We Work Remotely', 'job_board', 'https://weworkremotely.com/', 'public_feed+attribution'),
+    ('wordpress-jobs', 'WordPress Jobs', 'job_board', 'https://jobs.wordpress.net/', 'public_web'),
+    ('workable', 'Workable public ATS', 'ats', 'https://apply.workable.com/', 'public_api'),
+)
+_DATA_ADAPTERS = frozenset({"greenhouse", "lever", "ashby", "workable",
+                            "personio", "wordpressjobs", "weworkremotely", "teamtailor"})
+_WWR_FEEDS = frozenset({"programming", "design", "customer-support", "front-end"})
+_DYNAMIC_PROVIDERS = {
+    "greenhouse": "https://boards.greenhouse.io/",
+    "lever": "https://jobs.lever.co/",
+    "ashby": "https://jobs.ashbyhq.com/",
+}
+
+
+def data_first_plan(config, specs, *, bindings=None, today=None):
+    """Primary current discovery plan, independent of legacy source rows.
+
+    A binding is a same-day, owner/controller-reviewed employer-to-public-ATS
+    link, not a raw search hit or a claim of role eligibility. The caller must
+    have independently verified ownership, current source terms, and access.
+    The fixed runtime's network pin/host policy still governs every GET.
+    No arbitrary endpoints, automatic source registration or HTML fallbacks.
+    """
+    if not isinstance(specs, list):
+        raise ValueError("Trusted deploy adapter definitions required")
+    if today is None:
+        today = datetime.now(ZoneInfo("Europe/Amsterdam")).date()
+    if type(today) is not date:
+        raise ValueError("Current Amsterdam date required")
+    if bindings is None:
+        bindings = []
+    if not isinstance(bindings, list) or len(bindings) > 50:
+        raise ValueError("Bounded reviewed ATS bindings required")
+    rows = {x[0]: dict(zip(_DATA_SOURCE_FIELDS, x), status="active") for x in _DATA_SOURCE_ROWS}
+    selected = [copy.deepcopy(s) for s in specs
+                if isinstance(s, dict) and s.get("adapter") in _DATA_ADAPTERS
+                and required_registry_ids(s) <= rows.keys()
+                and (s.get("adapter") != "weworkremotely" or s.get("account") in _WWR_FEEDS)]
+    def identity(spec):
+        return (spec.get("adapter"), str(spec.get("account", "")).casefold(),
+                spec.get("options", {}).get("api_region", "global"))
+    known = {identity(s) for s in selected}
+    provenance = []
+    for binding in bindings:
+        if (not isinstance(binding, dict)
+                or set(binding) != {"employer", "employer_url", "board_url", "checked_on", "ownership_evidence"}
+                or not all(isinstance(v, str) and v and len(v) <= 2048 for v in binding.values())
+                or binding["checked_on"] != today.isoformat()
+                or len(binding["ownership_evidence"].strip()) < 20):
+            raise ValueError("Same-day independently reviewed ATS ownership binding required")
+        board_url = binding["board_url"]
+        owner_url = binding["employer_url"]
+        try:
+            board = safe_url(board_url)
+            owner = safe_url(owner_url)
+        except StopScan as exc:
+            raise ValueError("Unsafe reviewed binding URL") from exc
+        resolved = resolve_ats_url(board_url)
+        if (not resolved or resolved["provider"] not in _DYNAMIC_PROVIDERS
+                or board_url.rstrip("/") != resolved["careers_url"]
+                or board.query or board.fragment or owner.hostname == board.hostname
+                or resolve_ats_url(owner_url) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", resolved["account"])):
+            raise ValueError("Exact employer-owned public board required")
+        provider, account = resolved["provider"], resolved["account"]
+        if provider == "greenhouse" and ".eu." in board.hostname:
+            # The existing global adapter cannot safely infer an EU API route.
+            raise ValueError("EU Greenhouse bulk route not implemented")
+        region = "eu" if provider == "lever" and board.hostname == "jobs.eu.lever.co" else "global"
+        ident = (provider, account.casefold(), region)
+        if ident in known:
+            raise ValueError("Duplicate existing or discovered ATS tenant")
+        known.add(ident)
+        sid = "data-tenant-" + digest(list(ident))[:24]
+        rows.setdefault(provider, {"source_id": provider, "source_name": provider + " public ATS",
+            "source_type": "ats", "base_url": _DYNAMIC_PROVIDERS[provider],
+            "access_mode": "official_ats", "status": "active"})
+        rows[sid] = {"source_id": sid, "source_name": binding["employer"][:180],
+            "source_type": "employer_direct", "base_url": owner_url,
+            "access_mode": "official_careers", "status": "active"}
+        options = {"registry_source_id": sid}
+        if provider == "lever":
+            options["api_region"] = region
+        selected.append({"source_id": provider, "adapter": provider, "account": account,
+                         "employer": binding["employer"][:180], "options": options})
+        provenance.append({"source_id": sid, "provider": provider, "account": account,
+                           "board_url": board_url, "employer_url": owner_url,
+                           "checked_on": binding["checked_on"],
+                           "ownership_evidence_sha256": digest(binding["ownership_evidence"])})
+    plan = registered_plan(list(rows.values()), selected, config, _data_only=True)
+    if any(t["kind"] == "html" for t in plan["tasks"]):
+        raise ValueError("HTML route escaped data-only policy")
+    if any(not row["task_ids"] for row in plan["sources"]):
+        raise ValueError("Data source has no reviewed machine-readable route")
+    plan["source_strategy"] = "api_ats_feed_first"
+    plan["legacy_register_used_for_primary"] = False
+    plan["source_authority"] = "reviewed_data_catalog_and_current_controller_bindings"
+    plan["discovered_bindings"] = provenance
+    plan["plan_sha256"] = digest({k: v for k, v in plan.items() if k != "plan_sha256"})
+    return plan
+
+
+# Availability is distinct from eligibility. Field names retain provider
+# semantics; no positive final fact or assessment can be supplied by a feed.
+_FIELD_GROUPS = {
+    "publication": ("first_published", "datePosted", "createdAt", "created_at",
+                    "publishedAt", "published_at", "published_on", "published",
+                    "pubDate", "date_published", "publication_date", "posted_at"),
+    "remote": ("workplaceType", "work_arrangement", "remoteStatus", "isRemote", "remote"),
+    "location": ("location", "locations", "locationRestrictions", "secondaryLocations",
+                 "candidate_required_location", "jobGeo", "country", "categories"),
+    "salary": ("salary", "salaryRange", "compensation", "baseSalary", "salary_text",
+               "annualSalaryMin", "annualSalaryMax", "salaryMin", "salaryMax",
+               "salary_min", "salary_max"),
+    "hours": ("hours_per_week_min", "hours_per_week_max", "employmentType",
+              "employment_type", "schedule_type"),
+}
+_TEXT_CUES = {
+    "publication": r"\b(?:originally posted|original publication date|date posted|posted on|oorspronkelijk gepubliceerd|publicatiedatum)\b",
+    "remote": r"\b(?:remote|hybrid|hybride|on.site|op afstand|thuiswerken)\b",
+    "location": r"\b(?:netherlands|nederland|worldwide|anywhere|europe|europa|residency|based in|work from|woonachtig)\b",
+    "salary": r"(?:[€$£]\s*\d|\b(?:salary|base pay|compensation|salaris|basissalaris|loon)\b)",
+    "hours": r"\b(?:hours per week|uur per week|part.time|full.time|deeltijd|voltijd)\b",
+    "languages": r"\b(?:english|dutch|german|french|engels|nederlands|duits|frans|language|taal)\b",
+}
+_CUE_PATTERNS = {k: re.compile(v, re.I) for k, v in _TEXT_CUES.items()}
+
+
+def _imported_listing(candidate, active_ids):
+    """Validate the shape of the private engine's saved listing handoff.
+
+    Digests detect changed text; they do not authenticate external facts.
+    Do not accept an embedded assessment, employer claim, or verification
+    status as authority. A legacy or malformed listing remains review-only.
+    """
+    ev = candidate.get("listing_evidence")
+    if not isinstance(ev, dict):
+        return None
+    text = ev.get("text")
+    observed = ev.get("observed_source_ids")
+    if (candidate.get("verification_status") != "discovery_only"
+            or ev.get("verification_status") != "untrusted_listing_evidence"
+            or ev.get("provider") != candidate.get("provider")
+            or not isinstance(observed, list) or not observed
+            or not all(isinstance(s, str) and s in active_ids
+                       and s in candidate.get("source_ids", []) for s in observed)
+            or not _public_url(ev.get("response_url"))
+            or not isinstance(ev.get("response_sha256"), str)
+            or re.fullmatch(r"[a-f0-9]{64}", ev["response_sha256"]) is None
+            or not isinstance(text, str)
+            or len(text.encode("utf-8", "replace")) > LISTING_TEXT_BYTES
+            or hashlib.sha256(text.encode("utf-8", "replace")).hexdigest() != ev.get("text_sha256")
+            or ev.get("text_status") not in {"provided_text", "truncated", "summary_only", "missing"}
+            or not isinstance(ev.get("provider_fields"), dict)):
+        return None
+    if bool(text) != (ev["text_status"] != "missing") and ev["text_status"] != "truncated":
+        return None
+    return ev
+
+
+def _listing_review_needs(candidate, active_ids):
+    ev = _imported_listing(candidate, active_ids)
+    text = ev["text"] if ev else ""
+    fields = ev["provider_fields"] if ev else {}
+    # Line numbers refer to the retained text, so avoid returning duplicate
+    # descriptions or manufactured quotes. Cues are not interpreted proof.
+    lines = text.splitlines()
+    groups = {}
+    for key, names in (*_FIELD_GROUPS.items(), ("languages", ())):
+        supplied = [name for name in names if name in fields
+                    and fields[name] is not None and fields[name] != "" and fields[name] != [] and fields[name] != {}]
+        refs = [i for i, line in enumerate(lines, 1) if _CUE_PATTERNS[key].search(line)][:6]
+        groups[key] = {"availability": ("provider_fields_present" if supplied else
+                         "text_mentions" if refs else "not_found_in_import"),
+                       "fields": supplied, "text_lines": refs}
+    # Only documented Greenhouse first_published carries original-publication
+    # semantics. All other source timestamps stay provider hints.
+    date_field = None
+    if ev and ev.get("scope") == "tenant_listing" and ev.get("provider") == "greenhouse":
+        u = urlsplit(ev["response_url"])
+        stamp = fields.get("first_published")
+        if (u.hostname == "boards-api.greenhouse.io"
+                and re.fullmatch(r"/v1/boards/[A-Za-z0-9._-]+/jobs", u.path)
+                and isinstance(stamp, str)):
+            try:
+                date_field = datetime.fromisoformat(stamp.replace("Z", "+00:00")).date().isoformat()
+            except ValueError:
+                pass
+    groups["publication"]["original_date_provider_hint"] = date_field
+    groups["publication"]["semantics"] = ("first_published_field" if date_field else
+                                         "original_date_unconfirmed")
+    # Isolated availability map. Never call a boolean isRemote or a location
+    # list proof of full remote NL eligibility; salary presence is not pay proof.
+    groups["remote"]["workplace_hint"] = textval(fields.get("workplaceType") or
+                                                 fields.get("work_arrangement") or
+                                                 fields.get("remoteStatus"), 80)
+    text_status = ev["text_status"] if ev else "missing_or_unusable"
+    gaps = [key for key, value in groups.items()
+            if value["availability"] == "not_found_in_import"]
+    if not date_field:
+        gaps.append("original_publication_semantics")
+    if text_status != "provided_text":
+        gaps.append("complete_role_text")
+    else:
+        gaps.append("role_text_completeness_unverified")
+    if not candidate.get("employer"):
+        gaps.append("employer_identity")
+    if not candidate.get("apply_url_hint"):
+        gaps.append("exact_application_link")
+    direct_hint = None
+    if ev and ev.get("scope") in {"tenant_listing", "tenant_language_listing", "bounded_employer_feed"}:
+        direct_hint = _role_url(candidate.get("url"))
+    if direct_hint is None:
+        # Only an already present exact ATS role/application link is a hint.
+        # A generic board URL never becomes an official read authorization.
+        for value in (candidate.get("apply_url_hint"), candidate.get("url")):
+            url = _role_url(value)
+            if url and resolve_ats_url(url):
+                direct_hint = url
+                break
+    scope = imported_scope_review(candidate.get("title"), text, text_status)
+    return {
+        "status": "imported_evidence_review_only",
+        "scope_review": scope,
+        "reuse_imported_text": bool(text),
+        "text_status": text_status,
+        "fields": groups,
+        "missing_or_unresolved_in_import": list(dict.fromkeys(gaps)),
+        "official_role_url_hint": direct_hint,
+        "detail_read": ("no_automatic_detail_scope_review_first" if not scope["automatic_detail_candidate"] else
+                        "verify_exact_current_official_role_once" if direct_hint else
+                        "resolve_exact_official_employer_role_first"),
+        "automatic_fetch": False,
+        "still_requires_official_verification": [
+            "contracting_employer_and_open_role", "original_publication_date",
+            "fully_remote_and_netherlands_contract", "guaranteed_actual_salary_and_hours",
+            "high_income_employer_and_hiring_market", "work_and_application_language",
+            "complete_requirements_and_candidate_source_evidence", "exact_application_form",
+        ],
+        "final_score_authorized": False,
+    }
+
+
+def prepare_registered_review(report, *, prior_role_urls, candidate_evidence, config, today):
+    """Existing controller's private, offline review of the current discovery report.
+
+    Reuse the latest deduplicated listing copy and the existing requirement
+    matcher; no source authority is inferred. The fixed discovery worker
+    must never receive candidate claims or history. This phase is called
+    only by the trusted private controller after an authorized import.
+    """
+    if (not isinstance(report, dict) or report.get("schema_version") != "2.1"
+            or report.get("verified_count") != 0 or report.get("shortlist") != []
+            or (report.get("current_registered_phase") or {}).get("status") != "registered_discovery_only"
+            or not isinstance(config, dict) or not current_scope(config)
+            or type(today) is not date or not isinstance(candidate_evidence, list)
+            or len(candidate_evidence) > 10000):
+        raise ValueError("Current private registered discovery and candidate context required")
+    try:
+        stamp = datetime.fromisoformat(report["finished_at"].replace("Z", "+00:00"))
+        if stamp.tzinfo is None or stamp.astimezone(ZoneInfo("Europe/Amsterdam")).date() != today:
+            raise ValueError("Stale discovery report")
+    except (KeyError, AttributeError, TypeError, ValueError) as exc:
+        raise ValueError("Current same-day discovery report required") from exc
+    candidates = report.get("candidate_discovery")
+    ids = report.get("active_source_ids")
+    if (not isinstance(ids, list) or not all(isinstance(x, str) and x for x in ids)
+            or not isinstance(candidates, list) or len(candidates) > 10000):
+        raise ValueError("Bounded registered worklist required")
+    active_ids = set(ids)
+    # Reuse the final gate's live evidence index (unique IDs, current CV
+    # pointer, positive claims, provenance). Source existence/meaning remains
+    # independently verified by the owning specialist, not this matcher.
+    evidence = list(_verified_evidence(candidate_evidence, today, config).values())
+    prior = _unique_role_keys(prior_role_urls)
+    seen, queue, held_scope = set(), [], []
+    counts = {"raw_candidates": len(candidates), "prior_or_duplicate": 0,
+              "prior_roles": 0, "duplicates": 0, "invalid_or_unapproved": 0, "with_imported_text": 0,
+              "without_imported_text": 0, "accepted": 0,
+              "scope_excluded": 0, "scope_deferred": 0}
+    public_keys = ("identity", "source_ids", "provider", "title", "employer",
+                   "url", "apply_url_hint", "provider_date", "location_hint",
+                   "salary_hint", "wordpress_in_title", "shopify_mentioned",
+                   "verification_status")
+    for item in candidates:
+        url = _role_url(item.get("url")) if isinstance(item, dict) else None
+        if (not url or item.get("verification_status") != "discovery_only"
+                or not textval(item.get("title"), 240)
+                or not isinstance(item.get("source_ids"), list) or not item["source_ids"]
+                or not all(isinstance(s, str) and s in active_ids for s in item["source_ids"])):
+            counts["invalid_or_unapproved"] += 1
+            continue
+        key = _role_key(url)
+        if key in prior or key in seen:
+            counts["prior_or_duplicate"] += 1
+            counts["prior_roles" if key in prior else "duplicates"] += 1
+            continue
+        seen.add(key)
+        ev = _imported_listing(item, active_ids)
+        out = {k: copy.deepcopy(item[k]) for k in public_keys if k in item}
+        out["url"] = url
+        # Exact provider text retained once. No arbitrary fields or embedded
+        # assessments accepted. All candidate claims/IDs remain private.
+        if ev:
+            out["listing_evidence"] = {k: copy.deepcopy(ev[k]) for k in (
+                "provider", "scope", "observed_source_ids", "provider_record_id",
+                "text", "text_status", "text_fields", "text_sha256",
+                "provider_fields", "omitted_fields", "response_url", "response_sha256",
+                "verification_status") if k in ev}
+        out["review_needs"] = _listing_review_needs(item, active_ids)
+        scope = out["review_needs"]["scope_review"]
+        if not scope["automatic_detail_candidate"]:
+            counts["scope_excluded" if scope["disposition"] == "excluded_import_scope"
+                   else "scope_deferred"] += 1
+            held_scope.append({"url": url, "title": out["title"], "scope_review": scope})
+            continue
+        text = ev["text"] if ev else ""
+        out.update(compare_imported_requirements(text, evidence))
+        counts["with_imported_text" if text else "without_imported_text"] += 1
+        queue.append(out)
+    counts["accepted"] = len(queue)
+    return {"schema": "private-registered-review-queue.v1",
+            "status": "provisional_review_only", "queue": queue, "held_scope": held_scope, "counts": counts,
+            "verified_count": 0, "register_writes": 0, "network_requests": 0}
 
 
 def registered_scan(plan, directory, *, target=5, batches=20, batch_size=32,
@@ -155,6 +535,11 @@ def registered_scan(plan, directory, *, target=5, batches=20, batch_size=32,
                           limit=batch_size, page_cap=page_cap, resume_partial=True,
                           retry_transient=retry_transient)
         result = build_report(plan, state, target=target)
+        if plan.get("source_strategy") == "api_ats_feed_first":
+            result.update(source_strategy=plan["source_strategy"],
+                          source_authority=plan["source_authority"],
+                          legacy_register_used_for_primary=False,
+                          discovered_bindings=copy.deepcopy(plan["discovered_bindings"]))
         result["current_registered_phase"] = {
             "status": "registered_discovery_only",
             "external_after_verified_review": True,
@@ -162,6 +547,9 @@ def registered_scan(plan, directory, *, target=5, batches=20, batch_size=32,
             "private_runtime_required": True,
             "unverified_results_count_toward_target": False,
         }
+        active_ids = set(result["active_source_ids"])
+        for candidate in result["candidate_discovery"]:
+            candidate["review_needs"] = _listing_review_needs(candidate, active_ids)
         atomic_json(directory / "coverage_report.json", result)
         if on_batch is not None:
             on_batch(copy.deepcopy(result["candidate_discovery"]))
@@ -173,7 +561,8 @@ def registered_scan(plan, directory, *, target=5, batches=20, batch_size=32,
 
 
 def registered_scan_with_review(plan, directory, *, review_candidate,
-                                prior_role_urls, max_review_candidates=400, **scan_options):
+                                prior_role_urls, max_review_candidates=400,
+                                private_review_context=None, **scan_options):
     """Overlap provisional, read-only specialist review with registered batches.
 
     The trusted caller supplies an independently authorized review function and
@@ -182,14 +571,29 @@ def registered_scan_with_review(plan, directory, *, review_candidate,
     is private, provisional evidence, never a verified shortlist or coverage
     assertion. Review failures are explicit and do not cancel discovery.
     The entire registered phase still runs; the external phase and final
-    verification contract are unchanged.
+    verification contract are unchanged. With private_review_context, wait
+    for the final deduplicated import, map its text once with the private
+    evidence index, then invoke the same callback on the prepared worklist.
+    This avoids early board-only copies triggering redundant review reads.
+    Never send private_review_context to the discovery reader or fixed worker.
     """
     if not callable(review_candidate) or "on_batch" in scan_options:
         raise ValueError("A single trusted review callback is required")
     _bounded_count(max_review_candidates, 1, 10000, "review queue cap")
     prior = _unique_role_keys(prior_role_urls)
+    if private_review_context is not None and (not isinstance(private_review_context, dict)
+            or set(private_review_context) != {"candidate_evidence", "config", "today"}):
+        raise ValueError("Private review context must contain only current evidence, Config and date")
+    if private_review_context is not None and (
+            not isinstance(private_review_context["config"], dict)
+            or not current_scope(private_review_context["config"])
+            or not isinstance(private_review_context["candidate_evidence"], list)
+            or len(private_review_context["candidate_evidence"]) > 10000
+            or type(private_review_context["today"]) is not date):
+        raise ValueError("Invalid private review context")
     seen, pending, skipped = set(), [], {"history": 0, "deferred": 0, "non_exact": 0}
     non_exact = set()
+    scope_held = {}
     with ThreadPoolExecutor(max_workers=1) as worker:
         def enqueue(candidates):
             for candidate in candidates:
@@ -203,17 +607,38 @@ def registered_scan_with_review(plan, directory, *, review_candidate,
                 key = _role_key(url)
                 if key in seen:
                     continue
-                seen.add(key)
                 if key in prior:
+                    seen.add(key)
+                    scope_held.pop(key, None)
                     skipped["history"] += 1
                     continue
+                scope = candidate["review_needs"]["scope_review"]
+                if not scope["automatic_detail_candidate"]:
+                    scope_held[key] = scope["disposition"]
+                    continue
+                scope_held.pop(key, None)
+                seen.add(key)
                 if len(pending) >= max_review_candidates:
                     skipped["deferred"] += 1
                     continue
                 candidate["url"] = url
                 pending.append((url, worker.submit(review_candidate, candidate)))
 
-        report = registered_scan(plan, directory, on_batch=enqueue, **scan_options)
+        if private_review_context is None:
+            report = registered_scan(plan, directory, on_batch=enqueue, **scan_options)
+        else:
+            report = registered_scan(plan, directory, **scan_options)
+            prepared = prepare_registered_review(report, prior_role_urls=prior_role_urls,
+                                                 **private_review_context)
+            skipped["history"] = prepared["counts"]["prior_roles"]
+            skipped["duplicate"] = prepared["counts"]["duplicates"]
+            skipped["non_exact"] = prepared["counts"]["invalid_or_unapproved"]
+            skipped["scope_excluded"] = prepared["counts"]["scope_excluded"]
+            skipped["scope_deferred"] = prepared["counts"]["scope_deferred"]
+            enqueue(prepared["queue"])
+        if private_review_context is None:
+            skipped["scope_excluded"] = sum(v == "excluded_import_scope" for v in scope_held.values())
+            skipped["scope_deferred"] = sum(v == "held_scope_review" for v in scope_held.values())
         outcomes = []
         for url, future in pending:
             try:
@@ -227,7 +652,8 @@ def registered_scan_with_review(plan, directory, *, review_candidate,
 
 
 def external_query_plan(report, *, reviewed_role_urls, registered_phase_closed,
-                        documented_gaps, today, target=5, max_age=14, round_index=0):
+                        documented_gaps, today, target=5, max_age=14, round_index=0,
+                        legacy_research_sources=None):
     """Create only a provider request after registered review, not search proof.
 
     reviewed_role_urls are the owning specialist's already verified exact roles,
@@ -286,6 +712,35 @@ def external_query_plan(report, *, reviewed_role_urls, registered_phase_closed,
     count = len(_unique_role_keys(reviewed_role_urls))
     required = count < target
     can_search = required and registered_phase_closed and not missing
+    # Legacy source names/URLs are optional research hints ONLY after the
+    # primary data run has ended with zero verified roles. They never become
+    # a scheduled task, an approved endpoint, or a source of verified facts.
+    research = []
+    if legacy_research_sources is not None:
+        if (not isinstance(legacy_research_sources, list)
+                or len(legacy_research_sources) > 2000
+                or report.get("source_strategy") != "api_ats_feed_first"):
+            raise ValueError("Optional legacy research requires a data-first report")
+        if not can_search or count != 0:
+            raise ValueError("Legacy research only after a closed zero-result data-first phase")
+        excluded = set(active) | RETIRED_SOURCE_IDS | {
+            "jobdex-eu", "remote-rocketship", "jobspresso", "remote-com"}
+        seen_urls = set()
+        for row in legacy_research_sources:
+            if not isinstance(row, dict) or row.get("status") != "active":
+                continue
+            sid = row.get("source_id")
+            url = _public_url(row.get("base_url"))
+            name = textval(row.get("source_name"), 180)
+            if (not isinstance(sid, str) or sid in excluded or not url
+                    or not name or url in seen_urls or is_marketplace(url)
+                    or row.get("source_type") == "ats"):
+                continue
+            seen_urls.add(url)
+            research.append({"source_id": sid, "name": name, "reference_url": url,
+                             "use": "manual_online_research_only", "automatic_fetch": False})
+            if len(research) == 20:
+                break
     queries = [
         {"query": term + " job opening fully remote from Netherlands",
          "startPublishedDate": (today - timedelta(days=max_age)).isoformat() + "T00:00:00Z",
@@ -316,6 +771,7 @@ def external_query_plan(report, *, reviewed_role_urls, registered_phase_closed,
         "paid_api_allowed": False,
         "automatic_provider_account_setup": False,
         "exhaustion_claim": False,
+        "legacy_research_hints": research,
     }
 
 
@@ -367,8 +823,20 @@ def prepare_external_hits(hits, *, registered_role_urls, prior_role_urls,
             "source_ids": [], "verification_status": "external_discovery_only",
             "search_provider_date_hint": textval(item.get("publishedDate"), 80),
         })
+    # Exact role hits can suggest a new ATS tenant, without guessing accounts
+    # or trusting any provider-supplied activation data. The specialist still
+    # has to bind the employer's own careers page to the board independently.
+    hints = {}
+    for item in queue:
+        hint = resolve_ats_url(item["url"])
+        if (hint and hint["provider"] in _DYNAMIC_PROVIDERS
+                and not (hint["provider"] == "greenhouse" and ".eu." in urlsplit(hint["careers_url"]).hostname)
+                and not blocked(hint["careers_url"])):
+            hints.setdefault(hint["careers_url"], {**hint, "from_role_url": item["url"],
+                "status": "independent_employer_binding_required", "automatic_fetch": False})
     counts["accepted"] = len(queue)
     return {"schema": "private-external-review-queue.v1", "counts": counts,
+            "ats_board_hints": list(hints.values()),
             "queue": queue, "register_writes": 0, "verified_count": 0}
 
 
@@ -429,10 +897,13 @@ def hydrate_external(queue, *, approved_urls, today, max_age=14,
             else:
                 evidence = extract_ats_page_signals(
                     raw.decode("utf-8", "replace"), title=out["title"],
-                    employer=out["employer"], today=today)
+                    employer=out["employer"], today=today, include_visible_text=True)
                 out.update(review_status=evidence["status"],
                            structured=evidence.get("structured"),
                            page_language=evidence.get("page_language"),
+                           page_text=evidence.get("page_text"),
+                           page_text_status=evidence.get("page_text_status"),
+                           page_text_sha256=evidence.get("page_text_sha256"),
                            page_sha256=hashlib.sha256(raw).hexdigest(),
                            checked_at=now())
                 info = out["structured"] or {}
@@ -465,7 +936,7 @@ def _load(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Private on-demand external discovery worklist")
-    parser.add_argument("phase", choices=["plan", "prepare", "hydrate"])
+    parser.add_argument("phase", choices=["data-plan", "plan", "prepare", "hydrate", "review"])
     parser.add_argument("--input", type=Path, required=True,
                         help="Trusted controller input JSON in private runtime")
     parser.add_argument("--out", type=Path, required=True)
@@ -473,17 +944,22 @@ def main(argv=None):
     data = _load(args.input)
     if not isinstance(data, dict):
         parser.error("Input must be an object")
-    if args.phase in {"plan", "hydrate"}:
+    if args.phase in {"plan", "hydrate", "review"} or (args.phase == "data-plan" and "today" in data):
         data["today"] = date.fromisoformat(data["today"])
-    action = {"plan": external_query_plan, "prepare": prepare_external_hits,
-              "hydrate": hydrate_external}[args.phase]
+    if args.phase == "data-plan":
+        if set(data) - {"config", "bindings", "today"}:
+            parser.error("Only policy and reviewed current bindings are accepted")
+        data["specs"] = _load(Path(__file__).resolve().parents[2] / "source-specs.deploy.json")
+    action = {"data-plan": data_first_plan, "plan": external_query_plan, "prepare": prepare_external_hits,
+              "hydrate": hydrate_external, "review": prepare_registered_review}[args.phase]
     # Do not allow untrusted JSON to inject an alternate reader.
     if "reader" in data:
         parser.error("Reader injection is not a CLI input")
     result = action(**data)
     atomic_json(args.out, result)
     # Public console carries counts only, never private inputs/URLs/quotes.
-    print(json.dumps({"schema": result["schema"], "status": result.get("status"),
+    print(json.dumps({"schema": result.get("schema", "data-first-plan.v1"), "status": result.get("status"),
+                      "source_count": len(result.get("sources", [])), "task_count": len(result.get("tasks", [])),
                       "queue_count": len(result.get("queue", [])),
                       "query_count": len(result.get("queries", [])),
                       "verified_count": 0}))

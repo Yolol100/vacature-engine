@@ -90,7 +90,7 @@ def run_tests(root: Path, pattern: str = "test_simple.py") -> subprocess.Complet
         (str(root / "src"), str(root / "ingestion/src"))),
         "PYTHONDONTWRITEBYTECODE": "1"}
     return subprocess.run(
-        [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", pattern, "-v"],
+        [sys.executable, "-m", "scripts.run_offline_tests", "-s", "tests", "-p", pattern],
         cwd=root,
         env=env,
         text=True,
@@ -129,6 +129,10 @@ def main() -> int:
             ast.parse(mutated, filename=str(target))
             source_path.write_text(mutated, encoding="utf-8", newline="\n")
             result = run_tests(target_root, pattern)
+            if result.returncode not in (0, 1):
+                print(f"Mutation {name}: invalid offline test execution ({result.returncode}).")
+                print(result.stdout)
+                return 4
             if result.returncode == 0:
                 survived.append(name)
                 print(f"SURVIVED: {name}")

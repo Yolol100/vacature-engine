@@ -58,9 +58,9 @@ jobs:
           print("Validated source/configuration files:", count)
           PY
       - name: Deterministic root engine regression suite
-        run: python -m unittest discover -s tests -p "test_*.py" -v
+        run: python -m scripts.run_offline_tests -s tests
       - name: Public-ingestion regression suite
-        run: python -m unittest discover -s ingestion/tests -p "test_*.py" -v
+        run: python -m scripts.run_offline_tests -s ingestion/tests
       - name: Dependency consistency
         run: python -m pip check
       - name: Engine and verified-review mutation smoke (primary Python)

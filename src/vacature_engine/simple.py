@@ -153,9 +153,14 @@ def policy_from_config(config: Mapping[str, Any]) -> VacancyPolicy:
         target_role_families=target_role_families,
         high_income_required=current_scope(config),
     )
-    if policy.high_income_required and (policy.min_monthly_salary_eur < 3000
-            or not 1 <= policy.max_posting_age_days <= 14 or policy.max_output_roles < 5):
-        raise ValueError("Current policy requires EUR 3000, at most 14 days and five roles")
+    if policy.high_income_required:
+        if (policy.min_monthly_salary_eur < 3000
+                or not 1 <= policy.max_posting_age_days <= 14 or policy.max_output_roles < 5):
+            raise ValueError("Current policy requires EUR 3000, at most 14 days and five roles")
+        if (policy.target_role_families != DEFAULT_TARGET_ROLE_FAMILIES
+                or not policy.allowed_listing_languages
+                or not policy.allowed_listing_languages <= {"nl", "en"}):
+            raise ValueError("Current policy requires WordPress roles and Dutch or English")
     if policy.min_monthly_salary_eur < 0:
         raise ValueError("min_monthly_salary_eur must be >= 0")
     if policy.max_posting_age_days < 0:

@@ -31,6 +31,7 @@ from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree as ET
 
 from .registry_filter import required_registry_ids
+from .normalize import listing_text, LISTING_TEXT_BYTES, LISTING_INPUT_CHARS
 from .career_state import official_no_hiring_statement
 from .career_listing import official_role_cards, exact_role_url, official_inline_card_records
 from .source_recovery import (
@@ -41,12 +42,13 @@ from .source_contract import PUBLIC_FEED_PROVIDER_IDS, PUBLIC_JOB_HOSTS
 from .recruitee_public import (
     CAREERS as AYBI_CAREERS, FEED as AYBI_FEED, KIND as AYBI_KIND,
     SOURCE as AYBI_SOURCE, DESIGN as AYBI_DESIGN, date_hint, parse_public_feed,
+    SHOPWARE_SOURCE, SHOPWARE_CAREERS, SHOPWARE_FEED,
 )
 
 RETIRED_SOURCE_IDS = frozenset({"google-jobs", "serpapi", "searxng"})
 TERMS = ("wordpress", "woocommerce", "elementor", "gutenberg", "acf")
 MATCH = re.compile(r"\b(?:word\s?press|woocommerce|elementor|gutenberg|advanced custom fields|acf|wp[- ]developer|wp[- ]engineer)\b", re.I)
-ROLE = re.compile(r"(developer|engineer|designer|specialist|support|architect|programmer|technician|consultant|entwickler|beheerder)", re.I)
+ROLE = re.compile(r"(developer|engineer|designer|specialist|support|architect|programmer|technician|consultant|entwickler|beheerder|\bqa\b|quality assurance|(?:front[- ]?end|frontend|web|technical) (?:team )?lead)", re.I)
 SOURCE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,99}\Z")
 ACCOUNT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}\Z")
 UA = "WebactueelVacatureReview/1.0"
@@ -65,7 +67,9 @@ FIXED = {
     "working-nomads": ("https://www.workingnomads.com/api/exposed_jobs/", "workingnomads"),
     "remote-landers-api": ("https://remotelanders.com/api/jobs", "remotelanders"),
 }
-PAGED = {"himalayas", "jobicy", "remoshift", "remotejobs", "arbeitnow", "lever", "wpjson"}
+FOURDAY_API = "https://4dayweek.io/api/v2/jobs"
+FOURDAY_SOURCE = "four-day-week"
+PAGED = {"himalayas", "jobicy", "remoshift", "remotejobs", "arbeitnow", "lever", "wpjson", "fourdayweek"}
 TERMINAL = {"complete_query", "partial", "blocked", "unavailable", "page_only"}
 FEEDS = {"rss", "jsonfeed", "remoteok", "remotive", "workingnomads", "remotelanders"}
 
@@ -239,9 +243,13 @@ def routes_for(rows, specs, policy):
     tasks = {}
     source_tasks = defaultdict(list)
     def add(ids, base, kind, params=None, scope="bounded_discovery"):
+        if policy.get("data_only") is True and kind == "html":
+            return
         try:
             safe_url(base)
         except StopScan:
+            return
+        if kind != "fourdayweek" and safe_url(base).hostname.removeprefix("www.") == "4dayweek.io":
             return
         ids = set(ids)
         # A shared ATS route is authorized only when every required Register
@@ -351,6 +359,14 @@ def routes_for(rows, specs, policy):
          "https://apply.workable.com/api/v1/widget/accounts/netguru", "workable", {"details":"true"}, "tenant_listing"),
         ("company-superside", "lever", "https://api.lever.co/v0/postings/superside?mode=json",
          "https://api.lever.co/v0/postings/superside", "lever", {"mode":"json","limit":100}, "tenant_listing"),
+        ("company-team-blue", "teamtailor", "https://careers.team.blue/",
+         "https://careers.team.blue/jobs.rss", "rss", {}, "bounded_group_feed"),
+        ("company-vaimo", "teamtailor", "https://careers.vaimo.com/jobs",
+         "https://careers.vaimo.com/jobs.rss", "rss", {}, "bounded_employer_feed"),
+        ("company-wpmu-dev", None, "https://wpmudev.com/careers/",
+         "https://wpmudev.com/careers/feed/", "rss", {}, "bounded_employer_feed"),
+        (SHOPWARE_SOURCE, None, SHOPWARE_CAREERS, SHOPWARE_FEED,
+         AYBI_KIND, {}, "bounded_employer_feed"),
         ("company-godaddy", None, "https://careers.godaddy/",
          "https://careers.godaddy/jobs/search", "html", {}, "bounded_discovery"),
     )
@@ -362,16 +378,39 @@ def routes_for(rows, specs, policy):
                 or (provider is not None and (provider not in active
                     or active[provider]["source_type"] != "ats"
                     or active[provider]["base_url"].rstrip("/") !=
-                       {"workable":"https://apply.workable.com","lever":"https://jobs.lever.co"}[provider]
-                    or not active[provider]["access_mode"].startswith("public_")))):
+                       {"workable":"https://apply.workable.com","lever":"https://jobs.lever.co",
+                        "teamtailor":"https://www.teamtailor.com"}[provider]
+                    or not (active[provider]["access_mode"].startswith("public_")
+                            or (provider=="teamtailor" and active[provider]["access_mode"]=="official_ats"))))):
             continue
-        add([sid],endpoint,kind,params,scope)
+        add([sid, provider] if provider=="teamtailor" else [sid],endpoint,kind,params,scope)
+    # Exact publisher-advertised job feeds. These are bounded discovery,
+    # never complete catalogs. No blog/feed guessing or broad URL following.
+    for sid, base, mode, endpoint, kind in (
+        ("authentic-jobs", "https://authenticjobs.com/", "public_web",
+         "https://authenticjobs.com/job-feed.xml", "rss"),
+        ("trulyremotework", "https://trulyremotework.com/", "public_web",
+         "https://trulyremotework.com/feed.json", "jsonfeed"),
+    ):
+        row = active.get(sid)
+        if (row and not source_tasks[sid] and row["base_url"] == base
+                and row["source_type"] == "job_board" and row["access_mode"] == mode):
+            add([sid], endpoint, kind)
+    row = active.get(FOURDAY_SOURCE)
+    if (row and not source_tasks[FOURDAY_SOURCE]
+            and row["source_type"] == "job_board"
+            and row["base_url"] == "https://4dayweek.io/jobs"
+            and row["access_mode"] == "public_web+account_optional"):
+        for term in TERMS:
+            add([FOURDAY_SOURCE], FOURDAY_API, "fourdayweek",
+                {"q": term, "posted_after": min(14, int(policy["max_posting_age_days"])),
+                 "limit": 25}, "keyword_query")
     aybi = active.get(AYBI_SOURCE)
     if (aybi and aybi["base_url"] == AYBI_CAREERS and aybi["source_type"] == "employer_direct"
             and aybi["access_mode"] == "official_careers"):
         add([AYBI_SOURCE], AYBI_FEED, AYBI_KIND, scope="tenant_listing")
     for sid,row in active.items():
-        if sid in RETIRED_SOURCE_IDS or sid == AYBI_SOURCE or source_tasks[sid] or sid in FIXED:
+        if sid in RETIRED_SOURCE_IDS or sid in {AYBI_SOURCE, FOURDAY_SOURCE} or source_tasks[sid] or sid in FIXED:
             continue
         if (sid == "company-hostinger" and row["source_type"] == "employer_direct"
                 and row["base_url"] == "https://www.hostinger.com/career"
@@ -392,9 +431,30 @@ def routes_for(rows, specs, policy):
     for sid,row in active.items():
         route_ids = source_tasks[sid]
         source_rows.append({**row,"task_ids":route_ids,
-            "reason":"retired_by_user" if sid in RETIRED_SOURCE_IDS else "excluded_marketplace" if sid in marketplace_ids else source_holds.get(sid) or (None if route_ids else "exact_listing_or_tenant_search_required")})
+            "reason":"retired_by_user" if sid in RETIRED_SOURCE_IDS else "excluded_marketplace" if sid in marketplace_ids else source_holds.get(sid) or (None if route_ids else "documented_api_binding_required_no_html" if sid==FOURDAY_SOURCE else "exact_listing_or_tenant_search_required")})
     # Prioritize precise WordPress routes, not a specific employer.
     order = sorted(tasks, key=lambda k: (0 if tasks[k]["kind"] in {"himalayas","jobicy","remoshift","jsonfeed","remotejobs","rss","wpjson"} else 1 if tasks[k]["kind"] in {"ashby","greenhouse","lever","workable","personio",AYBI_KIND} else 2,k))
+    if policy.get("provider_chain") is True:
+        for item in tasks.values():
+            # Provider records often omit the employer name. Use only a
+            # single already-active registered tenant binding, never a
+            # guessed slug, generic provider or group name as legal proof.
+            if item["scope"] not in {"tenant_listing", "tenant_language_listing",
+                                      "bounded_employer_feed"}:
+                continue
+            employers = [active[sid] for sid in item["source_ids"]
+                         if active[sid]["source_type"] == "employer_direct"]
+            if len(employers) == 1 and employers[0]["source_name"]:
+                item["registered_employer_hint"] = {
+                    "source_id": employers[0]["source_id"],
+                    "name": employers[0]["source_name"][:180],
+                }
+        # First-party bulk records with descriptions before broad feeds,
+        # then generic HTML. Do not reduce source coverage or pagination.
+        order = sorted(order, key=lambda k: (
+            0 if tasks[k]["scope"] in {"tenant_listing", "tenant_language_listing",
+                                      "bounded_employer_feed", "bounded_group_feed"} else
+            2 if tasks[k]["kind"] == "html" else 1))
     plan = {"sources":source_rows,"tasks":[tasks[k] for k in order],
             "registry_snapshot_sha256":digest(list(active.values())),"config_snapshot_sha256":digest(policy)}
     # Only the new controller mode adds this binding; legacy direct plans and
@@ -451,6 +511,11 @@ class PublicReader:
     def get(self,url):
         u = safe_url(url)
         host = u.hostname
+        # 4dayweek terms authorize the documented API, not automated site
+        # scraping. No arbitrary alternate route or recovery HTML read.
+        if host.removeprefix("www.") == "4dayweek.io" and not (
+                host == "4dayweek.io" and u.path == "/api/v2/jobs"):
+            raise StopScan("terms_disallow")
         with self.meta_lock:
             lock = self.locks[host]
         with lock:
@@ -472,7 +537,8 @@ class PublicReader:
             rp = self.robots[host]
             if rp is not None and not rp.can_fetch(UA,url):
                 raise StopScan("robots_disallow")
-            delay = max(0.35,float((rp.crawl_delay(UA) if rp else None) or 0))
+            delay = max(1.1 if host == "4dayweek.io" else 0.35,
+                        float((rp.crawl_delay(UA) if rp else None) or 0))
             rate = rp.request_rate(UA) if rp else None
             if rate and rate.requests:
                 delay = max(delay,rate.seconds/rate.requests)
@@ -556,6 +622,96 @@ def linkval(value,base=None):
         return None
 
 
+_LISTING_FIELDS = (
+    "first_published", "updated_at", "publishedAt", "createdAt", "datePosted",
+    "published_at", "published_on", "created_at", "pubDate", "published",
+    "updated", "date_published", "publication_date", "validThrough",
+    "application_deadline", "workplaceType", "remoteStatus", "isRemote",
+    "remote", "location", "locations", "locationRestrictions", "secondaryLocations",
+    "candidate_required_location", "jobGeo", "country", "categories",
+    "employmentType", "employment_type", "salaryRange", "compensation",
+    "baseSalary", "salary", "salary_text", "annualSalaryMin", "annualSalaryMax",
+    "salaryMin", "salaryMax", "currency", "posted_at", "expires_at",
+    "work_arrangement", "contract_type", "schedule_type", "hours_per_week_min",
+    "hours_per_week_max", "salary_min", "salary_max", "salary_currency", "salary_period",
+)
+
+
+def _listing_evidence(record, task, rid):
+    """Keep the already imported public text/fields, never trust them as fit.
+
+    No new requests, no candidate profile and no arbitrary raw record export.
+    Bounded values and provenance travel with the specific observation.
+    """
+    blocks, fields = [], []
+    clipped = record.get("_description_truncated") is True
+    def append(value, field):
+        nonlocal clipped
+        text, cut = listing_text(value)
+        clipped |= cut
+        if text and text not in blocks:
+            blocks.append(text)
+            fields.append(field)
+        return bool(text)
+
+    primary = ("descriptionPlain", "full_description", "descriptionHtml", "jobDescription",
+               "description", "content_text", "content_html", "encoded", "content", "summary")
+    if task.get("base_url") == "https://wpmudev.com/careers/feed/":
+        # Publisher content:encoded can be richer than the description excerpt.
+        primary = ("encoded", "description")
+    for field in primary:
+        if append(record.get(field), field):
+            break
+    if task["kind"] == "lever":
+        extra = record.get("lists")
+        if isinstance(extra, list):
+            clipped |= len(extra) > 64
+            for section in extra[:64]:
+                if isinstance(section, dict):
+                    append(section.get("text"), "lists.heading")
+                    append(section.get("content"), "lists.content")
+        append(record.get("additionalPlain") or record.get("additional"), "additional")
+        append(record.get("salaryDescriptionPlain") or record.get("salaryDescription"), "salaryDescription")
+    text = "\n\n".join(blocks).encode("utf-8")
+    clipped |= len(text) > LISTING_TEXT_BYTES
+    text = text[:LISTING_TEXT_BYTES].decode("utf-8", errors="ignore")
+    facts, omitted, fact_bytes = {}, [], 0
+    for key in _LISTING_FIELDS:
+        value = record.get(key)
+        if value is None or value == "":
+            continue
+        try:
+            encoded = json.dumps(value, ensure_ascii=False, allow_nan=False,
+                                 separators=(",", ":")).encode("utf-8")
+        except (ValueError, TypeError, RecursionError, UnicodeError):
+            omitted.append(key)
+            continue
+        if len(encoded) > 4096 or fact_bytes + len(encoded) > 12000:
+            omitted.append(key)
+            continue
+        fact_bytes += len(encoded)
+        facts[key] = copy.deepcopy(value)
+    return {"provider": task["kind"], "scope": task.get("scope", "bounded_discovery"),
+            "observed_source_ids": list(task["source_ids"]), "provider_record_id": rid,
+            "text": text, "text_fields": list(dict.fromkeys(fields)),
+            "text_status": "truncated" if clipped else "summary_only" if fields == ["summary"] else
+                           "provided_text" if text else "missing",
+            "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            "provider_fields": facts, "omitted_fields": omitted,
+            "verification_status": "untrusted_listing_evidence",
+            **({"registered_employer_hint": copy.deepcopy(task["registered_employer_hint"])}
+               if "registered_employer_hint" in task else {})}
+
+
+def _listing_preference(candidate):
+    evidence = candidate.get("listing_evidence") or {}
+    scope = evidence.get("scope")
+    return (0 if scope in {"tenant_listing", "tenant_language_listing", "bounded_employer_feed"}
+            else 1 if scope == "bounded_group_feed" else 2,
+            {"provided_text": 0, "truncated": 1, "summary_only": 2, "missing": 3}.get(
+                evidence.get("text_status"), 4))
+
+
 def candidate(record,task):
     kind=task["kind"]
     if kind=="ashby" and record.get("isListed") is False:
@@ -571,15 +727,20 @@ def candidate(record,task):
             return None
     ext=record.get("_job") if isinstance(record.get("_job"),dict) else {}
     title=textval(record.get("jobTitle") or record.get("job_title") or record.get("position") or record.get("title") or record.get("text") or record.get("name"),240)
-    body=textval(record.get("jobDescription") or record.get("description") or record.get("descriptionPlain") or record.get("content") or record.get("content_text") or record.get("content_html") or record.get("summary"),12000)
+    if not title or not (ROLE.search(title) or MATCH.search(title)):
+        return None
+    # Read the full bounded imported description (including Lever lists),
+    # rather than discarding it after the preliminary title/body filter.
+    listing = _listing_evidence(record, task, "")
+    body = listing["text"]
     exact_aybi_design = (kind == AYBI_KIND and task.get("source_ids") == [AYBI_SOURCE]
                          and task.get("base_url") == AYBI_FEED and AYBI_DESIGN.search(title))
     if not title or not (exact_aybi_design or MATCH.search(title+" "+body+" "+textval(record.get("tags"),1000))):
         return None
-    if not ROLE.search(title) and not MATCH.search(title):
-        return None
     # A provider hint is never first-party publication or compensation proof.
     company=textval(record.get("companyName") or record.get("company_name") or record.get("company") or record.get("employer") or record.get("hiringOrganization") or ext.get("company"),180)
+    if not company and isinstance(task.get("registered_employer_hint"),dict):
+        company=textval(task["registered_employer_hint"].get("name"),180)
     url=next((v for key in ("detail_url","absolute_url","hostedUrl","jobUrl","url","link","redirect_url","guid") if (v:=linkval(record.get(key),task["base_url"] if key=="link" else None))),None)
     apply=linkval(record.get("applicationLink") or record.get("apply_url") or record.get("applyUrl") or record.get("absolute_url") or record.get("jobUrl"))
     if kind=="workingnomads":
@@ -607,11 +768,12 @@ def candidate(record,task):
     rid=textval(record.get("guid") or record.get("id") or record.get("slug") or url or apply,1000)
     if not rid:
         return None
-    return {"identity":digest([kind,company,rid,title if kind=="html" else None]),"source_ids":task["source_ids"],"provider":kind,
+    listing["provider_record_id"] = rid
+    return {"listing_evidence":listing,"identity":digest([kind,company,rid,title if kind=="html" else None]),"source_ids":task["source_ids"],"provider":kind,
         "title":title,"employer":company,"url":url or apply,"apply_url_hint":apply,
         "provider_date":textval((date_hint(record.get("first_published")) if kind == "greenhouse" else "") or record.get("datePosted") or record.get("date_published") or record.get("pubDate") or record.get("pub_date") or record.get("publication_date") or record.get("posted_at") or record.get("published_at") or record.get("publishedAt") or record.get("created_at") or record.get("date"),80),
-        "location_hint":textval(record.get("jobGeo") or record.get("location") or record.get("locationRestrictions") or record.get("candidate_required_location") or record.get("region") or ext.get("location"),260),
-        "salary_hint":textval(record.get("salary") or record.get("salary_text") or record.get("annualSalaryMin") or record.get("baseSalary") or record.get("compensation") or ext.get("salary"),200),
+        "location_hint":textval(record.get("jobGeo") or record.get("location") or record.get("locations") or record.get("locationRestrictions") or record.get("candidate_required_location") or record.get("region") or ext.get("location"),260),
+        "salary_hint":textval(record.get("salary") or record.get("salary_text") or record.get("salaryRange") or record.get("annualSalaryMin") or record.get("baseSalary") or record.get("compensation") or ext.get("salary"),200),
         "wordpress_in_title":bool(MATCH.search(title)),"shopify_mentioned":bool(re.search(r"\bshopify\b",title+" "+body,re.I)),
         "verification_status":"discovery_only"}
 
@@ -708,8 +870,8 @@ def parse_page(task,url,raw,meta,state):
     elif kind == AYBI_KIND:
         records = parse_public_feed(task, url, raw, meta, state)
         listing = bool(records)
-        complete = True
-        if not listing:
+        complete = task.get("source_ids") == [AYBI_SOURCE]
+        if not listing and complete:
             no_hiring = {"source_id":AYBI_SOURCE,"scope":"public_employer_feed_only",
                          "proves_complete_listing":True,"evidence_kind":"validated_empty_xml_offers"}
     elif kind=="personio":
@@ -744,8 +906,82 @@ def parse_page(task,url,raw,meta,state):
             row={}
             for ch in node:
                 name=ch.tag.rsplit("}",1)[-1]
-                row[name]=ch.attrib.get("href") or "".join(ch.itertext())[:12000]
+                value=ch.attrib.get("href") or "".join(ch.itertext())
+                body_field=name in {"description","summary","encoded","content","content_text","content_html"}
+                cap=LISTING_INPUT_CHARS if body_field else 12000
+                if body_field and len(value)>cap:
+                    row["_description_truncated"]=True
+                row[name]=value[:cap]
+            if task["base_url"] in {"https://wpmudev.com/careers/feed/",
+                                    "https://authenticjobs.com/job-feed.xml"}:
+                employer_feed = task["base_url"] == "https://wpmudev.com/careers/feed/"
+                expected_source, channel, host, pattern = (
+                    ("company-wpmu-dev", "Jobs – WPMU DEV – Your All-in-One WordPress Platform",
+                     "wpmudev.com", r"/career/[a-z0-9-]+/?") if employer_feed else
+                    ("authentic-jobs", "Authentic Jobs", "authenticjobs.com",
+                     r"/job/[1-9][0-9]*/[a-z0-9-]+/?"))
+                link = linkval(row.get("link"))
+                if (task.get("source_ids") != [expected_source]
+                        or url != task["base_url"] or root.findtext("channel/title") != channel
+                        or not link or safe_url(link).hostname != host
+                        or safe_url(link).query or not re.fullmatch(pattern, safe_url(link).path)):
+                    raise ValueError("exact_published_rss_identity")
+                if employer_feed:
+                    row["company"] = "WPMU DEV"
+            if task["base_url"] in {"https://careers.team.blue/jobs.rss","https://careers.vaimo.com/jobs.rss"}:
+                # Group feed identifies the actual subsidiary, not the group.
+                # Vaimo's feed contains same-host role links and no company_name.
+                if task["base_url"]=="https://careers.vaimo.com/jobs.rss":
+                    if root.findtext("channel/title")!="Vaimo":
+                        raise ValueError("vaimo_feed_identity")
+                    link=linkval(row.get("link"))
+                    if not link or safe_url(link).hostname!="careers.vaimo.com" or not re.fullmatch(
+                            r"/jobs/[1-9][0-9]*-[^/]+/?",safe_url(link).path):
+                        raise ValueError("vaimo_role_identity")
+                    row["company"]="Vaimo"
+                elif root.findtext("channel/title")!="team.blue Global":
+                    raise ValueError("teamblue_feed_identity")
             records.append(row)
+    elif kind=="fourdayweek":
+        data=json.loads(raw)
+        params=task.get("params",{})
+        page=state.get("page")
+        if (task.get("source_ids") != [FOURDAY_SOURCE] or task.get("base_url") != FOURDAY_API
+                or task.get("scope") != "keyword_query" or set(params)!={"q","posted_after","limit"}
+                or params["q"] not in TERMS or type(params["posted_after"]) is not int
+                or not 1<=params["posted_after"]<=14 or params["limit"]!=25
+                or url != task_url(task,state) or not isinstance(data,dict)
+                or type(page) is not int or page<1
+                or type(data.get("page")) is not int or data["page"]!=page
+                or type(data.get("limit")) is not int or data["limit"]!=25
+                or type(data.get("total")) is not int or data["total"]<0
+                or type(data.get("has_more")) is not bool or not isinstance(data.get("data"),list)):
+            raise ValueError("fourdayweek_response_scope")
+        records=data["data"]
+        if state.get("cursor") != (None if page == 1 else page):
+            raise ValueError("fourdayweek_cursor")
+        offset=(page-1)*25
+        if (len(records)>25 or (offset+len(records)>data["total"] and records)
+                or data["has_more"]!=(offset+len(records)<data["total"])
+                or (data["has_more"] and len(records)!=25)):
+            raise ValueError("fourdayweek_pagination")
+        seen=set()
+        seen_slugs=set()
+        for row in records:
+            if not isinstance(row,dict):
+                raise ValueError("fourdayweek_record")
+            rid, slug, company = row.get("id"), row.get("slug"), row.get("company")
+            if (not isinstance(rid,str) or not rid or len(rid)>120 or rid in seen
+                    or not isinstance(slug,str) or not re.fullmatch(r"[a-z0-9-]{1,240}",slug)
+                    or slug in seen_slugs or row.get("url")!="https://4dayweek.io/job/"+slug
+                    or not textval(row.get("title"))
+                    or (company is not None and (not isinstance(company,dict)
+                                                or not textval(company.get("name"))))):
+                raise ValueError("fourdayweek_role_identity")
+            seen.add(rid)
+            seen_slugs.add(slug)
+        complete=not data["has_more"]
+        next_cursor=None if complete else page+1
     else:
         data=json.loads(raw)
         if isinstance(data,dict) and (data.get("success") is False or data.get("error")):
@@ -786,6 +1022,15 @@ def parse_page(task,url,raw,meta,state):
                 raise ValueError("missing_expected_records")
             if kind=="jsonfeed" and not str(data.get("version","")).startswith("https://jsonfeed.org/version/"):
                 raise ValueError("jsonfeed_version")
+            if kind=="jsonfeed" and task["base_url"]=="https://trulyremotework.com/feed.json":
+                if task.get("source_ids")!=["trulyremotework"] or url!=task["base_url"]:
+                    raise ValueError("trulyremotework_feed_binding")
+                for row in records:
+                    link=linkval(row.get("url")) if isinstance(row,dict) else None
+                    if (not link or safe_url(link).hostname!="trulyremotework.com"
+                            or safe_url(link).query or not re.fullmatch(
+                                r"/jobs/[a-z0-9-]+/?",safe_url(link).path)):
+                        raise ValueError("trulyremotework_role_identity")
             if kind=="himalayas":
                 complete=not records
                 next_cursor=None if complete else state["page"]+1
@@ -918,6 +1163,9 @@ def parse_page(task,url,raw,meta,state):
     if records and page_key in state["page_keys"]:
         raise StopScan("repeated_page","partial")
     found=[c for r in records if (c:=candidate(r,task)) is not None]
+    page_sha=hashlib.sha256(raw).hexdigest()
+    for item in found:
+        item["listing_evidence"].update(response_url=url,response_sha256=page_sha)
     empty_feed = empty_employer_feed(task,url,meta,state,records,clean_empty_xml=(
         kind=="personio" and not root.attrib and not (root.text or "").strip()))
     return {**({"official_no_hiring_statement":no_hiring} if no_hiring else {}),
@@ -932,7 +1180,7 @@ def task_url(task,state):
     kind=task["kind"]
     params=dict(task["params"])
     cursor=state.get("cursor")
-    if kind in {"himalayas","remoshift","arbeitnow"}:
+    if kind in {"himalayas","remoshift","arbeitnow","fourdayweek"}:
         params["page"]=state["page"]
     elif kind=="jobicy" and cursor:
         params["cursor"]=cursor
@@ -1282,14 +1530,20 @@ def report(plan,state,*,target=7,web_queries=()):
             # Only exact URLs or provider IDs; never merge distinct employer roles.
             key=job_key(c)
             if key in candidates:
-                candidates[key]["source_ids"]=sorted(set(candidates[key]["source_ids"]+c["source_ids"]))
+                prior=candidates[key]
+                ids=sorted(set(prior["source_ids"]+c["source_ids"]))
+                # The earlier board copy must not hide a subsequently imported
+                # employer/ATS record. Do not blend facts from different copies.
+                if _listing_preference(c)<_listing_preference(prior):
+                    candidates[key]=copy.deepcopy(c)
+                candidates[key]["source_ids"]=ids
             else:
                 candidates[key]=copy.deepcopy(c)
     # Direct HTTP coverage is represented in sources/tasks, not browser visits.
     # Retain the legacy parameter for callers; it cannot authenticate evidence.
     excluded=set(plan.get("provider_exclusions",[]))
     recovery = ({"controller_recovery_counts": annotate_recovery(plan, state, sources)}
-                if "provider_exclusions" in plan else {})
+                if "provider_exclusions" in plan and plan.get("source_strategy") != "api_ats_feed_first" else {})
     return {**recovery, "schema_version":"2.1","run_id":state["run_id"],"started_at":state["started_at"],"finished_at":now(),
         "registry_snapshot_sha256":plan["registry_snapshot_sha256"],"config_snapshot_sha256":plan["config_snapshot_sha256"],
         "active_source_ids":[x["source_id"] for x in sources],"sources":sources,"coverage_claim":"partial",
@@ -1312,27 +1566,17 @@ def main(argv=None):
     import argparse
     from urllib.parse import quote
     from .registry_filter import (
-        _service_account_token, _request_json, active_source_rows_from_values,
+        _service_account_token, _request_json,
         RegistrySourceError,
     )
-    parser=argparse.ArgumentParser(description="On-demand read-only registered-source discovery")
+    parser=argparse.ArgumentParser(description="On-demand read-only API/ATS/feed discovery")
     parser.add_argument("--spreadsheet-id",required=True)
     parser.add_argument("--out-dir",type=Path,required=True)
     parser.add_argument("--batch-size",type=int,default=32)
     parser.add_argument("--batches",type=int,default=None)
     parser.add_argument("--page-cap",type=int,default=6)
     parser.add_argument("--target",type=int,default=None)
-    parser.add_argument("--resume-partial",action="store_true")
     parser.add_argument("--retry-transient",action="store_true")
-    parser.add_argument("--provider-chain",action="store_true",
-                        help="Use the on-demand fallback chain; local CLI cannot call ChatGPT tools")
-    parser.add_argument("--allow-free-google",action="store_true",
-                        help=argparse.SUPPRESS)  # Legacy option, deliberately inert.
-    parser.add_argument("--public-query",action="append",default=[],
-                        help="Current public search query; never include private candidate data")
-    parser.add_argument("--searxng-port",type=int,help=argparse.SUPPRESS)
-    parser.add_argument("--searxng-engine",action="append",default=[],help=argparse.SUPPRESS)
-    parser.add_argument("--historical-report",type=Path,action="append",default=[])
     args=parser.parse_args(argv)
     if args.batches is not None and not 1<=args.batches<=20:
         parser.error("Invalid explicit batch budget")
@@ -1346,7 +1590,6 @@ def main(argv=None):
     def values(name):
         obj=_request_json(base+"/values/"+quote(name,safe="!"),token)
         return obj.get("values",[])
-    rows=active_source_rows_from_values(values("Bronnen!A1:O2000"))
     config_rows=values("Config!A1:D2000")
     if not config_rows or config_rows[0][:2]!=["key","value"]:
         raise RegistrySourceError("Invalid current Config schema")
@@ -1362,63 +1605,32 @@ def main(argv=None):
             if len(row)<2 or row[0] in policy:
                 raise RegistrySourceError("Invalid current Config entry")
             policy[row[0]]=row[1]
-    if not required.issubset(policy) or policy["vacancy_search_stop_when_target_verified"]!="FALSE" or policy["vacancy_search_mode"]!="exhaustive_all_active_sources":
-        raise RegistrySourceError("Current exhaustive search Config required")
+    if not required.issubset(policy) or policy["vacancy_search_stop_when_target_verified"]!="FALSE" or policy["vacancy_search_mode"] not in {"exhaustive_all_active_sources","api_ats_feed_first"}:
+        raise RegistrySourceError("Current data-first search Config required")
     from vacature_engine.current_search_policy import current_scope
     try:
         current = current_scope(policy)
-        if current:
-            target = int(policy["vacancy_external_browser_fallback_min_verified"])
-            if (not 5 <= target <= 50 or int(policy["max_output_roles"]) < target
-                    or float(policy["min_monthly_salary_eur"]) < 3000
-                    or not 1 <= int(policy["max_posting_age_days"]) <= 14
-                    or args.target not in (None, target)):
-                raise ValueError("Current hard policy cannot be weakened")
-            args.target = target
     except (KeyError, TypeError, ValueError) as exc:
         raise RegistrySourceError("Current high-income Config is incomplete or inconsistent") from exc
-    if args.target is None:
-        args.target = 7
-    if args.batches is None:
-        args.batches = 20 if (current or args.provider_chain) else 1
-    if current and (args.provider_chain or args.public_query or args.historical_report):
-        parser.error("Current policy runs registered sources first; use current_discovery for the later external phase")
-    excluded=["exa","chatgpt_web_browser","google","searxng"]
-    if args.provider_chain and not args.public_query:
-        parser.error("Supply public queries for the on-demand discovery chain")
-    policy.update({"requested_language":"en","excluded_providers":excluded,"target_count":args.target})
-    if args.provider_chain:
-        policy["provider_chain"]=True
+    if not current:
+        parser.error("Legacy live discovery retired; use the current data-first policy")
+    from .current_discovery import data_first_plan, registered_scan
     manifest=Path(__file__).resolve().parents[2]/"source-specs.deploy.json"
     specs=json.loads(manifest.read_text(encoding="utf-8"))
-    if current:
-        from .current_discovery import registered_plan, registered_scan
-        plan=registered_plan(rows,specs,policy)
-        rep=registered_scan(plan,args.out_dir,target=args.target,batches=args.batches,
-                            batch_size=args.batch_size,page_cap=args.page_cap,
-                            retry_transient=args.retry_transient)
-        print(json.dumps({"source_counts":rep["source_counts"],"task_counts":rep["task_counts"],
-                          "candidate_count":len(rep["candidate_discovery"])}))
-        return 2  # No verified shortlist can be inferred from discovery.
-    plan=routes_for(rows,specs,policy)
-    args.out_dir.mkdir(parents=True,exist_ok=True)
-    atomic_json(args.out_dir/"route-plan.json",plan)
-    if args.provider_chain:
-        from .provider_chain import advance
-        state=advance(plan,args.out_dir,args.public_query,excluded=excluded,wait_external=False,
-                      historical_reports=args.historical_report,direct_batches=args.batches,
-                      batch_size=args.batch_size,page_cap=args.page_cap,target=args.target)
-        print(json.dumps({"stages":state["stages"],"candidate_count":len(state["candidate_discovery"])}))
-        return 2  # Discovery does not prove the complete verified shortlist.
-    reader=PublicReader()
-    for _ in range(args.batches):
-        state=run_batch(plan,args.out_dir/"checkpoint.json",reader=reader,
-            limit=args.batch_size,page_cap=args.page_cap,resume_partial=args.resume_partial,
-            retry_transient=args.retry_transient)
-        rep=report(plan,state,target=args.target)
-        atomic_json(args.out_dir/"coverage_report.json",rep)
-        print(json.dumps({"source_counts":rep["source_counts"],"task_counts":rep["task_counts"],"candidate_count":len(rep["candidate_discovery"])}))
-    return 0 if rep["coverage_claim"]=="complete" else 2
+    try:
+        plan=data_first_plan(policy,specs)
+        target=plan["current_search_policy"]["target"]
+        if args.target not in (None,target):
+            raise ValueError("Current hard policy cannot be weakened")
+    except (KeyError,TypeError,ValueError) as exc:
+        raise RegistrySourceError("Current data-first policy or catalog invalid") from exc
+    rep=registered_scan(plan,args.out_dir,target=target,batches=args.batches or 20,
+                        batch_size=args.batch_size,page_cap=args.page_cap,
+                        retry_transient=args.retry_transient)
+    print(json.dumps({"source_strategy":rep["source_strategy"],
+                      "source_counts":rep["source_counts"],"task_counts":rep["task_counts"],
+                      "candidate_count":len(rep["candidate_discovery"])}))
+    return 2  # Discovery does not prove a shortlist.
 
 
 if __name__=="__main__":

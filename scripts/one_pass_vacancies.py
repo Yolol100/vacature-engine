@@ -37,7 +37,11 @@ from vacature_ingestion.official_review import (
 )
 from vacature_ingestion.official_page import (
     fetch_official_page_evidence, probe_discovery_official_ats_link,
-    verified_source_account,
+    verified_source_account, verified_direct_page, exact_official_role_page, official_role_facts,
+    official_page_exclusion,
+)
+from vacature_ingestion.role_scope import (
+    _NON_TECH_BUSINESS_TITLE, current_wordpress_review_hint as _current_wordpress_review_hint,
 )
 from vacature_ingestion.requirement_match import compare_requirements, compare_requirement_dimensions
 from vacature_ingestion.final_review import (
@@ -604,16 +608,6 @@ def _previous_index(tables: dict[str, list[dict[str, str]]]) -> tuple[set[str], 
     return keys, weak
 
 
-# A product name (e.g. "WordPress VIP") is not proof of a technical job.
-# Exclude clear sales, recruiting and nontechnical management titles only.
-_NON_TECH_BUSINESS_TITLE = re.compile(
-    r"\b(?:account executive|sales development|business development|"
-    r"director of professional services|customer success manager|"
-    r"marketing manager|talent acquisition|recruiter|"
-    r"finance manager)\b", re.I,
-)
-
-
 # Generic technical titles may need an ATS description to reveal the domain.
 # "Account Manager", "Security Engineer" or "Talent Community" must not match
 # simply because their employer's boilerplate mentions WordPress/n8n.
@@ -639,6 +633,8 @@ def _role_hints(row: dict[str, Any], policy: VacancyPolicy) -> list[str]:
     title = str(row.get("title") or "").casefold()
     if _NON_TECH_BUSINESS_TITLE.search(title):
         return []
+    if policy.high_income_required:
+        return ["wordpress_ecosystem"] if _current_wordpress_review_hint(row) else []
     matched = {name for name, tokens in _ROLE_TERMS.items()
                if name in policy.target_role_families
                and any(term in title for term in tokens)}
@@ -701,6 +697,7 @@ def screen_review_candidates(observations: list[dict[str, Any]],
                              policy: VacancyPolicy, *, today: date,
                              limit: int = 60,
                              count_overflow: bool = False,
+                             page_cache: dict[str, dict[str, Any]] | None = None,
                              ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Suppress prior roles; hard-exclude only explicit mismatches; keep all unknowns unverified."""
     historical_keys, weak = _previous_index(tables)
@@ -827,7 +824,14 @@ def screen_review_candidates(observations: list[dict[str, Any]],
                 and not re.search(r"/(?:jobs?|careers?|vacatur(?:e|es))/", article_path)):
             counted["non_job_page"] += 1
             continue
-        hints = _role_hints(row, policy)
+        direct_page = (page_cache or {}).get(url)
+        if not (policy.high_income_required and verified_direct_page(
+                row, direct_page, source_rows=tables["Bronnen"], today=today)):
+            direct_page = None
+        hints = _role_hints(
+            {**row, "description": direct_page["direct_requirement_text"]} if direct_page else row,
+            policy,
+        )
         if not hints:
             counted["off_target"] += 1
             continue
@@ -841,7 +845,16 @@ def screen_review_candidates(observations: list[dict[str, Any]],
             row, candidate=preliminary, active_ids=active_ids,
             evidence=tables["CandidateEvidence"], policy=policy, today=today,
         )
-        if (verified_signals["official_role"] == "confirmed_current_public_ats"
+        if direct_page:
+            info = official_role_facts(direct_page)
+            verified_signals.update(
+                official_role="confirmed_current_public_direct",
+                role_open="present_on_linked_employer_page",
+                remote="confirmed" if info.get("remote_signal") is True else "unknown",
+                netherlands=geography_signal(", ".join(info.get("applicant_locations") or [])),
+            )
+        if (verified_signals["official_role"] in {"confirmed_current_public_ats",
+                                                "confirmed_current_public_direct"}
                 and (verified_signals["netherlands"] == "restricted"
                      or verified_signals["remote"] == "not_remote"
                      or verified_signals["original_publication"] == "too_old")):
@@ -855,8 +868,8 @@ def screen_review_candidates(observations: list[dict[str, Any]],
         # Only verified ATS-provider records can be compared with private,
         # active CandidateEvidence. The report contains counts, not claims.
         requirement_review = (
-            compare_requirements(row, tables["CandidateEvidence"])
-            if verified_signals["official_role"] == "confirmed_current_public_ats"
+            compare_requirements(row, tables["CandidateEvidence"], direct_page=direct_page)
+            if verified_signals["official_role"] in {"confirmed_current_public_ats", "confirmed_current_public_direct"}
             else {
                 "status": "requirements_unverified",
                 "explicit_technical_requirements": 0,
@@ -867,8 +880,8 @@ def screen_review_candidates(observations: list[dict[str, Any]],
             }
         )
         requirement_dimensions = (
-            compare_requirement_dimensions(row, tables["CandidateEvidence"])
-            if verified_signals["official_role"] == "confirmed_current_public_ats"
+            compare_requirement_dimensions(row, tables["CandidateEvidence"], direct_page=direct_page)
+            if verified_signals["official_role"] in {"confirmed_current_public_ats", "confirmed_current_public_direct"}
             else {"status": "requirements_unverified", "final_score_authorized": False}
         )
         # Third-party timestamps are discovery hints, NOT employer original
@@ -917,25 +930,8 @@ def screen_review_candidates(observations: list[dict[str, Any]],
 
 def _official_page_exclusion(page: dict[str, Any], policy: VacancyPolicy,
                              today: date) -> str | None:
-    """Only definitive first-party closure/expiry/old-original proof can drop a role."""
-    if page.get("status") == "closed_at_exact_ats_route":
-        return "official_job_route_closed"
-    if page.get("status") != "matching_first_party_jobposting":
-        return None
-    info = page.get("structured")
-    if not isinstance(info, dict):
-        return None
-    if info.get("expired_by_valid_through") is True:
-        return "official_job_expired"
-    posted = info.get("date_posted")
-    if isinstance(posted, str) and info.get("date_posted_valid") is True:
-        try:
-            age = (today - date.fromisoformat(posted)).days
-        except ValueError:
-            return None
-        if age >= 0 and policy.max_posting_age_days > 0 and age > policy.max_posting_age_days:
-            return "official_original_post_too_old"
-    return None
+    return official_page_exclusion(page, today=today,
+                                   max_posting_age_days=policy.max_posting_age_days)
 
 
 def _missing_ranking_evidence(candidate: dict[str, Any],
@@ -980,7 +976,7 @@ def evaluate_observations(observations: list[dict[str, Any]],
         "vacancy_exhaustive_return_all_verified", "FALSE").strip().upper() == "TRUE"
     candidates, counts = screen_review_candidates(
         observations, tables, policy, today=today,
-        limit=review_budget, count_overflow=exhaustive,
+        limit=review_budget, count_overflow=exhaustive, page_cache=page_cache,
     )
     active_ids = {r["source_id"] for r in tables["Bronnen"]
                   if r.get("status", "").casefold() == "active"}
@@ -991,7 +987,10 @@ def evaluate_observations(observations: list[dict[str, Any]],
         {**_scoped_observation_identity(row), "_source_job_id_before_clustering": row.get("source_job_id")}
         for row in observations if isinstance(row, dict)
         and not _is_nonproduction(row, prefixes)
-        and verified_source_account(row, active_ids=active_ids) is not None
+        and (verified_source_account(row, active_ids=active_ids) is not None
+             or (policy.high_income_required and verified_direct_page(
+                 row, page_cache.get(_safe_candidate_url(row.get("canonical_url") or row.get("url"))),
+                 source_rows=tables["Bronnen"], today=today)))
     ]
     # Only active, nonproduction observations may supply an ATS URL to the
     # independent discovery probe. Never give third-party rows ATS authority.
@@ -1042,6 +1041,7 @@ def evaluate_observations(observations: list[dict[str, Any]],
             def fetch_one(item: tuple[str, dict[str, Any]]) -> dict[str, Any]:
                 return fetch_official_page_evidence(
                     item[1], active_ids=active_ids, today=today,
+                    max_posting_age_days=policy.max_posting_age_days,
                 )
             with ThreadPoolExecutor(max_workers=min(3, len(queued))) as pool:
                 for (url, _), page in zip(queued, pool.map(fetch_one, queued)):
@@ -1052,7 +1052,7 @@ def evaluate_observations(observations: list[dict[str, Any]],
         url = candidate["official_role_candidate_url"]
         original = originals.get(url)
         if (original is None or candidate["official_checks"]["official_role"]
-                != "confirmed_current_public_ats"):
+                not in {"confirmed_current_public_ats", "confirmed_current_public_direct"}):
             # A Google/board hit is NOT official evidence. Nevertheless, if it
             # provides an exact approved ATS role/apply link, check that link
             # automatically with bounded first-party GET requests. Report
@@ -1094,6 +1094,7 @@ def evaluate_observations(observations: list[dict[str, Any]],
                 continue
             page_cache[url] = fetch_official_page_evidence(
                 original, active_ids=active_ids, today=today,
+                max_posting_age_days=policy.max_posting_age_days,
             )
         page = page_cache[url]
         candidate["official_page_status"] = page["status"]
@@ -1105,7 +1106,7 @@ def evaluate_observations(observations: list[dict[str, Any]],
             if page.get("apply_http_status") == 200
             and page.get("application_form_detected") is True else None
         )
-        locations = (page.get("structured") or {}).get("applicant_locations")
+        locations = official_role_facts(page).get("applicant_locations")
         first_party_location = (
             ", ".join(locations) if isinstance(locations, list)
             and all(isinstance(x, str) for x in locations) else ""
@@ -1121,6 +1122,11 @@ def evaluate_observations(observations: list[dict[str, Any]],
             candidate["official_structured_date"] = structured.get("date_posted")
             candidate["official_structured_remote"] = structured.get("remote_signal")
             candidate["official_applicant_locations"] = structured.get("applicant_locations")
+        elif exact_official_role_page(page):
+            visible = official_role_facts(page)
+            candidate["official_visible_original_date"] = visible.get("date_posted")
+            candidate["official_visible_remote"] = visible.get("remote_signal")
+            candidate["official_applicant_locations"] = visible.get("applicant_locations")
         reason = _official_page_exclusion(page, policy, today)
         if reason is not None:
             exclusions[reason] += 1
@@ -1132,7 +1138,7 @@ def evaluate_observations(observations: list[dict[str, Any]],
         decision = validate_assessment(
             original, candidate, page, assessments.get(url), config=config,
             evidence=tables["CandidateEvidence"], policy=policy, today=today,
-            missing=missing, active_ids=active_ids,
+            missing=missing, active_ids=active_ids, source_rows=tables["Bronnen"],
         )
         if decision["status"] == "verified":
             verified.append(decision["engine_input"])
@@ -1378,73 +1384,11 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="On-demand read-only free ATS/feeds review; retired search routes disabled")
-    parser.add_argument("--mode", choices=sorted(GOOGLE_MODES), default="check")
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
-    parser.add_argument("--max-free-sources", type=int, default=20)
-    parser.add_argument("--google-queries-per-run", type=int, default=8,
-                        help=argparse.SUPPRESS)
-    parser.add_argument("--discovery-round", default="auto",
-                        help="Nonnegative rotating window number; auto rotates by Amsterdam date")
-    parser.add_argument("--verified-assessments", type=Path,
-                        help="Private vacature-search evidence handoff; never feed-provided JSON")
-    parser.add_argument("--public-discovery-only", action="store_true",
-                        help="Public mode: do not fetch or score private CandidateEvidence")
-    args = parser.parse_args()
-    if args.max_free_sources not in range(1, 21):
-        parser.error("--max-free-sources must be between 1 and 20")
-    if args.google_queries_per_run not in range(1, 21):
-        parser.error("--google-queries-per-run must be between 1 and 20")
-    try:
-        discovery_round = (None if args.discovery_round == "auto"
-                           else int(args.discovery_round))
-    except ValueError:
-        parser.error("--discovery-round must be auto or a nonnegative integer")
-    if discovery_round is not None and discovery_round < 0:
-        parser.error("--discovery-round must be nonnegative")
-    if args.public_discovery_only and args.verified_assessments is not None:
-        parser.error("Public discovery mode cannot accept a private specialist assessment")
-    try:
-        tables = load_register(
-            include_candidate_evidence=not args.public_discovery_only,
-        )
-        assessments = None
-        if args.verified_assessments is not None:
-            if args.verified_assessments.stat().st_size > 2_000_000:
-                raise ValueError("Specialist assessment file exceeds size limit")
-            assessments = json.loads(args.verified_assessments.read_text(encoding="utf-8"))
-        report = run_once(
-            tables, args.root, args.mode, max_free_sources=args.max_free_sources,
-            verified_assessments=assessments, discovery_round=discovery_round,
-            google_queries_per_run=args.google_queries_per_run,
-            private_candidate_evidence_available=not args.public_discovery_only,
-        )
-    except DiscoveryUnavailableError as exc:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(exc.report, ensure_ascii=False, indent=2), encoding="utf-8")
-        print("BLOCKED: discovery sources unavailable or unsafe")
-        return 2
-    except (RegisterPreflightError, ValueError) as exc:
-        # No private data, credentials or Register row contents go into logs.
-        print("BLOCKED:", type(exc).__name__)
-        return 2
-    except Exception:
-        print("BLOCKED: discovery sources unavailable or unsafe")
-        return 2
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    # Keep the full public source ledger in the artifact, not the runner logs.
-    safe_log = {key: value for key, value in report.items()
-                if key not in {"review_candidates", "preflight_counts",
-                               "coverage", "source_attempts"}}
-    coverage = report.get("coverage") or {}
-    safe_log["coverage_summary"] = coverage.get("summary", {})
-    safe_log["coverage_execution_counts"] = coverage.get("execution_counts", {})
-    safe_log["google_planned_query_count"] = coverage.get("google_query_count", 0)
-    safe_log["discovery_round"] = coverage.get("round_index")
-    print(json.dumps(safe_log, ensure_ascii=False, sort_keys=True))
-    return 0
+    """Retired live entrypoint; private ranking helpers remain importable."""
+    parser = argparse.ArgumentParser(description="Legacy live CLI retired; use data-first discovery")
+    parser.parse_known_args()
+    print("BLOCKED: legacy Register-first live CLI retired; use data-first discovery")
+    return 2
 
 
 if __name__ == "__main__":

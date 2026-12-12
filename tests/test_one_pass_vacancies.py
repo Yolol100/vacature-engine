@@ -932,10 +932,12 @@ class OnePassTests(unittest.TestCase):
                     observations=[observation("https://jobs.ashbyhq.com/acme/unique",
                                               title="AI Automation Engineer")])
         with patch("scripts.one_pass_vacancies.google_free_gate") as gate, \
-             patch("scripts.one_pass_vacancies.IngestionRunner", FakeRunner):
+             patch("scripts.one_pass_vacancies.IngestionRunner", FakeRunner), \
+             patch("vacature_ingestion.official_page._fetch_html", return_value=(0, None)) as fetch:
             result = run_once(t, ROOT, "page-1", today=date(2026, 10, 19),
                               max_free_sources=3)
         gate.assert_not_called()
+        fetch.assert_called_once_with("https://jobs.ashbyhq.com/acme/unique")
         self.assertEqual(result["google"], "retired_by_user")
         self.assertGreater(result["fallback_sources_successful"], 0)
         self.assertEqual(result["final_recommendations"], [])
@@ -1012,7 +1014,8 @@ class OnePassTests(unittest.TestCase):
             [sys.executable, str(ROOT / "scripts/one_pass_vacancies.py"), "--help"],
             cwd=ROOT, capture_output=True, text=True, timeout=10, check=False)
         self.assertEqual(result.returncode, 0, result.stderr[-1500:])
-        self.assertIn("--discovery-round", result.stdout)
+        self.assertIn("retired", result.stdout)
+        self.assertNotIn("--discovery-round", result.stdout)
         self.assertNotIn("--google-queries-per-run", result.stdout)
 
     def test_check_never_fetches_vacancies(self):

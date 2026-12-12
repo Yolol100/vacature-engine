@@ -19,13 +19,13 @@ GitHub Trending and external repositories are discovery-only. Reuse patterns onl
 
 ## On-demand vacancy discovery
 
-For new explicitly requested searches, prefer the existing provider chain
-documented in ingestion/docs/PROVIDER-CHAIN.md. The trusted vacancy-search
-controller supplies a current authorized Register read, pinned public queries
-and actual connector outcomes; never fabricate a provider visit, spend paid
-credits or use a wrapper to evade provider refusal. Preserve source/candidate
-evidence and apply official-page and history verification before shortlisting.
-No second worker or scheduled execution is authorized.
+For new explicitly requested searches, use the data-first planner documented
+in ingestion/docs/PROVIDER-CHAIN.md. The trusted controller supplies current
+policy, independently reviewed dynamic public ATS bindings, and real outcomes.
+The old Bronnen inventory is optional research context only after zero verified
+results; never use it as a primary fetch plan. Keep the Register authoritative
+for history, candidate evidence and policy. Never invent visits, bypass refusal,
+spend paid credits, create another worker, or schedule scans.
 
 ## Validation
 Run the repository's existing deterministic, boundary, property/metamorphic and adversarial tests for every affected behavior. Preserve the separation between ingestion state, engine policy and caller-owned application workflows.

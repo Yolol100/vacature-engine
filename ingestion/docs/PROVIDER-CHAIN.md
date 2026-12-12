@@ -1,98 +1,81 @@
-# On-demand provider chain
+# On-demand API / ATS / feed-first discovery
 
-This is the preferred discovery path for an explicitly requested WordPress
-vacancy search. The current Register, Config and the executing vacature-search
-workflow remain authoritative. No new service, paid subscription, schedule,
-Register write, or application submission is needed.
+This replaces the registered-first automatic listing search for new runs.
+No new service, credentials, subscription, scheduler, or application runner.
 
-## One controller, one run
+## One primary plan
 
-1. The trusted ChatGPT controller reads the current authorized Register and
-   policy, uses routes_for with provider_chain=True, pins the public query
-   batch and caller exclusions, then calls provider_chain.advance.
-2. If pending is set, the controller executes that provider's real connector
-   calls within the same task, or records its actual unavailable/blocked/skipped
-   state. Pass response={provider,status,reason,queries,visited_urls,hits}
-   back to advance with the same plan, directory and options. Never fabricate
-   provider responses or treat snippets as verified listings. Exa is used only
-   with existing authorization and free capacity. Do not ask for approval again
-   when an already allowed alternative can proceed.
-3. Order: Exa -> ChatGPT Web Search/browser -> direct registered-source
-   batches -> local historical SQLite FTS5 discovery. Google/SerpApi and SearXNG
-   are retired; their old stage slots are inert compatibility markers with
-   not_reached/retired_by_user. Legacy flags cannot reactivate them. No MSI is
-   required for the controller's online work; a failed route does not prevent
-   other permitted routes. All feasible sources are considered regardless of
-   the result target; no retry against a denied provider or hidden proxy.
-   Local CLI cannot call ChatGPT-native tools and cannot prove online coverage.
-4. The controller verifies exact official employer vacancies and applies
-   current location, date, salary, language and history gates. Discovery is
-   never verification, and cached results are never evidence of current openings.
+Use current_discovery.data_first_plan(config, specs, bindings=None) with the
+existing trusted deploy manifest (ingestion/source-specs.deploy.json).
+The compact source catalog is defined once in current_discovery; the initial
+25 source IDs produce 41 public data tasks (15 hosts, zero HTML listing tasks).
+The catalog contains targeted queries to Himalayas, Jobicy and 4dayweek v2,
+WordPress Jobs, relevant WWR feeds, publisher RSS/JSON feeds, and exact
+Greenhouse, Workable, Personio and Teamtailor/employer API/feed bindings.
+Previously refused, stale broad board routes and unproven HTML lists are not
+automatically activated. A catalog entry is not proof that any vacancy is open.
+Official provider documentation: https://docs.greenhouse.io/job-board.html ;
+https://github.com/lever/postings-api ; https://developers.ashbyhq.com/docs/public-job-posting-api ;
+https://himalayas.app/api ; https://4dayweek.io/developers and /terms.
+Keep attribution, unmodified apply links, public-data-only access, source
+terms and rate limits. Providers do not provide a universal cross-tenant ATS
+search. Do not guess employer accounts, use hidden APIs, or treat index dates
+as original publication dates.
 
-Use a new private output directory for a new run. Checkpoint files are
-atomic and single-writer. A terminal stage is not replayed. If a previously
-pending external stage is resumed without its response, mark it unavailable
-(interrupted, no replay) and advance to the next eligible stage. A late
-response for an already closed stage is rejected.
-A shared transient DNS failure on at least three distinct attempted hosts, with no successful pages or other outcomes, ends the direct route for that run; untouched sources remain not reached and the controller may use permitted online routes. A direct stage with an exact saved checkpoint keeps completed pages and can
-use the remaining reserved batch budget. An ambiguous in-flight request is
-not replayed. First attempts take priority over extra pages or retries.
-An orphaned writer lock requires inspection, never automatic deletion. Do not publish private artifacts.
+Existing current_discovery.registered_scan executes the plan with the same
+PublicReader, pagination, exclusive checkpoint, data normalization, and
+deduplication. The compatibility report field registry_snapshot_sha256 now
+hashes the selected data rows, NOT a live Bronnen read; source_strategy and
+source_authority explicitly distinguish the new plan. Keep original provider
+payload semantics, incomplete cursors and denials. No HTML fallback is added
+when an API fails. Continue private prepare_registered_review against the
+live Config, CV evidence and prior applications. All current original-date,
+NL-remote, high-income, salary, language, ownership, fit and history gates
+remain mandatory. A provisional record never counts toward five verified roles.
 
-## Local CLI
+## Dynamic discovery and optional legacy research
 
-With the existing authorized read-only Register service account configured:
+When needed, the existing external_query_plan and prepare_external_hits
+support the authorized ChatGPT web/browser route. Exact supported ATS role URLs
+yield deduplicated ats_board_hints, never automatic activation. After a
+same-day independent check of an employer-owned page linking to its public
+ATS board, the trusted controller may supply a binding with exactly employer,
+employer_url, board_url, checked_on (Amsterdam date), ownership_evidence.
+The planner derives only documented Greenhouse global, Lever global/EU and
+Ashby public GET routes. It rejects missing evidence fields, stale dates,
+duplicate tenants, generic/private/malformed URLs, raw hit objects and
+unsupported routes. The caller remains responsible for actual ownership and
+terms; a text assertion is not cryptographic proof. EU Greenhouse and other
+unimplemented dynamic adapters remain research-only. Existing NovaCloud
+egress pinning is still mandatory; no new DNS/IP/host authorization follows
+from this plan. No persistent source promotions or Register edits.
 
-```powershell
-python -m vacature_ingestion.source_batch --spreadsheet-id YOUR_REGISTER_ID --out-dir PRIVATE_NEW_RUN --provider-chain --public-query "WordPress developer remote Europe" --public-query "WooCommerce developer remote Netherlands"
-```
+Only after the primary review phase is closed with zero verified roles and
+documented gaps may the controller optionally read legacy Bronnen and pass
+legacy_research_sources to external_query_plan. At most 20 public source
+references are returned as manual_online_research_only, automatic_fetch=false.
+Known primary IDs, retired/held sources, generic ATS entries and marketplaces
+are excluded. Do not replay refusals or treat the reference as access approval.
+Fresh online discovery is allowed at any unmet target; the old source list is
+not required. Official role/form verification is still allowed and necessary;
+no automatic broad HTML collection.
 
-Defaults: 20 direct batches, 32 tasks per batch, 6 pages per task per batch;
-an explicit budget can reduce or bound the run. A transient direct-source
-failure gets only the existing bounded recovery. Marketplace domains excluded
-by the chain are not requested and remain visible in the coverage ledger.
-The CLI exits 2 for partial discovery coverage. It is not an application runner.
+## Runtime and compatibility
 
-Historical SearXNG and SerpApi parser/adapter fixtures are retained for regression and receipt compatibility only; do not execute them for new vacancy searches.
+Offline plan: python -m vacature_ingestion.current_discovery data-plan
+--input PRIVATE.json --out PLAN.json (input: config, optional bindings, today).
+The existing service-account source_batch CLI reads only live Config for its
+new data plan. It accepts the old search-mode string during migration, while
+api_ats_feed_first is the replacement mode. The old direct
+scripts/one_pass_vacancies.py live CLI fails closed; its private history and
+ranking helpers remain importable. Older parser/receipt and explicit technical
+adapter fixtures remain for compatibility, not automatic primary acquisition.
+The active fixed NovaCloud gateway still needs a separately verified and
+authorized candidate deployment. The new test contract uses
+connector-data-first-v1 with run_id, issued_at, config and bindings, no
+sources field. Keep the existing five owner-gated MCP methods, snapshot hash,
+private socket, network pins and bounded next_offset pagination.
+No old live scan, comparison with an old runner, new permissions or
+production change is authorized by this documentation.
 
-RemoteJobs is capped at two pages (at most 100 records) per query, independent
-of the controller batch budget. Each response is capped at its requested
-50-record page size, the first-page total is pinned, and record IDs must remain
-unique across both pages. With page_cap=1, the first page remains resumable
-once so the second permitted page can be fetched; after page two the provider
-cap is terminal. A legacy one-page checkpoint with a pinned total but no saved
-record-ID ledger is re-read once within the selected task's request budget
-and resumed only when its body hash, page key, record count, cursor and total
-exactly match the saved page. A one-request batch may therefore need a separate
-migration batch. Missing totals,
-changed pages, or unverifiable legacy checkpoints are terminalized without
-continuing the query.
-Use --historical-report PRIVATE_PUBLIC_DISCOVERY_REPORT.json to derive an
-in-memory FTS5 index of earlier public observations from active sources only.
-The resolved report paths and content SHA-256 digests are pinned to the run;
-a changed report requires a new run and is rechecked before indexing.
-No extra persistent database is created. See [SQLite FTS5](https://sqlite.org/fts5.html).
-
-## Audit and compatibility
-
-provider-chain.json records completed and pending stages; direct-report.json
-records actual registered-source coverage; coverage_report.json combines them
-and retains the schema 2.1 three-stage compatibility projection. Its full
-provider_chain array records all six stages. Direct-only reports leave
-connector stages not reached; direct-source reads are not browser evidence.
-Historical provider receipts retain result URLs separately from actually visited URLs. Decoded structured credential keys (including
-OAuth, API-key and signed-URL aliases) are rejected before requests. Public-feed
-job links must match one shared registered-provider host contract; historical
-imports recheck that attribution by registered source ID, including serialized
-chain reports, and any provider-supported apply hint. Nested credential keys
-are rejected; generic filter/search and structured job-category or pagination
-links are not source-bound vacancy candidates. The query
-parser is field-bounded and strictly decodes keys, following Python
-[parse_qsl guidance](https://docs.python.org/3/library/urllib.parse.html#urllib.parse.parse_qsl)
-and the [OAuth 2.0 Security BCP](https://www.rfc-editor.org/rfc/rfc9700.html)
-on credentials in URI query parameters. All hits are discovery-only;
-provider/source failures, capped pagination and skipped sources are explicit.
-No claim of full internet coverage, paid provider availability or verified
-vacancy count is made. The existing one_pass_vacancies/deep_search_handoff
-helpers remain available for legacy callers; do not start a second search
-workflow in parallel. Use the existing direct-only mode if rollback is needed.
+Historical evidence: ../../docs/REGISTERED-FIRST-DISCOVERY-OFFLOAD.md .

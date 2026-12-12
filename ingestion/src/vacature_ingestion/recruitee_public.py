@@ -1,13 +1,19 @@
-"""Read-only discovery for one reviewed, employer-owned Recruitee XML feed."""
+"""Read-only discovery for exact reviewed, employer-owned Recruitee XML feeds."""
 
 from datetime import datetime
 from decimal import Decimal
 import re
 from xml.etree import ElementTree as ET
 
+from .normalize import LISTING_INPUT_CHARS
+
 SOURCE = "company-allyourbi"
 CAREERS = "https://allyourbi.recruitee.com/jobs"
 FEED = "https://allyourbi.recruitee.com/api/feeds/offers.xml"
+SHOPWARE_SOURCE = "company-shopware"
+SHOPWARE_CAREERS = "https://careers.shopware.com/en/"
+SHOPWARE_FEED = "https://shopwareag.recruitee.com/api/feeds/offers.xml"
+SHOPWARE_JOB = re.compile(r"https://shopwareag\.recruitee\.com/o/[a-z0-9][a-z0-9-]{0,179}\Z")
 KIND = "recruitee_official_xml"
 MAX_BYTES = 256_000
 JOB_URL = re.compile(r"https://allyourbi\.recruitee\.com/o/[a-z0-9][a-z0-9-]{0,179}\Z")
@@ -45,8 +51,13 @@ def _salary(offer):
 
 
 def parse_public_feed(task, url, raw, meta, state):
-    if (task.get("source_ids") != [SOURCE] or task.get("base_url") != FEED
-            or url != FEED or state.get("page") != 1 or state.get("cursor") is not None):
+    shopware = task.get("source_ids") == [SHOPWARE_SOURCE]
+    endpoint, job_pattern, employer = (
+        (SHOPWARE_FEED, SHOPWARE_JOB, "shopware AG") if shopware
+        else (FEED, JOB_URL, "All Your BI"))
+    if (task.get("source_ids") not in ([SOURCE], [SHOPWARE_SOURCE])
+            or task.get("base_url") != endpoint or url != endpoint
+            or state.get("page") != 1 or state.get("cursor") is not None):
         raise ValueError("recruitee_scope_mismatch")
     media = (meta.get("content_type") or "").split(";", 1)[0].strip().lower()
     if meta.get("status") != 200 or media not in {"text/xml", "application/xml"} or len(raw) > MAX_BYTES:
@@ -67,11 +78,13 @@ def parse_public_feed(task, url, raw, meta, state):
 
         uid, title, href = field("id"), field("title"), field("careers_url")
         if (not re.fullmatch(r"[1-9][0-9]{0,15}", uid) or not title or len(title) > 240
-                or not JOB_URL.fullmatch(href) or uid in ids or href in links):
+                or not job_pattern.fullmatch(href) or uid in ids or href in links
+                or (shopware and (field("company_name") != employer
+                                  or field("slug") != href.rsplit("/", 1)[-1]))):
             raise ValueError("recruitee_job_identity")
         ids.add(uid)
         links.add(href)
-        if INBOX.match(title):
+        if INBOX.match(title) or (shopware and href.endswith("/initiativ-mwd")):
             continue
         geo = field("country_code")
         remote, hybrid, onsite = (field(k) for k in ("remote", "hybrid", "on_site"))
@@ -79,9 +92,14 @@ def parse_public_feed(task, url, raw, meta, state):
             "Hybrid Netherlands" if geo == "NL" and hybrid == "true" else
             "On-site Netherlands" if geo == "NL" and onsite == "true" else geo if re.fullmatch(r"[A-Z]{2}", geo) else ""
         )
+        description, requirements = field("description"), field("requirements")
+        text = description + ("\n\n" + requirements if requirements else "")
         records.append({
-            "id": uid, "title": title, "url": href, "company": "All Your BI",
-            "datePosted": date_hint(field("published_at")), "location": location, "salary": _salary(offer),
-            "description": field("description")[:12000],
+            "id": uid, "title": title, "url": href, "company": employer,
+            "datePosted": date_hint(field("published_at")), "location": location,
+            "salary": _salary(offer), "published_at": field("published_at"),
+            "updated_at": field("updated_at"), "remote": remote, "country": geo,
+            "description": text[:LISTING_INPUT_CHARS],
+            "_description_truncated": len(text) > LISTING_INPUT_CHARS,
         })
     return records

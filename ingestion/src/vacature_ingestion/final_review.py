@@ -21,7 +21,10 @@ from vacature_engine.simple import (
     VacancyPolicy, eligibility,
 )
 from vacature_engine.current_search_policy import assessment_fields
-from .official_page import verified_source_account
+from .official_page import (
+    verified_source_account, verified_direct_page, _DirectEmployerPage,
+    exact_official_role_page, official_role_facts, _visible_direct_role,
+)
 from .requirement_match import has_positive_requirement_claim, valid_library_cv_source
 from .adapters.serpapi_google import _safe_candidate_url
 from .official_review import _ValidatedRankingInput, geography_signal
@@ -52,13 +55,19 @@ def proof_digest(value: Any) -> str:
 def assessment_context(row: dict[str, Any], page: dict[str, Any],
                        config: dict[str, str], evidence: list[dict[str, str]]) -> dict[str, str]:
     """Stable inputs for a private handoff; no claims or evidence IDs exported."""
+    page_fields = {k: page.get(k) for k in _PAGE_FIELDS}
+    if isinstance(page, _DirectEmployerPage):
+        page_fields.update({k: page.get(k) for k in (
+            "direct_binding", "direct_checked_on", "careers_html_sha256",
+            "job_html_sha256", "direct_requirement_text", "direct_visible_facts",
+        )})
     return {
         "policy_sha256": proof_digest(config),
         "candidate_evidence_sha256": proof_digest(sorted(evidence, key=proof_digest)),
         "observation_sha256": proof_digest({k: row.get(k) for k in _ROLE_FIELDS}),
         # Nonces and hidden anti-CSRF tokens may change on every legitimate
         # fetch. Bind semantic page evidence, not unrelated HTML bytes.
-        "official_page_sha256": proof_digest({k: page.get(k) for k in _PAGE_FIELDS}),
+        "official_page_sha256": proof_digest(page_fields),
     }
 
 
@@ -224,12 +233,15 @@ def automated_ranking_blockers(candidate: dict[str, Any], page: dict[str, Any],
     """Non-overridable machine checks plus the specialist-owned proof gates."""
     missing: list[str] = []
     checks = candidate.get("official_checks") or {}
-    if checks.get("official_role") != "confirmed_current_public_ats":
+    direct = (policy.high_income_required and isinstance(page, _DirectEmployerPage)
+              and checks.get("official_role") == "confirmed_current_public_direct")
+    if checks.get("official_role") != "confirmed_current_public_ats" and not direct:
         missing.append("official_employer_and_exact_role")
-    if page.get("status") != "matching_first_party_jobposting":
+    if not exact_official_role_page(page):
         missing.append("matching_visible_first_party_job_page")
-    info = page.get("structured")
-    info = info if isinstance(info, dict) else {}
+    info = official_role_facts(page)
+    if _visible_direct_role(page) and info.get("open_status_conflict") is not False:
+        missing.append("unambiguous_visible_open_remote_role")
     posted = info.get("date_posted")
     try:
         parsed_date = date.fromisoformat(posted) if isinstance(posted, str) else None
@@ -245,13 +257,13 @@ def automated_ranking_blockers(candidate: dict[str, Any], page: dict[str, Any],
         missing.append("unexpired_official_role")
     if checks.get("remote") != "confirmed" or info.get("remote_signal") is not True:
         missing.append("fully_remote_from_first_party")
-    if (page.get("status") == "matching_first_party_jobposting"
+    if (exact_official_role_page(page)
             and _has_substantial_required_travel(page)):
         missing.append("substantial_required_travel")
-    if (page.get("status") == "matching_first_party_jobposting"
+    if (exact_official_role_page(page)
             and _has_exclusive_non_nl_residency(page)):
         missing.append("exclusive_non_nl_residence_on_official_page")
-    if (page.get("status") == "matching_first_party_jobposting"
+    if (exact_official_role_page(page)
             and _has_explicit_nl_applicant_exclusion(page)):
         missing.append("explicit_nl_applicant_exclusion_on_official_page")
     locations = info.get("applicant_locations")
@@ -348,6 +360,7 @@ def validate_assessment(
     row: dict[str, Any], candidate: dict[str, Any], page: dict[str, Any],
     assessment: Any, *, config: dict[str, str], evidence: list[dict[str, str]],
     policy: VacancyPolicy, today: date, missing: list[str], active_ids: set[str],
+    source_rows=(),
 ) -> dict[str, Any]:
     """Return pending/ineligible/verified; only verified has engine_input.
 
@@ -370,7 +383,13 @@ def validate_assessment(
     if any(assessment.get(k) != v for k, v in context.items()):
         pending.append("assessment_inputs_changed")
         return result
-    if verified_source_account(row, active_ids=active_ids) is None:
+    direct = policy.high_income_required and verified_direct_page(
+        row, page, source_rows=source_rows, today=today,
+    )
+    if isinstance(page, _DirectEmployerPage) and not direct:
+        pending.append("register_approved_direct_employer_identity")
+        return result
+    if not direct and verified_source_account(row, active_ids=active_ids) is None:
         pending.append("register_approved_official_ats_identity")
         return result
 
@@ -382,8 +401,9 @@ def validate_assessment(
             or not _public_url(employer.get("employer_url"))
             or employer.get("official_role_url") != row.get("canonical_url")
             or not _text(employer.get("ownership_evidence"))
-            or urlsplit(employer["employer_url"]).hostname
-            == urlsplit(row["canonical_url"]).hostname):
+            or (direct and employer["employer_url"] != page["direct_binding"]["employer_url"])
+            or (not direct and urlsplit(employer["employer_url"]).hostname
+                == urlsplit(row["canonical_url"]).hostname)):
         pending.append("independent_employer_and_ats_ownership_evidence")
         return result
 
@@ -402,7 +422,15 @@ def validate_assessment(
             pending.append("visible_employer_fact:" + key)
     if any(p.startswith("visible_employer_fact:") for p in pending):
         return result
-    info = page.get("structured") or {}
+    info = official_role_facts(page)
+    if _visible_direct_role(page):
+        for key, quote_key in (("fully_remote", "remote_quote"),
+                               ("netherlands_execution", "nl_quote"),
+                               ("original_publication", "date_quote")):
+            if not info.get(quote_key) or _text(facts[key].get("quote")) != info[quote_key]:
+                pending.append("explicit_visible_role_fact:" + key)
+        if any(p.startswith("explicit_visible_role_fact:") for p in pending):
+            return result
     if (facts["fully_remote"].get("value") is not True
             or facts["netherlands_execution"].get("value") is not True):
         pending.append("employer_remote_and_netherlands_confirmation")
@@ -434,7 +462,7 @@ def validate_assessment(
     requirement_index: dict[str, dict[str, Any]] = {}
     languages_reviewed: set[str] = set()
     negative: list[str] = []
-    public_description = visible + " " + _text(row.get("description"))
+    public_description = visible if direct else visible + " " + _text(row.get("description"))
     for req in requirements:
         if (not isinstance(req, dict) or not isinstance(req.get("id"), str)
                 or not req["id"] or req["id"] in requirement_index
@@ -514,6 +542,20 @@ def validate_assessment(
     # Keep backward-compatible scoring for other workflows unless opted in.
     salary_fields: dict[str, Any] = {}
     if policy.high_income_required:
+        if _visible_direct_role(page):
+            proof = assessment.get("search_policy_evidence")
+            proof = proof if isinstance(proof, dict) else {}
+            pay = proof.get("salary_evidence")
+            pay = pay if isinstance(pay, dict) else {}
+            if (info.get("base_salary_present") is not True
+                    or _text(proof.get("salary_quote")) != info.get("salary_quote")
+                    or _text(proof.get("hiring_market_quote")) != info.get("nl_quote")
+                    or (pay.get("period") == "hour" and (
+                        not info.get("guaranteed_hours_quote")
+                        or _text(proof.get("guaranteed_hours_quote")) != info["guaranteed_hours_quote"]
+                        or pay.get("guaranteed_hours_per_week") != info.get("guaranteed_hours")))):
+                result["missing"] = ["explicit_visible_contract_salary_or_hiring_evidence"]
+                return result
         salary_fields, errors = assessment_fields(
             assessment.get("search_policy_evidence"), visible=visible,
             employer_url=employer["employer_url"], role_url=row["canonical_url"],
