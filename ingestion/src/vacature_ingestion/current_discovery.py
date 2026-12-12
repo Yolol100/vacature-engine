@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 
 from vacature_engine.observations import is_role_specific_vacancy_url, normalize_canonical_url
 from .official_page import extract_ats_page_signals
+from .ats_resolver import resolve_ats_url
 from .provider_chain import _public_url
 from .normalize import LISTING_TEXT_BYTES
 from .requirement_match import compare_imported_requirements
@@ -246,17 +247,33 @@ def _listing_review_needs(candidate, active_ids):
         gaps.append("original_publication_semantics")
     if text_status != "provided_text":
         gaps.append("complete_role_text")
+    else:
+        gaps.append("role_text_completeness_unverified")
     if not candidate.get("employer"):
         gaps.append("employer_identity")
     if not candidate.get("apply_url_hint"):
         gaps.append("exact_application_link")
+    direct_hint = None
+    if ev and ev.get("scope") in {"tenant_listing", "tenant_language_listing", "bounded_employer_feed"}:
+        direct_hint = _role_url(candidate.get("url"))
+    if direct_hint is None:
+        # Only an already present exact ATS role/application link is a hint.
+        # A generic board URL never becomes an official read authorization.
+        for value in (candidate.get("apply_url_hint"), candidate.get("url")):
+            url = _role_url(value)
+            if url and resolve_ats_url(url):
+                direct_hint = url
+                break
     return {
         "status": "imported_evidence_review_only",
         "reuse_imported_text": bool(text),
         "text_status": text_status,
         "fields": groups,
         "missing_or_unresolved_in_import": list(dict.fromkeys(gaps)),
-        "detail_read": "verify_exact_current_official_role_once",
+        "official_role_url_hint": direct_hint,
+        "detail_read": ("verify_exact_current_official_role_once" if direct_hint else
+                        "resolve_exact_official_employer_role_first"),
+        "automatic_fetch": False,
         "still_requires_official_verification": [
             "contracting_employer_and_open_role", "original_publication_date",
             "fully_remote_and_netherlands_contract", "guaranteed_actual_salary_and_hours",
@@ -397,7 +414,8 @@ def registered_scan(plan, directory, *, target=5, batches=20, batch_size=32,
 
 
 def registered_scan_with_review(plan, directory, *, review_candidate,
-                                prior_role_urls, max_review_candidates=400, **scan_options):
+                                prior_role_urls, max_review_candidates=400,
+                                private_review_context=None, **scan_options):
     """Overlap provisional, read-only specialist review with registered batches.
 
     The trusted caller supplies an independently authorized review function and
@@ -406,12 +424,19 @@ def registered_scan_with_review(plan, directory, *, review_candidate,
     is private, provisional evidence, never a verified shortlist or coverage
     assertion. Review failures are explicit and do not cancel discovery.
     The entire registered phase still runs; the external phase and final
-    verification contract are unchanged.
+    verification contract are unchanged. With private_review_context, wait
+    for the final deduplicated import, map its text once with the private
+    evidence index, then invoke the same callback on the prepared worklist.
+    This avoids early board-only copies triggering redundant review reads.
+    Never send private_review_context to the discovery reader or fixed worker.
     """
     if not callable(review_candidate) or "on_batch" in scan_options:
         raise ValueError("A single trusted review callback is required")
     _bounded_count(max_review_candidates, 1, 10000, "review queue cap")
     prior = _unique_role_keys(prior_role_urls)
+    if private_review_context is not None and (not isinstance(private_review_context, dict)
+            or set(private_review_context) != {"candidate_evidence", "config", "today"}):
+        raise ValueError("Private review context must contain only current evidence, Config and date")
     seen, pending, skipped = set(), [], {"history": 0, "deferred": 0, "non_exact": 0}
     non_exact = set()
     with ThreadPoolExecutor(max_workers=1) as worker:
@@ -437,7 +462,15 @@ def registered_scan_with_review(plan, directory, *, review_candidate,
                 candidate["url"] = url
                 pending.append((url, worker.submit(review_candidate, candidate)))
 
-        report = registered_scan(plan, directory, on_batch=enqueue, **scan_options)
+        if private_review_context is None:
+            report = registered_scan(plan, directory, on_batch=enqueue, **scan_options)
+        else:
+            report = registered_scan(plan, directory, **scan_options)
+            prepared = prepare_registered_review(report, prior_role_urls=prior_role_urls,
+                                                 **private_review_context)
+            skipped["history"] = prepared["counts"]["prior_or_duplicate"]
+            skipped["non_exact"] = prepared["counts"]["invalid_or_unapproved"]
+            enqueue(prepared["queue"])
         outcomes = []
         for url, future in pending:
             try:
