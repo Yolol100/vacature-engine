@@ -403,6 +403,20 @@ def routes_for(rows, specs, policy):
     # Prioritize precise WordPress routes, not a specific employer.
     order = sorted(tasks, key=lambda k: (0 if tasks[k]["kind"] in {"himalayas","jobicy","remoshift","jsonfeed","remotejobs","rss","wpjson"} else 1 if tasks[k]["kind"] in {"ashby","greenhouse","lever","workable","personio",AYBI_KIND} else 2,k))
     if policy.get("provider_chain") is True:
+        for item in tasks.values():
+            # Provider records often omit the employer name. Use only a
+            # single already-active registered tenant binding, never a
+            # guessed slug, generic provider or group name as legal proof.
+            if item["scope"] not in {"tenant_listing", "tenant_language_listing",
+                                      "bounded_employer_feed"}:
+                continue
+            employers = [active[sid] for sid in item["source_ids"]
+                         if active[sid]["source_type"] == "employer_direct"]
+            if len(employers) == 1 and employers[0]["source_name"]:
+                item["registered_employer_hint"] = {
+                    "source_id": employers[0]["source_id"],
+                    "name": employers[0]["source_name"][:180],
+                }
         # First-party bulk records with descriptions before broad feeds,
         # then generic HTML. Do not reduce source coverage or pagination.
         order = sorted(order, key=lambda k: (
@@ -641,7 +655,9 @@ def _listing_evidence(record, task, rid):
                            "provided_text" if text else "missing",
             "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
             "provider_fields": facts, "omitted_fields": omitted,
-            "verification_status": "untrusted_listing_evidence"}
+            "verification_status": "untrusted_listing_evidence",
+            **({"registered_employer_hint": copy.deepcopy(task["registered_employer_hint"])}
+               if "registered_employer_hint" in task else {})}
 
 
 def _listing_preference(candidate):
@@ -680,6 +696,8 @@ def candidate(record,task):
         return None
     # A provider hint is never first-party publication or compensation proof.
     company=textval(record.get("companyName") or record.get("company_name") or record.get("company") or record.get("employer") or record.get("hiringOrganization") or ext.get("company"),180)
+    if not company and isinstance(task.get("registered_employer_hint"),dict):
+        company=textval(task["registered_employer_hint"].get("name"),180)
     url=next((v for key in ("detail_url","absolute_url","hostedUrl","jobUrl","url","link","redirect_url","guid") if (v:=linkval(record.get(key),task["base_url"] if key=="link" else None))),None)
     apply=linkval(record.get("applicationLink") or record.get("apply_url") or record.get("applyUrl") or record.get("absolute_url") or record.get("jobUrl"))
     if kind=="workingnomads":
