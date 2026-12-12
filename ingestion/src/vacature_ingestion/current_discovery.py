@@ -318,7 +318,7 @@ def prepare_registered_review(report, *, prior_role_urls, candidate_evidence, co
     prior = _unique_role_keys(prior_role_urls)
     seen, queue = set(), []
     counts = {"raw_candidates": len(candidates), "prior_or_duplicate": 0,
-              "invalid_or_unapproved": 0, "with_imported_text": 0,
+              "prior_roles": 0, "duplicates": 0, "invalid_or_unapproved": 0, "with_imported_text": 0,
               "without_imported_text": 0, "accepted": 0}
     public_keys = ("identity", "source_ids", "provider", "title", "employer",
                    "url", "apply_url_hint", "provider_date", "location_hint",
@@ -335,6 +335,7 @@ def prepare_registered_review(report, *, prior_role_urls, candidate_evidence, co
         key = _role_key(url)
         if key in prior or key in seen:
             counts["prior_or_duplicate"] += 1
+            counts["prior_roles" if key in prior else "duplicates"] += 1
             continue
         seen.add(key)
         ev = _imported_listing(item, active_ids)
@@ -437,6 +438,13 @@ def registered_scan_with_review(plan, directory, *, review_candidate,
     if private_review_context is not None and (not isinstance(private_review_context, dict)
             or set(private_review_context) != {"candidate_evidence", "config", "today"}):
         raise ValueError("Private review context must contain only current evidence, Config and date")
+    if private_review_context is not None and (
+            not isinstance(private_review_context["config"], dict)
+            or not current_scope(private_review_context["config"])
+            or not isinstance(private_review_context["candidate_evidence"], list)
+            or len(private_review_context["candidate_evidence"]) > 10000
+            or type(private_review_context["today"]) is not date):
+        raise ValueError("Invalid private review context")
     seen, pending, skipped = set(), [], {"history": 0, "deferred": 0, "non_exact": 0}
     non_exact = set()
     with ThreadPoolExecutor(max_workers=1) as worker:
@@ -468,7 +476,8 @@ def registered_scan_with_review(plan, directory, *, review_candidate,
             report = registered_scan(plan, directory, **scan_options)
             prepared = prepare_registered_review(report, prior_role_urls=prior_role_urls,
                                                  **private_review_context)
-            skipped["history"] = prepared["counts"]["prior_or_duplicate"]
+            skipped["history"] = prepared["counts"]["prior_roles"]
+            skipped["duplicate"] = prepared["counts"]["duplicates"]
             skipped["non_exact"] = prepared["counts"]["invalid_or_unapproved"]
             enqueue(prepared["queue"])
         outcomes = []
