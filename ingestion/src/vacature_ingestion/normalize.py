@@ -79,3 +79,85 @@ def weak_fingerprint(row: Mapping[str, Any]) -> str | None:
         return None
     raw = "\x1f".join((employer.casefold(), title.casefold(), location.casefold())).encode("utf-8")
     return "fingerprint:" + sha256(raw).hexdigest()
+
+
+# Private listing handoff: retain useful text, not executable markup.
+# Limits are explicit so a clipped provider response cannot masquerade as full text.
+LISTING_TEXT_BYTES = 48_000
+LISTING_INPUT_CHARS = 192_000
+
+
+def listing_text(value: Any) -> tuple[str, bool]:
+    """Readable, bounded, untrusted listing text; no network or rendering.
+
+    Provider descriptions may be HTML, entity-encoded HTML, plain text or
+    WP REST rendered objects. Preserve paragraph/list boundaries and ignore
+    explicitly hidden/script content. A text result is not proof of completeness.
+    """
+    from html.parser import HTMLParser
+
+    if isinstance(value, dict):
+        value = value.get("rendered")
+    if not isinstance(value, str):
+        return "", False
+    clipped = len(value) > LISTING_INPUT_CHARS
+    value = value[:LISTING_INPUT_CHARS].replace("\x00", " ")
+    # Greenhouse and RSS can encode HTML tags as entities.
+    for _ in range(2):
+        if re.search(r"&(?:amp;)?lt;/?[a-zA-Z]", value):
+            value = html.unescape(value)
+        else:
+            break
+
+    class VisibleText(HTMLParser):
+        blocks = frozenset({"p", "div", "section", "article", "li", "ul", "ol",
+                            "br", "hr", "h1", "h2", "h3", "h4", "h5", "h6",
+                            "tr", "td", "blockquote", "pre", "header", "footer"})
+        voids = frozenset({"area", "base", "br", "col", "embed", "hr", "img",
+                           "input", "link", "meta", "param", "source", "track", "wbr"})
+
+        def __init__(self):
+            super().__init__(convert_charrefs=True)
+            self.parts = []
+            self.stack = []
+            self.hidden = 0
+
+        def handle_starttag(self, tag, attrs):
+            attrs = dict(attrs)
+            style = re.sub(r"\s+", "", str(attrs.get("style") or "").casefold())
+            hidden = (tag in {"script", "style", "template", "noscript", "head", "svg"}
+                      or "hidden" in attrs
+                      or str(attrs.get("aria-hidden") or "").casefold() == "true"
+                      or "display:none" in style or "visibility:hidden" in style)
+            if not self.hidden and not hidden and tag in self.blocks:
+                self.parts.append("\n")
+            if tag not in self.voids:
+                self.stack.append((tag, hidden))
+                self.hidden += int(hidden)
+
+        def handle_endtag(self, tag):
+            for index in range(len(self.stack) - 1, -1, -1):
+                if self.stack[index][0] == tag:
+                    self.hidden -= sum(hidden for _, hidden in self.stack[index:])
+                    del self.stack[index:]
+                    break
+            if not self.hidden and tag in self.blocks:
+                self.parts.append("\n")
+
+        def handle_data(self, data):
+            if not self.hidden:
+                self.parts.append(data)
+
+    if re.search(r"</?[A-Za-z][A-Za-z0-9:-]*(?:\s|/?>)", value):
+        parser = VisibleText()
+        try:
+            parser.feed(value)
+            parser.close()
+        except (ValueError, RecursionError):
+            return "", True
+        value = "".join(parser.parts)
+    lines = [" ".join(line.split()) for line in value.splitlines()]
+    text = "\n".join(line for line in lines if line)
+    data = text.encode("utf-8", errors="replace")
+    clipped = clipped or len(data) > LISTING_TEXT_BYTES
+    return data[:LISTING_TEXT_BYTES].decode("utf-8", errors="ignore"), clipped
