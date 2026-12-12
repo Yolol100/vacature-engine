@@ -153,9 +153,10 @@ not authorize new network routes or external source promotion.
 2. Call `official_page.direct_employer_page(row, source, role_html=...,
    careers_html=..., today=...)` using those private captures, not feed text.
    It requires the exact Register employer name, visible source-to-role link,
-   unique visible matching JobPosting and an embedded exact-role candidate
-   POST form; route overrides, stale sources, query-bearing direct URLs and
-   other unsupported forms fail closed. No form is submitted.
+   unique visible matching JobPosting OR the visible-only evidence route below,
+   and an embedded exact-role candidate POST form; route overrides, stale
+   sources, query-bearing URLs and unsupported forms fail closed. No form is
+   submitted.
 3. Pass the returned in-memory object in the existing `page_cache`, keyed by
    the canonical role URL. Read the full visible role and construct the
    usual specialist assessment with `assessment_context`; for this route
@@ -169,11 +170,35 @@ not authorize new network routes or external source promotion.
    sources cannot use this path. The specialist remains responsible for
    semantic truth, including contract and application-route eligibility.
 
-This initial route covers only explicitly inspected, registered same-host
-pages with matching structured data and a suitable embedded form. Separate
-application pages, cross-host forms, email-only applications and pages without
-unique matching JobPosting stay pending. The CLI does not fetch these pages
-automatically. No new crawler, database, scheduler or scoring model is added.
+### Direct employer pages without JobPosting
+
+The same private capture constructor accepts a visible-only page with one
+exact visible H1, the visible employer name and the registered link to the
+role. It does not ignore conflicting, malformed or incomplete JobPosting
+markup. The result has status `matching_first_party_visible_role` and
+`structured=None`; `direct_visible_facts` stores separately normalized
+text-derived facts and literal evidence clauses. Both are bound to the
+existing assessment digest. No synthetic structured evidence is created.
+
+The deliberately narrow initial EN/NL clause grammar accepts explicit original
+ISO dates (e.g. "Originally posted on 2026-10-19."), fully remote statements,
+express NL work permission and guaranteed actual-contract pay with ISO currency
+(or EUR symbol), amount/lower bound and period. Hourly pay additionally needs
+the explicit guaranteed weekly hours. The specialist assessment must match
+these exact clauses and their normalized values, still verify the complete
+text, current application route, contracting employer, language, hiring
+market, all requirements, salary and source-backed candidate proof. It may
+not infer original dates from update dates, increase the advertised lower
+bound, assume FTE hours, ignore contrary location restrictions or select
+favourable pay from ambiguous clauses. Unrecognized formats, conflicting
+dates/pay, closure and expiry remain blocked or pending. The parser is not a
+general natural-language proof system.
+
+This route covers only explicitly inspected, registered same-host pages
+with sufficiently clear visible evidence and a suitable embedded form.
+Separate application pages, cross-host forms and email-only applications stay
+pending. The CLI does not fetch these pages automatically. No new crawler,
+database, scheduler or scoring model is added.
 An employer's custom career URL may remain unverified even when discovered
 through an ATS feed. Explicit foreign-only location evidence can withhold that
 candidate from NL review, but does not close the vacancy or establish fraud.
