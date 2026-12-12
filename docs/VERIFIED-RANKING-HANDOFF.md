@@ -101,9 +101,9 @@ workstyle-fit references work style or responsibilities. Allowed values remain:
 - `workstyle_fit`: 0, 5, 10, 15.
 
 Recency points, score thresholds, tie breaks and the existing 30-case ranking
-benchmark are unchanged. The new handoff leaves salary unknown until a separate
-source-backed normalization exists; it never invents salary or currency/unit
-conversions. Missing original dates cannot reach the ranker, even when a
+benchmark are unchanged. Salary is unknown until the specialist supplies the current-policy
+source-backed actual-contract normalization; it never invents salary or
+currency/unit conversions. Missing original dates cannot reach the ranker, even when a
 malformed input sets `date_posted_valid=true`.
 
 See `tests/test_verified_ranking_flow.py` for an executable **synthetic**
@@ -142,7 +142,38 @@ Repository tests use synthetic file IDs and contain no private CV text.
 
 ## Current verification limits
 
-Automated positive verification currently uses supported, exact ATS routes.
+Automated ATS verification continues to use supported exact tenant routes.
+For current high-income policy, a private same-session direct-employer capture
+can also enter the existing ranker through `evaluate_observations`. This does
+not authorize new network routes or external source promotion.
+
+1. Independently inspect the exact active `employer_direct` Register source
+   and its linked role, both same-host, HTTPS, successful public GET-200
+   responses. Check exact response URLs, contracting employer and source terms.
+2. Call `official_page.direct_employer_page(row, source, role_html=...,
+   careers_html=..., today=...)` using those private captures, not feed text.
+   It requires the exact Register employer name, visible source-to-role link,
+   unique visible matching JobPosting and an embedded exact-role candidate
+   POST form; route overrides, stale sources, query-bearing direct URLs and
+   other unsupported forms fail closed. No form is submitted.
+3. Pass the returned in-memory object in the existing `page_cache`, keyed by
+   the canonical role URL. Read the full visible role and construct the
+   usual specialist assessment with `assessment_context`; for this route
+   `employer_url` equals the normalized registered source URL. The current
+   role text alone supports requirement quotes; discovery text does not.
+   The page digest additionally binds the source, review date and captures.
+4. The same history suppression, role family, original date, remote/NL,
+   language, mandatory requirements, salary, source-backed candidate evidence
+   and score gates apply. The direct page object is not a portable JSON
+   authorization; plain dicts, embedded feed assessments and unregistered
+   sources cannot use this path. The specialist remains responsible for
+   semantic truth, including contract and application-route eligibility.
+
+This initial route covers only explicitly inspected, registered same-host
+pages with matching structured data and a suitable embedded form. Separate
+application pages, cross-host forms, email-only applications and pages without
+unique matching JobPosting stay pending. The CLI does not fetch these pages
+automatically. No new crawler, database, scheduler or scoring model is added.
 An employer's custom career URL may remain unverified even when discovered
 through an ATS feed. Explicit foreign-only location evidence can withhold that
 candidate from NL review, but does not close the vacancy or establish fraud.
