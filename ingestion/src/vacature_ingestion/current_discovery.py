@@ -14,6 +14,7 @@ import json
 import math
 import re
 from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -89,6 +90,20 @@ def _unique_role_keys(values):
     return keys
 
 
+def _config_integer(config, key):
+    """Read integral Config values without bool coercion or truncation."""
+    value = config.get(key)
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        raise ValueError("Invalid integer Config key: " + key)
+    try:
+        number = int(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("Invalid integer Config key: " + key) from exc
+    if isinstance(value, float) and value != number:
+        raise ValueError("Invalid integer Config key: " + key)
+    return number
+
+
 def registered_plan(rows, specs, config):
     """Trusted controller: call only after a fresh authorized Register read.
 
@@ -97,11 +112,16 @@ def registered_plan(rows, specs, config):
     """
     if not isinstance(config, dict) or not current_scope(config):
         raise ValueError("Current high-income Config required")
-    target = int(config["vacancy_external_browser_fallback_min_verified"])
-    age = int(config["max_posting_age_days"])
-    salary = float(config["min_monthly_salary_eur"])
-    if (not 5 <= target <= 50 or int(config["max_output_roles"]) < target
-            or not 1 <= age <= 14 or not math.isfinite(salary) or salary < 3000
+    target = _config_integer(config, "vacancy_external_browser_fallback_min_verified")
+    age = _config_integer(config, "max_posting_age_days")
+    max_output = _config_integer(config, "max_output_roles")
+    try:
+        exact_salary = Decimal(str(config["min_monthly_salary_eur"]))
+        salary = float(exact_salary)
+    except (KeyError, InvalidOperation, ValueError, OverflowError) as exc:
+        raise ValueError("Invalid minimum salary Config") from exc
+    if (not 5 <= target <= 50 or max_output < target
+            or not 1 <= age <= 14 or not math.isfinite(salary) or exact_salary < 3000
             or config.get("vacancy_search_mode") != "exhaustive_all_active_sources"
             or config.get("vacancy_search_stop_when_target_verified") != "FALSE"
             or config.get("target_role_families") != "wordpress_ecosystem"):
