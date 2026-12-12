@@ -24,7 +24,8 @@ SOURCE = {"source_id": "company-fixtureco", "source_name": "FixtureCo",
 
 
 def direct_fixture(index=1, *, form_action="", listing_url=None, salary=60000,
-                   days=1, extra_text="", source=None):
+                   days=1, extra_text="", source=None, without_schema=False,
+                   replace_text=None, markup_override=None):
     t, row, page, a = strict_fixture()
     source = dict(SOURCE if source is None else source)
     t["Bronnen"].append(source)
@@ -41,8 +42,14 @@ def direct_fixture(index=1, *, form_action="", listing_url=None, salary=60000,
               "applicantLocationRequirements": {"name": "Netherlands"},
               "baseSalary": {"currency": "CAD", "value": {"@type": "QuantitativeValue",
                              "minValue": salary, "maxValue": 80000, "unitText": "YEAR"}}}
-    html = ("<html lang='en'><script type='application/ld+json'>" + json.dumps(schema)
-            + "</script><body><p>" + visible + "</p><p>" + extra_text
+    if replace_text:
+        visible = visible.replace(*replace_text)
+    script = "" if without_schema else (
+        "<script type='application/ld+json'>" + json.dumps(schema) + "</script>")
+    if markup_override is not None:
+        script = markup_override
+    html = ("<html lang='en'>" + script + "<body><h1>" + title
+            + "</h1><p>Employer: FixtureCo.</p><p>" + visible + "</p><p>" + extra_text
             + "</p><form method='post' action='" + form_action
             + "'><input type='email'><input type='file' name='resume'>"
               "<button>Apply</button></form></body></html>")
@@ -143,6 +150,72 @@ class DirectEmployerReviewTests(unittest.TestCase):
         a["requirements"][0].update(outcome="unknown", candidate_evidence=[])
         self.assertEqual(run(t, [row], {row["canonical_url"]: page}, {row["canonical_url"]: a})
                          ["final_recommendations"], [])
+
+    def test_visible_only_positive_uses_same_ranker_and_keeps_schema_absent(self):
+        t, row, page, a = direct_fixture(without_schema=True)
+        self.assertIsNotNone(page)
+        self.assertIsNone(page["structured"])
+        self.assertEqual(page["status"], "matching_first_party_visible_role")
+        self.assertTrue(page["application_form_detected"])
+        self.assertTrue(verified_direct_page(row, page, source_rows=t["Bronnen"], today=TODAY))
+        result = run(t, [row], {row["canonical_url"]: page}, {row["canonical_url"]: a})
+        self.assertEqual(len(result["final_recommendations"]), 1, result["review_candidates"])
+        self.assertEqual(result["final_recommendations"][0]["salary_floor_monthly_eur"], 3250)
+
+    def test_visible_only_incomplete_or_conflicting_evidence_stays_out(self):
+        for kwargs in (
+            {"replace_text": ("Originally posted on 2026-10-19.", "Updated on 2026-10-19.")},
+            {"replace_text": ("Fully remote role.", "Remote-friendly role.")},
+            {"replace_text": ("Work from the Netherlands.", "Work from Europe.")},
+            {"replace_text": ("Guaranteed actual contract base pay CAD 60000 per year.",
+                              "Competitive salary.")},
+            {"replace_text": ("Guaranteed actual contract base pay CAD 60000 per year.",
+                              "Estimated compensation CAD 60000 per year.")},
+            {"extra_text": "Originally posted on 2026-09-01."},
+            {"extra_text": "Salary CAD 20000 per year."},
+            {"extra_text": "Applications are closed."},
+            {"extra_text": "Application deadline: 2026-10-01."},
+            {"extra_text": "Application deadline: next Friday."},
+            {"extra_text": "Hybrid work is required."},
+            {"extra_text": "Candidates must be based in Germany."},
+            {"extra_text": "No applicants from the Netherlands."},
+            {"days": 15},
+            {"days": -1},
+            {"salary": 50000 - 1},
+            {"form_action": "https://other.example.org/submit"},
+            {"replace_text": ("Originally posted on 2026-10-19.",
+                              "<span hidden>Originally posted on 2026-10-19.</span>")},
+        ):
+            with self.subTest(kwargs=kwargs):
+                t, row, page, a = direct_fixture(without_schema=True, **kwargs)
+                self.assertIsNotNone(page)
+                self.assertEqual(run(t, [row], {row["canonical_url"]: page},
+                                     {row["canonical_url"]: a})["final_recommendations"], [])
+
+    def test_visible_fallback_cannot_ignore_invalid_or_other_jobposting(self):
+        for script in (
+            "<script type='application/ld+json'>{broken</script>",
+            "<script type='application/ld+json'>"
+            '{"@type":"JobPosting","title":"Other role","hiringOrganization":{"name":"FixtureCo"}}'
+            "</script>",
+            "<div itemtype='https://schema.org/JobPosting'></div>",
+            "<script type='application/ld+json'>"
+            r'{"@type":"Job\u0050osting","title":"Other role"}'
+            "</script>",
+        ):
+            with self.subTest(script=script):
+                self.assertIsNone(direct_fixture(without_schema=True, markup_override=script)[2])
+
+    def test_visible_contract_amount_cannot_be_increased_by_specialist_input(self):
+        t, row, page, a = direct_fixture(without_schema=True)
+        a["search_policy_evidence"]["salary_evidence"]["lower_bound_amount"] = 80000
+        self.assertEqual(run(t, [row], {row["canonical_url"]: page}, {row["canonical_url"]: a})
+                         ["final_recommendations"], [])
+
+    def test_visible_only_plain_mapping_cannot_rank(self):
+        t, row, page, a = direct_fixture(without_schema=True)
+        self.assertEqual(run(t, [row], {row["canonical_url"]: dict(page)},
+                             {row["canonical_url"]: a})["final_recommendations"], [])
 
     def test_rank_top_five_from_six_distinct_complete_direct_roles(self):
         t, _, _, _ = direct_fixture()
