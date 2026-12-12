@@ -107,7 +107,7 @@ class SourceRecoveryTests(unittest.TestCase):
         self.assertNotIn("public_url", rows[sid]["controller_recovery"])
         _, rows = ledger([row], {sid: ("unavailable", "http_307_no_redirect_or_retry")})
         self.assertEqual(rows[sid]["controller_recovery"]["public_url"],
-                         "https://wpengine.wd1.myworkdayjobs.com/WP_Engine")
+                         "https://wpengine.com/careers")
         _, rows = ledger([dict(row, status="retired"),
                           employer("other", "https://example.org/jobs")], {})
         self.assertNotIn(sid, rows)
@@ -205,6 +205,61 @@ class SourceRecoveryTests(unittest.TestCase):
         _, rows = ledger([provider, eneba], {}, [])
         self.assertEqual(rows["eneba-ashby-careers"]["controller_recovery"]["route"],
                          "exact_source_or_tenant_review_required")
+
+
+    def test_updated_employer_recovery_is_source_bound_not_coverage(self):
+        cases = (
+            ("company-yoast", "https://yoast.com/careers/",
+             "https://yoast.com/careers/", "shared_group_listing_verify_exact_employer",
+             "page_only", "page_has_no_proven_job_listing"),
+            ("company-wp-engine", "https://wpengine.com/careers/",
+             "https://wpengine.com/careers", "official_listing_review_linked_roles",
+             "unavailable", "http_307_no_redirect_or_retry"),
+            ("company-genips", "https://genips.nl/werken-bij",
+             "https://genips.nl/werken-bij", "exact_registered_listing_review",
+             "page_only", "page_has_no_proven_job_listing"),
+        )
+        for sid, registered, target, scope, status, reason in cases:
+            with self.subTest(sid=sid):
+                rep, rows = ledger([employer(sid, registered)], {sid: (status, reason)})
+                source = rows[sid]
+                action = source["controller_recovery"]
+                self.assertEqual(source["status"], "unavailable")
+                self.assertIsNot(source.get("pagination_complete"), True)
+                self.assertEqual(source["listing_outcome"], "listing_unconfirmed")
+                self.assertEqual(action["route"], "chatgpt_browser_review_required")
+                self.assertEqual(action["public_url"], target)
+                self.assertEqual(action["scope"], scope)
+                self.assertEqual(action["state"], "not_run")
+                self.assertEqual(action["coverage_effect"], "none")
+                self.assertEqual(action["network_requests"], 0)
+                self.assertFalse(action["automatic_fetch"])
+                self.assertTrue(action["no_redirect_replay"])
+                self.assertTrue(action["verify_exact_employer"])
+                self.assertTrue(action["verify_original_publication"])
+                self.assertFalse(action["allow_login"])
+                self.assertFalse(action["allow_paid_access"])
+                self.assertEqual(rep["network_pages"], 0)
+                self.assertEqual(rep["verified_count"], 0)
+                self.assertEqual(rep["candidate_discovery"], [])
+                self.assertEqual(rep["coverage_claim"], "partial")
+            for denial, expected in (
+                ("robots_unavailable_or_denied", "provider_refused_do_not_retry"),
+                ("connector_egress_dns_changed", "network_policy_review_required"),
+                ("http_429", "provider_refused_do_not_retry"),
+            ):
+                with self.subTest(sid=sid, denial=denial):
+                    _, rows = ledger([employer(sid, registered)], {sid: ("blocked", denial)})
+                    action = rows[sid]["controller_recovery"]
+                    self.assertEqual(action["route"], expected)
+                    self.assertNotIn("public_url", action)
+            for wrong in (employer(sid, registered + "?view=changed"),
+                          employer(sid, registered, mode="public_web")):
+                with self.subTest(sid=sid, wrong=wrong):
+                    _, rows = ledger([wrong], {sid: (status, reason)})
+                    self.assertNotIn("public_url", rows[sid]["controller_recovery"])
+            _, rows = ledger([employer(sid, registered)], {})
+            self.assertNotIn("public_url", rows[sid]["controller_recovery"])
 
 
 if __name__ == "__main__":
