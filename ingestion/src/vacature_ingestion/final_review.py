@@ -79,6 +79,31 @@ def _public_url(value: Any) -> bool:
     return _safe_candidate_url(value) is not None
 
 
+def _evidence_date(raw_date: Any) -> date:
+    if not isinstance(raw_date, str):
+        raise ValueError("Missing evidence date")
+    raw_date = raw_date.strip()
+    if len(raw_date) == 10:
+        return date.fromisoformat(raw_date)
+    if len(raw_date) > 10 and raw_date[10] in {"T", " "}:
+        return datetime.fromisoformat(raw_date.replace("Z", "+00:00")).date()
+    raise ValueError("Invalid evidence date")
+
+
+def _source_check_current(ref: dict[str, Any], live: dict[str, str], today: date) -> bool:
+    """Reuse an unchanged active user confirmation; mutable sources still need a current check."""
+    checked_on = ref.get("source_checked_on")
+    if checked_on == today.isoformat():
+        return True
+    if (live.get("source_type") != "user_confirmed"
+            or not isinstance(checked_on, str) or len(checked_on) != 10):
+        return False
+    try:
+        return _evidence_date(live.get("verified_at")) <= date.fromisoformat(checked_on) <= today
+    except (ValueError, TypeError):
+        return False
+
+
 def _verified_evidence(rows: list[dict[str, str]], today: date,
                        config: dict[str, str]) -> dict[str, dict[str, str]]:
     index: dict[str, dict[str, str]] = {}
@@ -94,16 +119,7 @@ def _verified_evidence(rows: list[dict[str, str]], today: date,
             duplicate_ids.add(identity)
         seen_ids.add(identity)
         try:
-            raw_date = row.get("verified_at", "")
-            if not isinstance(raw_date, str):
-                continue
-            raw_date = raw_date.strip()
-            if len(raw_date) == 10:
-                verified = date.fromisoformat(raw_date)
-            elif len(raw_date) > 10 and raw_date[10] in {"T", " "}:
-                verified = datetime.fromisoformat(raw_date.replace("Z", "+00:00")).date()
-            else:
-                continue
+            verified = _evidence_date(row.get("verified_at"))
         except (ValueError, TypeError):
             continue
         if (str(row.get("active", "")).casefold() != "true"
@@ -483,10 +499,15 @@ def validate_assessment(
             if (live is None or ref.get("claim_sha256") != proof_digest(live["claim"])
                     or ref.get("source_ref") != live["source_ref"]
                     or ref.get("source_status") != "verified"
-                    or ref.get("source_checked_on") != today.isoformat()):
+                    or not _source_check_current(ref, live, today)):
                 supported = False
         if req["outcome"] != "unknown" and (not supported or not _text(req.get("rationale"))):
-            pending.append("verified_candidate_requirement_evidence")
+            if req["mandatory"]:
+                pending.append("verified_candidate_requirement_evidence")
+            else:
+                # Optional evidence is an upside only. An unsupported assertion
+                # cannot exclude a role or contribute points to a fit anchor.
+                requirement_index[req["id"]] = {**req, "outcome": "unknown"}
         if req["mandatory"]:
             if req["outcome"] == "unknown":
                 pending.append("mandatory_requirement_unknown")
@@ -506,10 +527,16 @@ def validate_assessment(
         ("workstyle_fit", WORKSTYLE_FIT_ANCHORS, {"workstyle", "responsibilities"}),
     ):
         anchor = anchors.get(key) if isinstance(anchors, dict) else None
+        if key == "workstyle_fit" and anchor is None:
+            values[key] = 0.0
+            continue
         if not isinstance(anchor, dict):
             pending.append("verified_anchor:" + key)
             continue
         value, refs = anchor.get("value"), anchor.get("requirement_ids")
+        if key == "workstyle_fit" and type(value) in (int, float) and value == 0 and refs == []:
+            values[key] = 0.0
+            continue
         if (isinstance(value, bool) or not isinstance(value, (int, float))
                 or value not in allowed or not _text(anchor.get("rationale"))
                 or not isinstance(refs, list) or not refs
