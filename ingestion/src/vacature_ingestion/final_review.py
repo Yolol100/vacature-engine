@@ -21,7 +21,7 @@ from vacature_engine.simple import (
     VacancyPolicy, eligibility,
 )
 from vacature_engine.current_search_policy import assessment_fields
-from .official_page import verified_source_account
+from .official_page import verified_source_account, verified_direct_page, _DirectEmployerPage
 from .requirement_match import has_positive_requirement_claim, valid_library_cv_source
 from .adapters.serpapi_google import _safe_candidate_url
 from .official_review import _ValidatedRankingInput, geography_signal
@@ -52,13 +52,19 @@ def proof_digest(value: Any) -> str:
 def assessment_context(row: dict[str, Any], page: dict[str, Any],
                        config: dict[str, str], evidence: list[dict[str, str]]) -> dict[str, str]:
     """Stable inputs for a private handoff; no claims or evidence IDs exported."""
+    page_fields = {k: page.get(k) for k in _PAGE_FIELDS}
+    if isinstance(page, _DirectEmployerPage):
+        page_fields.update({k: page.get(k) for k in (
+            "direct_binding", "direct_checked_on", "careers_html_sha256",
+            "job_html_sha256", "direct_requirement_text",
+        )})
     return {
         "policy_sha256": proof_digest(config),
         "candidate_evidence_sha256": proof_digest(sorted(evidence, key=proof_digest)),
         "observation_sha256": proof_digest({k: row.get(k) for k in _ROLE_FIELDS}),
         # Nonces and hidden anti-CSRF tokens may change on every legitimate
         # fetch. Bind semantic page evidence, not unrelated HTML bytes.
-        "official_page_sha256": proof_digest({k: page.get(k) for k in _PAGE_FIELDS}),
+        "official_page_sha256": proof_digest(page_fields),
     }
 
 
@@ -224,7 +230,9 @@ def automated_ranking_blockers(candidate: dict[str, Any], page: dict[str, Any],
     """Non-overridable machine checks plus the specialist-owned proof gates."""
     missing: list[str] = []
     checks = candidate.get("official_checks") or {}
-    if checks.get("official_role") != "confirmed_current_public_ats":
+    direct = (policy.high_income_required and isinstance(page, _DirectEmployerPage)
+              and checks.get("official_role") == "confirmed_current_public_direct")
+    if checks.get("official_role") != "confirmed_current_public_ats" and not direct:
         missing.append("official_employer_and_exact_role")
     if page.get("status") != "matching_first_party_jobposting":
         missing.append("matching_visible_first_party_job_page")
@@ -348,6 +356,7 @@ def validate_assessment(
     row: dict[str, Any], candidate: dict[str, Any], page: dict[str, Any],
     assessment: Any, *, config: dict[str, str], evidence: list[dict[str, str]],
     policy: VacancyPolicy, today: date, missing: list[str], active_ids: set[str],
+    source_rows=(),
 ) -> dict[str, Any]:
     """Return pending/ineligible/verified; only verified has engine_input.
 
@@ -370,7 +379,13 @@ def validate_assessment(
     if any(assessment.get(k) != v for k, v in context.items()):
         pending.append("assessment_inputs_changed")
         return result
-    if verified_source_account(row, active_ids=active_ids) is None:
+    direct = policy.high_income_required and verified_direct_page(
+        row, page, source_rows=source_rows, today=today,
+    )
+    if isinstance(page, _DirectEmployerPage) and not direct:
+        pending.append("register_approved_direct_employer_identity")
+        return result
+    if not direct and verified_source_account(row, active_ids=active_ids) is None:
         pending.append("register_approved_official_ats_identity")
         return result
 
@@ -382,8 +397,9 @@ def validate_assessment(
             or not _public_url(employer.get("employer_url"))
             or employer.get("official_role_url") != row.get("canonical_url")
             or not _text(employer.get("ownership_evidence"))
-            or urlsplit(employer["employer_url"]).hostname
-            == urlsplit(row["canonical_url"]).hostname):
+            or (direct and employer["employer_url"] != page["direct_binding"]["employer_url"])
+            or (not direct and urlsplit(employer["employer_url"]).hostname
+                == urlsplit(row["canonical_url"]).hostname)):
         pending.append("independent_employer_and_ats_ownership_evidence")
         return result
 
@@ -434,7 +450,7 @@ def validate_assessment(
     requirement_index: dict[str, dict[str, Any]] = {}
     languages_reviewed: set[str] = set()
     negative: list[str] = []
-    public_description = visible + " " + _text(row.get("description"))
+    public_description = visible if direct else visible + " " + _text(row.get("description"))
     for req in requirements:
         if (not isinstance(req, dict) or not isinstance(req.get("id"), str)
                 or not req["id"] or req["id"] in requirement_index
