@@ -243,6 +243,8 @@ def routes_for(rows, specs, policy):
     tasks = {}
     source_tasks = defaultdict(list)
     def add(ids, base, kind, params=None, scope="bounded_discovery"):
+        if policy.get("data_only") is True and kind == "html":
+            return
         try:
             safe_url(base)
         except StopScan:
@@ -1541,7 +1543,7 @@ def report(plan,state,*,target=7,web_queries=()):
     # Retain the legacy parameter for callers; it cannot authenticate evidence.
     excluded=set(plan.get("provider_exclusions",[]))
     recovery = ({"controller_recovery_counts": annotate_recovery(plan, state, sources)}
-                if "provider_exclusions" in plan else {})
+                if "provider_exclusions" in plan and plan.get("source_strategy") != "api_ats_feed_first" else {})
     return {**recovery, "schema_version":"2.1","run_id":state["run_id"],"started_at":state["started_at"],"finished_at":now(),
         "registry_snapshot_sha256":plan["registry_snapshot_sha256"],"config_snapshot_sha256":plan["config_snapshot_sha256"],
         "active_source_ids":[x["source_id"] for x in sources],"sources":sources,"coverage_claim":"partial",
@@ -1564,27 +1566,17 @@ def main(argv=None):
     import argparse
     from urllib.parse import quote
     from .registry_filter import (
-        _service_account_token, _request_json, active_source_rows_from_values,
+        _service_account_token, _request_json,
         RegistrySourceError,
     )
-    parser=argparse.ArgumentParser(description="On-demand read-only registered-source discovery")
+    parser=argparse.ArgumentParser(description="On-demand read-only API/ATS/feed discovery")
     parser.add_argument("--spreadsheet-id",required=True)
     parser.add_argument("--out-dir",type=Path,required=True)
     parser.add_argument("--batch-size",type=int,default=32)
     parser.add_argument("--batches",type=int,default=None)
     parser.add_argument("--page-cap",type=int,default=6)
     parser.add_argument("--target",type=int,default=None)
-    parser.add_argument("--resume-partial",action="store_true")
     parser.add_argument("--retry-transient",action="store_true")
-    parser.add_argument("--provider-chain",action="store_true",
-                        help="Use the on-demand fallback chain; local CLI cannot call ChatGPT tools")
-    parser.add_argument("--allow-free-google",action="store_true",
-                        help=argparse.SUPPRESS)  # Legacy option, deliberately inert.
-    parser.add_argument("--public-query",action="append",default=[],
-                        help="Current public search query; never include private candidate data")
-    parser.add_argument("--searxng-port",type=int,help=argparse.SUPPRESS)
-    parser.add_argument("--searxng-engine",action="append",default=[],help=argparse.SUPPRESS)
-    parser.add_argument("--historical-report",type=Path,action="append",default=[])
     args=parser.parse_args(argv)
     if args.batches is not None and not 1<=args.batches<=20:
         parser.error("Invalid explicit batch budget")
@@ -1598,7 +1590,6 @@ def main(argv=None):
     def values(name):
         obj=_request_json(base+"/values/"+quote(name,safe="!"),token)
         return obj.get("values",[])
-    rows=active_source_rows_from_values(values("Bronnen!A1:O2000"))
     config_rows=values("Config!A1:D2000")
     if not config_rows or config_rows[0][:2]!=["key","value"]:
         raise RegistrySourceError("Invalid current Config schema")
@@ -1614,61 +1605,32 @@ def main(argv=None):
             if len(row)<2 or row[0] in policy:
                 raise RegistrySourceError("Invalid current Config entry")
             policy[row[0]]=row[1]
-    if not required.issubset(policy) or policy["vacancy_search_stop_when_target_verified"]!="FALSE" or policy["vacancy_search_mode"]!="exhaustive_all_active_sources":
-        raise RegistrySourceError("Current exhaustive search Config required")
+    if not required.issubset(policy) or policy["vacancy_search_stop_when_target_verified"]!="FALSE" or policy["vacancy_search_mode"] not in {"exhaustive_all_active_sources","api_ats_feed_first"}:
+        raise RegistrySourceError("Current data-first search Config required")
     from vacature_engine.current_search_policy import current_scope
     try:
         current = current_scope(policy)
     except (KeyError, TypeError, ValueError) as exc:
         raise RegistrySourceError("Current high-income Config is incomplete or inconsistent") from exc
-    if args.batches is None:
-        args.batches = 20 if (current or args.provider_chain) else 1
-    if current and (args.provider_chain or args.public_query or args.historical_report):
-        parser.error("Current policy runs registered sources first; use current_discovery for the later external phase")
-    excluded=["exa","chatgpt_web_browser","google","searxng"]
-    if args.provider_chain and not args.public_query:
-        parser.error("Supply public queries for the on-demand discovery chain")
+    if not current:
+        parser.error("Legacy live discovery retired; use the current data-first policy")
+    from .current_discovery import data_first_plan, registered_scan
     manifest=Path(__file__).resolve().parents[2]/"source-specs.deploy.json"
     specs=json.loads(manifest.read_text(encoding="utf-8"))
-    if current:
-        from .current_discovery import registered_plan, registered_scan
-        try:
-            plan=registered_plan(rows,specs,policy)
-            target=plan["current_search_policy"]["target"]
-            if args.target not in (None, target):
-                raise ValueError("Current hard policy cannot be weakened")
-        except (KeyError, TypeError, ValueError) as exc:
-            raise RegistrySourceError("Current high-income Config is incomplete or inconsistent") from exc
-        rep=registered_scan(plan,args.out_dir,target=target,batches=args.batches,
-                            batch_size=args.batch_size,page_cap=args.page_cap,
-                            retry_transient=args.retry_transient)
-        print(json.dumps({"source_counts":rep["source_counts"],"task_counts":rep["task_counts"],
-                          "candidate_count":len(rep["candidate_discovery"])}))
-        return 2  # No verified shortlist can be inferred from discovery.
-    if args.target is None:
-        args.target = 7
-    policy.update({"requested_language":"en","excluded_providers":excluded,"target_count":args.target})
-    if args.provider_chain:
-        policy["provider_chain"]=True
-    plan=routes_for(rows,specs,policy)
-    args.out_dir.mkdir(parents=True,exist_ok=True)
-    atomic_json(args.out_dir/"route-plan.json",plan)
-    if args.provider_chain:
-        from .provider_chain import advance
-        state=advance(plan,args.out_dir,args.public_query,excluded=excluded,wait_external=False,
-                      historical_reports=args.historical_report,direct_batches=args.batches,
-                      batch_size=args.batch_size,page_cap=args.page_cap,target=args.target)
-        print(json.dumps({"stages":state["stages"],"candidate_count":len(state["candidate_discovery"])}))
-        return 2  # Discovery does not prove the complete verified shortlist.
-    reader=PublicReader()
-    for _ in range(args.batches):
-        state=run_batch(plan,args.out_dir/"checkpoint.json",reader=reader,
-            limit=args.batch_size,page_cap=args.page_cap,resume_partial=args.resume_partial,
-            retry_transient=args.retry_transient)
-        rep=report(plan,state,target=args.target)
-        atomic_json(args.out_dir/"coverage_report.json",rep)
-        print(json.dumps({"source_counts":rep["source_counts"],"task_counts":rep["task_counts"],"candidate_count":len(rep["candidate_discovery"])}))
-    return 0 if rep["coverage_claim"]=="complete" else 2
+    try:
+        plan=data_first_plan(policy,specs)
+        target=plan["current_search_policy"]["target"]
+        if args.target not in (None,target):
+            raise ValueError("Current hard policy cannot be weakened")
+    except (KeyError,TypeError,ValueError) as exc:
+        raise RegistrySourceError("Current data-first policy or catalog invalid") from exc
+    rep=registered_scan(plan,args.out_dir,target=target,batches=args.batches or 20,
+                        batch_size=args.batch_size,page_cap=args.page_cap,
+                        retry_transient=args.retry_transient)
+    print(json.dumps({"source_strategy":rep["source_strategy"],
+                      "source_counts":rep["source_counts"],"task_counts":rep["task_counts"],
+                      "candidate_count":len(rep["candidate_discovery"])}))
+    return 2  # Discovery does not prove a shortlist.
 
 
 if __name__=="__main__":

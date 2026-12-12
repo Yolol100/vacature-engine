@@ -1014,7 +1014,8 @@ class OnePassTests(unittest.TestCase):
             [sys.executable, str(ROOT / "scripts/one_pass_vacancies.py"), "--help"],
             cwd=ROOT, capture_output=True, text=True, timeout=10, check=False)
         self.assertEqual(result.returncode, 0, result.stderr[-1500:])
-        self.assertIn("--discovery-round", result.stdout)
+        self.assertIn("retired", result.stdout)
+        self.assertNotIn("--discovery-round", result.stdout)
         self.assertNotIn("--google-queries-per-run", result.stdout)
 
     def test_check_never_fetches_vacancies(self):

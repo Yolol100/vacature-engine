@@ -32,7 +32,7 @@
     "workable"
   ],
   "policy_ownership": false,
-  "source_activation_authority": "Vacature Register:Bronnen",
+  "source_activation_authority": "Current reviewed data catalog and controller-verified same-day ATS bindings; no primary Bronnen read",
   "source_activation_fail_closed": true,
   "scheduler_included": false,
   "scheduler": "No scheduled or manual GitHub vacancy scans. ChatGPT vacancy-search is the sole user-facing on-demand entrypoint; GitHub Actions only runs offline CI.",
@@ -41,8 +41,8 @@
   "vacancy_snapshot_history": "SQLite job_snapshots keyed by job_id + content_hash",
   "semantic_review_handoff": "Only explicitly initiated ChatGPT vacature-search requests may use public technical observations; specialist verifies official employer/ATS evidence and deduplicates against the live Vacature Register. No background queue.",
   "queue_workers_included": false,
-  "register_sync": "Reads only the current active-source status from the live Vacature Register > Bronnen; no automatic source-health or Runs writes.",
-  "target_runtime_gate": "The active-source Register check is mandatory for live scans; an optional free SerpApi account may be verified without spending search credits.",
+  "register_sync": "Live Config and private history remain authoritative; Bronnen optional research only after zero verified results",
+  "target_runtime_gate": "Current policy, fixed candidate revision and existing egress pins; dynamic binding does not grant network access",
   "release_evidence": "Reproducible source bundle, SPDX SBOM and tests can be produced locally; pull-request CI tests do not constitute a production end-to-end scan.",
-  "source_specs": "deploy.json and google-optional.json are technical adapter targets only, filtered against live Vacature Register Bronnen."
+  "source_specs": "Existing deploy.json supplies adapter definitions; historical optional manifest is not used by current live entrypoints"
 }

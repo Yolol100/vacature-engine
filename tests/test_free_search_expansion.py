@@ -357,40 +357,17 @@ class FreeSearchExpansionTests(unittest.TestCase):
         runner.assert_not_called()
         self.assertEqual(report["source_attempts"], [])
 
-    def test_total_failure_cli_keeps_safe_audit_file_and_blocked_exit(self):
-        from test_one_pass_vacancies import ROOT, current_tables
-
-        runner = Mock()
-        runner.run_source.side_effect = lambda source: SourceRunResult(
-            source_instance=source.instance_id, registry_source_ids=[source.source_id],
-            started_at="2026-10-19T08:00:00+00:00", success=False,
-            fetched=0, normalized=0, failure_category="network_error",
-            failure_message="private error https://private.example/?api_key=secret",
-        )
-        live_tables = current_tables()
-        before = json.dumps(live_tables, sort_keys=True)
-        with tempfile.TemporaryDirectory() as temp:
-            out = Path(temp) / "blocked.json"
-            with patch("sys.argv", ["one_pass_vacancies.py", "--root", str(ROOT),
-                                    "--mode", "page-1", "--out", str(out), "--max-free-sources", "2"]), \
-                 patch("sys.stdout", new_callable=StringIO) as stdout, \
-                 patch("scripts.one_pass_vacancies.load_register", return_value=live_tables), \
-                 patch("scripts.one_pass_vacancies.google_free_gate", return_value="not_configured"), \
-                 patch("scripts.one_pass_vacancies.IngestionRunner", return_value=runner), \
-                 patch("scripts.one_pass_vacancies.evaluate_observations", return_value=pending([])), \
-                 patch("scripts.one_pass_vacancies._request_json") as external:
-                code = main()
-            external.assert_not_called()
-            report = json.loads(out.read_text())
+    def test_retired_legacy_cli_never_reads_register_or_runs_sources(self):
+        with patch("sys.stdout", new_callable=StringIO) as stdout, \
+             patch("scripts.one_pass_vacancies.load_register") as register, \
+             patch("scripts.one_pass_vacancies.IngestionRunner") as runner, \
+             patch("scripts.one_pass_vacancies._request_json") as external:
+            code = main()
         self.assertEqual(code, 2)
-        self.assertEqual(report["status"], "blocked")
-        self.assertEqual(len(report["source_attempts"]), 2)
-        self.assertTrue(all(not attempt["success"] for attempt in report["source_attempts"]))
-        self.assertNotIn("final_recommendations", report)
-        self.assertEqual(json.dumps(live_tables, sort_keys=True), before)
-        for private in ("private", "secret", "https://", "failure_message", "observations", "claim"):
-            self.assertNotIn(private, json.dumps(report["source_attempts"]) + stdout.getvalue())
-        runner.close.assert_called_once()
+        self.assertIn("retired", stdout.getvalue())
+        register.assert_not_called()
+        runner.assert_not_called()
+        external.assert_not_called()
 
     def test_invalid_or_google_plan_fails_before_network(self):
         runner = FakeRunner()

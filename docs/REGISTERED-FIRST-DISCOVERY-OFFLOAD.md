@@ -1,4 +1,6 @@
-# Registered-first discovery offload (current policy)
+# Historical registered-first discovery evidence
+
+**Superseded for new searches by [API/ATS/feed-first discovery](../ingestion/docs/PROVIDER-CHAIN.md).** The sections below record prior implementation and tests, not the current primary execution procedure. No historical route may be automatically reactivated.
 
 ## Execution and privacy boundary
 

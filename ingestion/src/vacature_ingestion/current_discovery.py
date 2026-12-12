@@ -1,4 +1,4 @@
-"""Current registered-first vacancy discovery and private external review queue.
+"""Current data-first vacancy discovery and private external review queue.
 
 This is a project-owned, on-demand helper, not a scheduler or a search provider.
 Only the trusted controller may attest source access, prior application history
@@ -27,10 +27,11 @@ from .normalize import LISTING_TEXT_BYTES
 from .requirement_match import compare_imported_requirements
 from .role_scope import imported_scope_review
 from .final_review import _verified_evidence
+from .registry_filter import required_registry_ids
 from vacature_engine.current_search_policy import current_scope
 from .source_batch import (
     PublicReader, StopScan, atomic_json, digest, job_key, now, report as build_report,
-    routes_for, run_batch, textval,
+    routes_for, run_batch, textval, safe_url, RETIRED_SOURCE_IDS, is_marketplace,
 )
 
 QUERY_ROUNDS = (
@@ -110,8 +111,8 @@ def _config_integer(config, key):
     return number
 
 
-def registered_plan(rows, specs, config):
-    """Trusted controller: call only after a fresh authorized Register read.
+def registered_plan(rows, specs, config, *, _data_only=False):
+    """Historical Register-plan compatibility; new runs use data_first_plan.
 
     This is not an alternate account authorization mechanism. Only public
     source fields and the minimum search config enter the pinned plan.
@@ -128,7 +129,7 @@ def registered_plan(rows, specs, config):
         raise ValueError("Invalid minimum salary Config") from exc
     if (not 5 <= target <= 50 or max_output < target
             or not 1 <= age <= 14 or not math.isfinite(salary) or exact_salary < 3000
-            or config.get("vacancy_search_mode") != "exhaustive_all_active_sources"
+            or config.get("vacancy_search_mode") not in ({"exhaustive_all_active_sources", "api_ats_feed_first"} if _data_only else {"exhaustive_all_active_sources"})
             or config.get("vacancy_search_stop_when_target_verified") != "FALSE"
             or config.get("target_role_families") != "wordpress_ecosystem"):
         raise ValueError("Current hard policy cannot be weakened")
@@ -141,8 +142,137 @@ def registered_plan(rows, specs, config):
     policy = {k: config[k] for k in keys if k in config}
     policy.update(provider_chain=True, target_count=target, requested_language="en",
                   excluded_providers=["exa", "chatgpt_web_browser", "google", "searxng"])
+    if _data_only:
+        policy["data_only"] = True
     plan = routes_for(rows, specs, policy)
     plan["current_search_policy"] = {"target": target, "max_age": age, "salary_floor_eur": salary}
+    plan["plan_sha256"] = digest({k: v for k, v in plan.items() if k != "plan_sha256"})
+    return plan
+
+# The compact, versioned data-source inventory replaces Bronnen as the primary
+# runtime input. The existing deploy manifest remains the adapter definition;
+# it is not an authorization to start every old tenant or generic website.
+_DATA_SOURCE_FIELDS = ("source_id", "source_name", "source_type", "base_url", "access_mode")
+_DATA_SOURCE_ROWS = (
+    ('authentic-jobs', 'Authentic Jobs', 'job_board', 'https://authenticjobs.com/', 'public_web'),
+    ('company-10up', 'Fueled', 'employer_direct', 'https://fueled.com/careers/', 'official_careers'),
+    ('company-acquia', 'Acquia', 'employer_direct', 'https://www.acquia.com/careers/open-positions', 'official_careers'),
+    ('company-awesome-motive', 'Awesome Motive', 'employer_direct', 'https://www.workable.com/api/accounts/awesomemotive?details=true', 'public_api'),
+    ('company-crowd-favorite', 'Crowd Favorite', 'employer_direct', 'https://crowdfavorite.com/about/careers/', 'official_careers'),
+    ('company-elementor', 'Elementor', 'employer_direct', 'https://elementor.careers/wp-json/wp/v2/internal-jobs', 'public_api'),
+    ('company-human-made', 'Human Made', 'employer_direct', 'https://www.workable.com/api/accounts/humanmade?details=true', 'public_api'),
+    ('company-pantheon', 'Pantheon', 'employer_direct', 'https://pantheon.io/about/careers/openings', 'official_careers'),
+    ('company-rocket-net', 'Rocket.net', 'employer_direct', 'https://rocket.net/careers/', 'official_careers'),
+    ('company-servebolt', 'Servebolt', 'employer_direct', 'https://careers.servebolt.com/jobs', 'official_careers'),
+    ('company-syde', 'Syde', 'employer_direct', 'https://syde.com/career/', 'official_careers'),
+    ('company-team-blue', 'team.blue', 'employer_direct', 'https://careers.team.blue/', 'public_rss'),
+    ('company-vaimo', 'Vaimo (digital commerce agency)', 'employer_direct', 'https://careers.vaimo.com/jobs', 'official_careers'),
+    ('company-wordfence', 'Wordfence / Defiant', 'employer_direct', 'https://www.wordfence.com/employment/', 'official_careers'),
+    ('company-wpmu-dev', 'WPMU DEV', 'employer_direct', 'https://wpmudev.com/careers/', 'official_careers'),
+    ('four-day-week', '4dayweek.io', 'job_board', 'https://4dayweek.io/jobs', 'public_web+account_optional'),
+    ('greenhouse', 'Greenhouse public ATS', 'ats', 'https://boards.greenhouse.io/', 'official_ats'),
+    ('himalayas', 'Himalayas', 'job_board', 'https://himalayas.app/jobs', 'public_web'),
+    ('jobicy-api', 'Jobicy Remote Jobs API', 'discovery_api', 'https://jobicy.com/api/jobs', 'public_api+attribution'),
+    ('personio', 'Personio public ATS', 'ats', 'https://www.personio.com/', 'official_ats'),
+    ('teamtailor', 'Teamtailor public ATS', 'ats', 'https://www.teamtailor.com/', 'official_ats'),
+    ('trulyremotework', 'TrulyRemoteWork', 'job_board', 'https://trulyremotework.com/', 'public_web'),
+    ('we-work-remotely', 'We Work Remotely', 'job_board', 'https://weworkremotely.com/', 'public_feed+attribution'),
+    ('wordpress-jobs', 'WordPress Jobs', 'job_board', 'https://jobs.wordpress.net/', 'public_web'),
+    ('workable', 'Workable public ATS', 'ats', 'https://apply.workable.com/', 'public_api'),
+)
+_DATA_ADAPTERS = frozenset({"greenhouse", "lever", "ashby", "workable",
+                            "personio", "wordpressjobs", "weworkremotely", "teamtailor"})
+_WWR_FEEDS = frozenset({"programming", "design", "customer-support", "front-end"})
+_DYNAMIC_PROVIDERS = {
+    "greenhouse": "https://boards.greenhouse.io/",
+    "lever": "https://jobs.lever.co/",
+    "ashby": "https://jobs.ashbyhq.com/",
+}
+
+
+def data_first_plan(config, specs, *, bindings=None, today=None):
+    """Primary current discovery plan, independent of legacy source rows.
+
+    A binding is a same-day, owner/controller-reviewed employer-to-public-ATS
+    link, not a raw search hit or a claim of role eligibility. The caller must
+    have independently verified ownership, current source terms, and access.
+    The fixed runtime's network pin/host policy still governs every GET.
+    No arbitrary endpoints, automatic source registration or HTML fallbacks.
+    """
+    if not isinstance(specs, list):
+        raise ValueError("Trusted deploy adapter definitions required")
+    if today is None:
+        today = datetime.now(ZoneInfo("Europe/Amsterdam")).date()
+    if type(today) is not date:
+        raise ValueError("Current Amsterdam date required")
+    if bindings is None:
+        bindings = []
+    if not isinstance(bindings, list) or len(bindings) > 50:
+        raise ValueError("Bounded reviewed ATS bindings required")
+    rows = {x[0]: dict(zip(_DATA_SOURCE_FIELDS, x), status="active") for x in _DATA_SOURCE_ROWS}
+    selected = [copy.deepcopy(s) for s in specs
+                if isinstance(s, dict) and s.get("adapter") in _DATA_ADAPTERS
+                and required_registry_ids(s) <= rows.keys()
+                and (s.get("adapter") != "weworkremotely" or s.get("account") in _WWR_FEEDS)]
+    def identity(spec):
+        return (spec.get("adapter"), str(spec.get("account", "")).casefold(),
+                spec.get("options", {}).get("api_region", "global"))
+    known = {identity(s) for s in selected}
+    provenance = []
+    for binding in bindings:
+        if (not isinstance(binding, dict)
+                or set(binding) != {"employer", "employer_url", "board_url", "checked_on", "ownership_evidence"}
+                or not all(isinstance(v, str) and v and len(v) <= 2048 for v in binding.values())
+                or binding["checked_on"] != today.isoformat()
+                or len(binding["ownership_evidence"].strip()) < 20):
+            raise ValueError("Same-day independently reviewed ATS ownership binding required")
+        board_url = binding["board_url"]
+        owner_url = binding["employer_url"]
+        try:
+            board = safe_url(board_url)
+            owner = safe_url(owner_url)
+        except StopScan as exc:
+            raise ValueError("Unsafe reviewed binding URL") from exc
+        resolved = resolve_ats_url(board_url)
+        if (not resolved or resolved["provider"] not in _DYNAMIC_PROVIDERS
+                or board_url.rstrip("/") != resolved["careers_url"]
+                or board.query or board.fragment or owner.hostname == board.hostname
+                or resolve_ats_url(owner_url) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", resolved["account"])):
+            raise ValueError("Exact employer-owned public board required")
+        provider, account = resolved["provider"], resolved["account"]
+        if provider == "greenhouse" and ".eu." in board.hostname:
+            # The existing global adapter cannot safely infer an EU API route.
+            raise ValueError("EU Greenhouse bulk route not implemented")
+        region = "eu" if provider == "lever" and board.hostname == "jobs.eu.lever.co" else "global"
+        ident = (provider, account.casefold(), region)
+        if ident in known:
+            raise ValueError("Duplicate existing or discovered ATS tenant")
+        known.add(ident)
+        sid = "data-tenant-" + digest(list(ident))[:24]
+        rows.setdefault(provider, {"source_id": provider, "source_name": provider + " public ATS",
+            "source_type": "ats", "base_url": _DYNAMIC_PROVIDERS[provider],
+            "access_mode": "official_ats", "status": "active"})
+        rows[sid] = {"source_id": sid, "source_name": binding["employer"][:180],
+            "source_type": "employer_direct", "base_url": owner_url,
+            "access_mode": "official_careers", "status": "active"}
+        options = {"registry_source_id": sid}
+        if provider == "lever":
+            options["api_region"] = region
+        selected.append({"source_id": provider, "adapter": provider, "account": account,
+                         "employer": binding["employer"][:180], "options": options})
+        provenance.append({"source_id": sid, "provider": provider, "account": account,
+                           "board_url": board_url, "employer_url": owner_url,
+                           "checked_on": binding["checked_on"],
+                           "ownership_evidence_sha256": digest(binding["ownership_evidence"])})
+    plan = registered_plan(list(rows.values()), selected, config, _data_only=True)
+    if any(t["kind"] == "html" for t in plan["tasks"]):
+        raise ValueError("HTML route escaped data-only policy")
+    if any(not row["task_ids"] for row in plan["sources"]):
+        raise ValueError("Data source has no reviewed machine-readable route")
+    plan["source_strategy"] = "api_ats_feed_first"
+    plan["legacy_register_used_for_primary"] = False
+    plan["source_authority"] = "reviewed_data_catalog_and_current_controller_bindings"
+    plan["discovered_bindings"] = provenance
     plan["plan_sha256"] = digest({k: v for k, v in plan.items() if k != "plan_sha256"})
     return plan
 
@@ -405,6 +535,11 @@ def registered_scan(plan, directory, *, target=5, batches=20, batch_size=32,
                           limit=batch_size, page_cap=page_cap, resume_partial=True,
                           retry_transient=retry_transient)
         result = build_report(plan, state, target=target)
+        if plan.get("source_strategy") == "api_ats_feed_first":
+            result.update(source_strategy=plan["source_strategy"],
+                          source_authority=plan["source_authority"],
+                          legacy_register_used_for_primary=False,
+                          discovered_bindings=copy.deepcopy(plan["discovered_bindings"]))
         result["current_registered_phase"] = {
             "status": "registered_discovery_only",
             "external_after_verified_review": True,
@@ -517,7 +652,8 @@ def registered_scan_with_review(plan, directory, *, review_candidate,
 
 
 def external_query_plan(report, *, reviewed_role_urls, registered_phase_closed,
-                        documented_gaps, today, target=5, max_age=14, round_index=0):
+                        documented_gaps, today, target=5, max_age=14, round_index=0,
+                        legacy_research_sources=None):
     """Create only a provider request after registered review, not search proof.
 
     reviewed_role_urls are the owning specialist's already verified exact roles,
@@ -576,6 +712,35 @@ def external_query_plan(report, *, reviewed_role_urls, registered_phase_closed,
     count = len(_unique_role_keys(reviewed_role_urls))
     required = count < target
     can_search = required and registered_phase_closed and not missing
+    # Legacy source names/URLs are optional research hints ONLY after the
+    # primary data run has ended with zero verified roles. They never become
+    # a scheduled task, an approved endpoint, or a source of verified facts.
+    research = []
+    if legacy_research_sources is not None:
+        if (not isinstance(legacy_research_sources, list)
+                or len(legacy_research_sources) > 2000
+                or report.get("source_strategy") != "api_ats_feed_first"):
+            raise ValueError("Optional legacy research requires a data-first report")
+        if not can_search or count != 0:
+            raise ValueError("Legacy research only after a closed zero-result data-first phase")
+        excluded = set(active) | RETIRED_SOURCE_IDS | {
+            "jobdex-eu", "remote-rocketship", "jobspresso", "remote-com"}
+        seen_urls = set()
+        for row in legacy_research_sources:
+            if not isinstance(row, dict) or row.get("status") != "active":
+                continue
+            sid = row.get("source_id")
+            url = _public_url(row.get("base_url"))
+            name = textval(row.get("source_name"), 180)
+            if (not isinstance(sid, str) or sid in excluded or not url
+                    or not name or url in seen_urls or is_marketplace(url)
+                    or row.get("source_type") == "ats"):
+                continue
+            seen_urls.add(url)
+            research.append({"source_id": sid, "name": name, "reference_url": url,
+                             "use": "manual_online_research_only", "automatic_fetch": False})
+            if len(research) == 20:
+                break
     queries = [
         {"query": term + " job opening fully remote from Netherlands",
          "startPublishedDate": (today - timedelta(days=max_age)).isoformat() + "T00:00:00Z",
@@ -606,6 +771,7 @@ def external_query_plan(report, *, reviewed_role_urls, registered_phase_closed,
         "paid_api_allowed": False,
         "automatic_provider_account_setup": False,
         "exhaustion_claim": False,
+        "legacy_research_hints": research,
     }
 
 
@@ -657,8 +823,20 @@ def prepare_external_hits(hits, *, registered_role_urls, prior_role_urls,
             "source_ids": [], "verification_status": "external_discovery_only",
             "search_provider_date_hint": textval(item.get("publishedDate"), 80),
         })
+    # Exact role hits can suggest a new ATS tenant, without guessing accounts
+    # or trusting any provider-supplied activation data. The specialist still
+    # has to bind the employer's own careers page to the board independently.
+    hints = {}
+    for item in queue:
+        hint = resolve_ats_url(item["url"])
+        if (hint and hint["provider"] in _DYNAMIC_PROVIDERS
+                and not (hint["provider"] == "greenhouse" and ".eu." in urlsplit(hint["careers_url"]).hostname)
+                and not blocked(hint["careers_url"])):
+            hints.setdefault(hint["careers_url"], {**hint, "from_role_url": item["url"],
+                "status": "independent_employer_binding_required", "automatic_fetch": False})
     counts["accepted"] = len(queue)
     return {"schema": "private-external-review-queue.v1", "counts": counts,
+            "ats_board_hints": list(hints.values()),
             "queue": queue, "register_writes": 0, "verified_count": 0}
 
 
@@ -758,7 +936,7 @@ def _load(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Private on-demand external discovery worklist")
-    parser.add_argument("phase", choices=["plan", "prepare", "hydrate", "review"])
+    parser.add_argument("phase", choices=["data-plan", "plan", "prepare", "hydrate", "review"])
     parser.add_argument("--input", type=Path, required=True,
                         help="Trusted controller input JSON in private runtime")
     parser.add_argument("--out", type=Path, required=True)
@@ -766,9 +944,13 @@ def main(argv=None):
     data = _load(args.input)
     if not isinstance(data, dict):
         parser.error("Input must be an object")
-    if args.phase in {"plan", "hydrate", "review"}:
+    if args.phase in {"plan", "hydrate", "review"} or (args.phase == "data-plan" and "today" in data):
         data["today"] = date.fromisoformat(data["today"])
-    action = {"plan": external_query_plan, "prepare": prepare_external_hits,
+    if args.phase == "data-plan":
+        if set(data) - {"config", "bindings", "today"}:
+            parser.error("Only policy and reviewed current bindings are accepted")
+        data["specs"] = _load(Path(__file__).resolve().parents[2] / "source-specs.deploy.json")
+    action = {"data-plan": data_first_plan, "plan": external_query_plan, "prepare": prepare_external_hits,
               "hydrate": hydrate_external, "review": prepare_registered_review}[args.phase]
     # Do not allow untrusted JSON to inject an alternate reader.
     if "reader" in data:
@@ -776,7 +958,8 @@ def main(argv=None):
     result = action(**data)
     atomic_json(args.out, result)
     # Public console carries counts only, never private inputs/URLs/quotes.
-    print(json.dumps({"schema": result["schema"], "status": result.get("status"),
+    print(json.dumps({"schema": result.get("schema", "data-first-plan.v1"), "status": result.get("status"),
+                      "source_count": len(result.get("sources", [])), "task_count": len(result.get("tasks", [])),
                       "queue_count": len(result.get("queue", [])),
                       "query_count": len(result.get("queries", [])),
                       "verified_count": 0}))

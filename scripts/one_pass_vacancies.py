@@ -1384,73 +1384,11 @@ def run_once(tables: dict[str, list[dict[str, str]]], root: Path, mode: str,
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="On-demand read-only free ATS/feeds review; retired search routes disabled")
-    parser.add_argument("--mode", choices=sorted(GOOGLE_MODES), default="check")
-    parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
-    parser.add_argument("--max-free-sources", type=int, default=20)
-    parser.add_argument("--google-queries-per-run", type=int, default=8,
-                        help=argparse.SUPPRESS)
-    parser.add_argument("--discovery-round", default="auto",
-                        help="Nonnegative rotating window number; auto rotates by Amsterdam date")
-    parser.add_argument("--verified-assessments", type=Path,
-                        help="Private vacature-search evidence handoff; never feed-provided JSON")
-    parser.add_argument("--public-discovery-only", action="store_true",
-                        help="Public mode: do not fetch or score private CandidateEvidence")
-    args = parser.parse_args()
-    if args.max_free_sources not in range(1, 21):
-        parser.error("--max-free-sources must be between 1 and 20")
-    if args.google_queries_per_run not in range(1, 21):
-        parser.error("--google-queries-per-run must be between 1 and 20")
-    try:
-        discovery_round = (None if args.discovery_round == "auto"
-                           else int(args.discovery_round))
-    except ValueError:
-        parser.error("--discovery-round must be auto or a nonnegative integer")
-    if discovery_round is not None and discovery_round < 0:
-        parser.error("--discovery-round must be nonnegative")
-    if args.public_discovery_only and args.verified_assessments is not None:
-        parser.error("Public discovery mode cannot accept a private specialist assessment")
-    try:
-        tables = load_register(
-            include_candidate_evidence=not args.public_discovery_only,
-        )
-        assessments = None
-        if args.verified_assessments is not None:
-            if args.verified_assessments.stat().st_size > 2_000_000:
-                raise ValueError("Specialist assessment file exceeds size limit")
-            assessments = json.loads(args.verified_assessments.read_text(encoding="utf-8"))
-        report = run_once(
-            tables, args.root, args.mode, max_free_sources=args.max_free_sources,
-            verified_assessments=assessments, discovery_round=discovery_round,
-            google_queries_per_run=args.google_queries_per_run,
-            private_candidate_evidence_available=not args.public_discovery_only,
-        )
-    except DiscoveryUnavailableError as exc:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(json.dumps(exc.report, ensure_ascii=False, indent=2), encoding="utf-8")
-        print("BLOCKED: discovery sources unavailable or unsafe")
-        return 2
-    except (RegisterPreflightError, ValueError) as exc:
-        # No private data, credentials or Register row contents go into logs.
-        print("BLOCKED:", type(exc).__name__)
-        return 2
-    except Exception:
-        print("BLOCKED: discovery sources unavailable or unsafe")
-        return 2
-    args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    # Keep the full public source ledger in the artifact, not the runner logs.
-    safe_log = {key: value for key, value in report.items()
-                if key not in {"review_candidates", "preflight_counts",
-                               "coverage", "source_attempts"}}
-    coverage = report.get("coverage") or {}
-    safe_log["coverage_summary"] = coverage.get("summary", {})
-    safe_log["coverage_execution_counts"] = coverage.get("execution_counts", {})
-    safe_log["google_planned_query_count"] = coverage.get("google_query_count", 0)
-    safe_log["discovery_round"] = coverage.get("round_index")
-    print(json.dumps(safe_log, ensure_ascii=False, sort_keys=True))
-    return 0
+    """Retired live entrypoint; private ranking helpers remain importable."""
+    parser = argparse.ArgumentParser(description="Legacy live CLI retired; use data-first discovery")
+    parser.parse_known_args()
+    print("BLOCKED: legacy Register-first live CLI retired; use data-first discovery")
+    return 2
 
 
 if __name__ == "__main__":
