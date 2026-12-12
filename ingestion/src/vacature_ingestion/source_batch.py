@@ -46,7 +46,7 @@ from .recruitee_public import (
 RETIRED_SOURCE_IDS = frozenset({"google-jobs", "serpapi", "searxng"})
 TERMS = ("wordpress", "woocommerce", "elementor", "gutenberg", "acf")
 MATCH = re.compile(r"\b(?:word\s?press|woocommerce|elementor|gutenberg|advanced custom fields|acf|wp[- ]developer|wp[- ]engineer)\b", re.I)
-ROLE = re.compile(r"(developer|engineer|designer|specialist|support|architect|programmer|technician|consultant|entwickler|beheerder)", re.I)
+ROLE = re.compile(r"(developer|engineer|designer|specialist|support|architect|programmer|technician|consultant|entwickler|beheerder|\bqa\b|quality assurance|(?:front[- ]?end|frontend|web|technical) (?:team )?lead)", re.I)
 SOURCE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,99}\Z")
 ACCOUNT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}\Z")
 UA = "WebactueelVacatureReview/1.0"
