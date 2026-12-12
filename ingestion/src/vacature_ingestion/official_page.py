@@ -397,6 +397,8 @@ class _DirectMarkup(_Markup):
         self.form_actions = []
         self.form_methods = []
         self.route_override = False
+        self.headings = []
+        self._heading = None
 
     def handle_starttag(self, tag, attrs):
         super().handle_starttag(tag, attrs)
@@ -404,11 +406,24 @@ class _DirectMarkup(_Markup):
         if tag == "base" or "formaction" in info or "form" in info:
             self.route_override = True
         if not self._hidden_depth:
+            if tag == "h1":
+                self._heading = []
             if tag == "a" and info.get("href"):
                 self.links.append(info["href"])
             if tag == "form":
                 self.form_actions.append(info.get("action") or "")
                 self.form_methods.append(str(info.get("method") or "").casefold())
+
+    def handle_data(self, data):
+        super().handle_data(data)
+        if self._heading is not None and not self._hidden_depth:
+            self._heading.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "h1" and self._heading is not None:
+            self.headings.append(" ".join(" ".join(self._heading).split()))
+            self._heading = None
+        super().handle_endtag(tag)
 
 
 def _direct_url(value):
@@ -450,11 +465,146 @@ def _direct_source_binding(row, source):
             "title": row["title"], "employer": row["employer"]}
 
 
+_VISIBLE_ROLE_STATUS = "matching_first_party_visible_role"
+
+
+def _visible_direct_role(page):
+    return (isinstance(page, _DirectEmployerPage)
+            and page.get("status") == _VISIBLE_ROLE_STATUS)
+
+
+def exact_official_role_page(page):
+    return (page.get("status") == "matching_first_party_jobposting"
+            or _visible_direct_role(page))
+
+
+def official_role_facts(page):
+    """Same normalized fact interface, with provenance kept separate."""
+    key = "direct_visible_facts" if _visible_direct_role(page) else "structured"
+    value = page.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def _no_jobposting_markup(html, markup):
+    # Never fall back to prose to evade conflicting/invalid JobPosting data.
+    from html import unescape
+    if re.search(r"\bjobposting\b", unescape(html), re.I):
+        return False
+    for script in markup._scripts:
+        try:
+            data = json.loads(script)
+        except (ValueError, TypeError):
+            return False
+        if "jobposting" in json.dumps(data, ensure_ascii=False).casefold():
+            return False
+    # A capped or incompletely captured JSON-LD block is not proof of absence.
+    return len(markup._scripts) < 12 and not markup._json_active
+
+
+_ORIGINAL_DATE = re.compile(
+    r"(?:originally posted on|original publication date:|"
+    r"oorspronkelijk gepubliceerd op|oorspronkelijke publicatiedatum:)"
+    r"\s+([0-9]{4}-[0-9]{2}-[0-9]{2})[.]?", re.I)
+_CLOSING_DATE = re.compile(
+    r"(?:application deadline:|applications close on|sollicitatiedeadline:|"
+    r"solliciteren tot en met)\s+([0-9]{4}-[0-9]{2}-[0-9]{2})[.]?", re.I)
+_REMOTE_TEXT = re.compile(
+    r"(?:fully remote role|this role is fully remote|100% remote|"
+    r"volledig remote|deze functie is volledig op afstand)[.]?", re.I)
+_NL_TEXT = re.compile(
+    r"(?:work from the Netherlands|applicants may work from the Netherlands|"
+    r"work entirely from the Netherlands|werken vanuit Nederland|"
+    r"je mag volledig vanuit Nederland werken)[.]?", re.I)
+_SALARY_TEXT = re.compile(
+    r"(?:guaranteed actual contract base pay|guaranteed base salary for this contract:|"
+    r"gegarandeerd bruto basissalaris voor dit contract:)\s+"
+    r"(?P<currency>[A-Z]{3}|€)\s*(?P<low>[0-9]{1,9}(?:[.][0-9]{1,2})?)"
+    r"(?:\s*[-–]\s*(?P<high>[0-9]{1,9}(?:[.][0-9]{1,2})?))?"
+    r"\s+per\s+(?P<period>year|month|week|hour|jaar|maand|uur)[.]?", re.I)
+_HOURS_TEXT = re.compile(
+    r"(?:guaranteed hours per week:|gegarandeerde uren per week:)"
+    r"\s+([0-9]{1,3}(?:[.][0-9]{1,2})?)[.]?", re.I)
+_DIRECT_NEGATIVE = re.compile(
+    r"\b(?:hybrid|hybride|on[- ]site|office attendance required|"
+    r"required (?:office|in-person) attendance|must (?:work|attend) (?:in|at|from) (?:the )?office|"
+    r"\d+\s+(?:days|dagen)\s+(?:in (?:the )?office|op kantoor)|"
+    r"vacancy (?:is )?closed|applications (?:are )?closed|no longer accepting applications|"
+    r"vacature gesloten|niet meer solliciteren)\b", re.I)
+_SALARY_CUE = re.compile(
+    r"\b(?:salary|base pay|compensation|remuneration|salaris|basissalaris|loon|"
+    r"fte|ote|bonus|commission|voltijd|full[- ]time equivalent)\b", re.I)
+
+
+def _visible_role_facts(markup, today):
+    """Recognize only explicit, bounded visible clauses; unknown is pending.
+
+    This is not synthesized schema.org metadata. The owning specialist still
+    verifies the complete text and all contextual/contractual conditions.
+    """
+    clauses = []
+    for item in markup._visible:
+        clauses.extend(" ".join(s.split()) for s in re.split(
+            r"(?<=[.!?])\s+|\n+", item) if s.strip())
+    def unique(pattern):
+        hits = {c for c in clauses if pattern.fullmatch(c)}
+        return next(iter(hits)) if len(hits) == 1 else None
+
+    def explicit_date(pattern):
+        quote = unique(pattern)
+        if quote is None:
+            return None, None
+        try:
+            return date.fromisoformat(pattern.fullmatch(quote)[1]).isoformat(), quote
+        except ValueError:
+            return None, None
+
+    posted, posted_quote = explicit_date(_ORIGINAL_DATE)
+    deadline, deadline_quote = explicit_date(_CLOSING_DATE)
+    # An ambiguous or unsupported explicit closing-date claim cannot certify
+    # an open role, even if the embedded form still appears.
+    deadline_unknown = any(re.search(
+        r"\b(?:application deadline|applications close|sollicitatiedeadline|solliciteren tot)\b",
+        c, re.I) for c in clauses) and deadline is None
+    negative = any(_DIRECT_NEGATIVE.search(c) for c in clauses)
+    remote, nl = unique(_REMOTE_TEXT), unique(_NL_TEXT)
+    salary = unique(_SALARY_TEXT)
+    # Reject alternate or conditional pay statements instead of selecting a
+    # favourable number. An absent/unsupported amount remains unknown.
+    if salary and any(c != salary and _SALARY_CUE.search(c) for c in clauses):
+        salary = None
+    info = {
+        "date_posted": posted, "date_posted_valid": posted is not None,
+        "date_quote": posted_quote, "remote_signal": bool(remote) and not negative,
+        "remote_quote": remote, "applicant_locations": ["Netherlands"] if nl else [],
+        "nl_quote": nl, "expired_by_valid_through": (
+            deadline is not None and date.fromisoformat(deadline) < today),
+        "deadline_quote": deadline_quote, "open_status_conflict": negative or deadline_unknown,
+        "base_salary_present": False,
+    }
+    if salary:
+        match = _SALARY_TEXT.fullmatch(salary)
+        low = float(match["low"])
+        high = float(match["high"]) if match["high"] else None
+        if low > 0 and (high is None or high >= low):
+            unit = {"year": "YEAR", "jaar": "YEAR", "month": "MONTH", "maand": "MONTH",
+                    "week": "WEEK", "hour": "HOUR", "uur": "HOUR"}[match["period"].casefold()]
+            hours_quote = unique(_HOURS_TEXT)
+            hours = float(_HOURS_TEXT.fullmatch(hours_quote)[1]) if hours_quote else None
+            info.update(base_salary_present=True,
+                        base_salary_currency="EUR" if match["currency"] == "€" else match["currency"].upper(),
+                        base_salary_unit=unit, base_salary_value=low if high is None else None,
+                        base_salary_min_value=low if high is not None else None,
+                        base_salary_max_value=high, salary_quote=salary,
+                        guaranteed_hours_quote=hours_quote, guaranteed_hours=hours)
+    return info
+
+
 def direct_employer_page(row, source, *, role_html, careers_html, today):
     """Parse trusted private GET-200 captures, never fetch or submit.
 
     Initial scope: active exact same-host employer source, visible listing link,
-    matching JobPosting, embedded candidate form with exact same-role action.
+    matching JobPosting or explicit visible facts, embedded candidate form
+    with exact same-role action.
     Caller must independently verify response URL/status and source ownership.
     Missing proof stays pending; no arbitrary external host or second fetcher.
     """
@@ -473,8 +623,20 @@ def direct_employer_page(row, source, *, role_html, careers_html, today):
     markup.feed(role_html)
     parsed = extract_ats_page_signals(role_html, title=row["title"],
                                       employer=row["employer"], today=today)
+    visible_facts = None
     if parsed["status"] != "matching_first_party_jobposting":
-        return None
+        # Exact visible H1 and employer name supplement the registered link.
+        # Unrelated/malformed/conflicting structured evidence is never ignored.
+        visible = " ".join(" ".join(markup._visible).split())
+        title = " ".join(row["title"].split()).casefold()
+        employer = " ".join(row["employer"].split())
+        if (not _no_jobposting_markup(role_html, markup)
+                or [h.casefold() for h in markup.headings] != [title]
+                or not re.search(r"(?<!\w)" + re.escape(employer) + r"(?!\w)", visible, re.I)):
+            return None
+        parsed = {"status": _VISIBLE_ROLE_STATUS, "page_language": markup.language,
+                  "structured": None}
+        visible_facts = _visible_role_facts(markup, today)
     # Only one visible form, and it must belong to this role. Do not confuse
     # newsletters, other openings, or cross-origin submission targets with it.
     action = (_direct_url(urljoin(row["canonical_url"], markup.form_actions[0]))
@@ -490,6 +652,7 @@ def direct_employer_page(row, source, *, role_html, careers_html, today):
     requirement_text = "\n".join(" ".join(s.split()) for s in markup._visible if s.strip())
     return _DirectEmployerPage(
         **parsed, direct_binding=binding, direct_checked_on=today.isoformat(),
+        direct_visible_facts=visible_facts,
         careers_html_sha256=hashlib.sha256(careers_html.encode("utf-8")).hexdigest(),
         job_html_sha256=hashlib.sha256(role_html.encode("utf-8")).hexdigest(),
         job_http_status=200, apply_http_status=200 if form_ok else None,
@@ -504,7 +667,7 @@ def verified_direct_page(row, page, *, source_rows, today):
     """Only the explicitly constructed page object may use direct admission."""
     if (not isinstance(page, _DirectEmployerPage)
             or page.get("direct_checked_on") != today.isoformat()
-            or page.get("status") != "matching_first_party_jobposting"
+            or not exact_official_role_page(page)
             or page.get("job_http_status") != 200):
         return False
     matches = [s for s in source_rows if isinstance(s, dict)
