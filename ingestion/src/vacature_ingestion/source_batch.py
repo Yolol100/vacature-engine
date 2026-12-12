@@ -31,6 +31,7 @@ from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree as ET
 
 from .registry_filter import required_registry_ids
+from .normalize import listing_text, LISTING_TEXT_BYTES, LISTING_INPUT_CHARS
 from .career_state import official_no_hiring_statement
 from .career_listing import official_role_cards, exact_role_url, official_inline_card_records
 from .source_recovery import (
@@ -351,6 +352,10 @@ def routes_for(rows, specs, policy):
          "https://apply.workable.com/api/v1/widget/accounts/netguru", "workable", {"details":"true"}, "tenant_listing"),
         ("company-superside", "lever", "https://api.lever.co/v0/postings/superside?mode=json",
          "https://api.lever.co/v0/postings/superside", "lever", {"mode":"json","limit":100}, "tenant_listing"),
+        ("company-team-blue", "teamtailor", "https://careers.team.blue/",
+         "https://careers.team.blue/jobs.rss", "rss", {}, "bounded_group_feed"),
+        ("company-vaimo", "teamtailor", "https://careers.vaimo.com/jobs",
+         "https://careers.vaimo.com/jobs.rss", "rss", {}, "bounded_employer_feed"),
         ("company-godaddy", None, "https://careers.godaddy/",
          "https://careers.godaddy/jobs/search", "html", {}, "bounded_discovery"),
     )
@@ -362,10 +367,12 @@ def routes_for(rows, specs, policy):
                 or (provider is not None and (provider not in active
                     or active[provider]["source_type"] != "ats"
                     or active[provider]["base_url"].rstrip("/") !=
-                       {"workable":"https://apply.workable.com","lever":"https://jobs.lever.co"}[provider]
-                    or not active[provider]["access_mode"].startswith("public_")))):
+                       {"workable":"https://apply.workable.com","lever":"https://jobs.lever.co",
+                        "teamtailor":"https://www.teamtailor.com"}[provider]
+                    or not (active[provider]["access_mode"].startswith("public_")
+                            or (provider=="teamtailor" and active[provider]["access_mode"]=="official_ats"))))):
             continue
-        add([sid],endpoint,kind,params,scope)
+        add([sid, provider] if provider=="teamtailor" else [sid],endpoint,kind,params,scope)
     aybi = active.get(AYBI_SOURCE)
     if (aybi and aybi["base_url"] == AYBI_CAREERS and aybi["source_type"] == "employer_direct"
             and aybi["access_mode"] == "official_careers"):
@@ -395,6 +402,13 @@ def routes_for(rows, specs, policy):
             "reason":"retired_by_user" if sid in RETIRED_SOURCE_IDS else "excluded_marketplace" if sid in marketplace_ids else source_holds.get(sid) or (None if route_ids else "exact_listing_or_tenant_search_required")})
     # Prioritize precise WordPress routes, not a specific employer.
     order = sorted(tasks, key=lambda k: (0 if tasks[k]["kind"] in {"himalayas","jobicy","remoshift","jsonfeed","remotejobs","rss","wpjson"} else 1 if tasks[k]["kind"] in {"ashby","greenhouse","lever","workable","personio",AYBI_KIND} else 2,k))
+    if policy.get("provider_chain") is True:
+        # First-party bulk records with descriptions before broad feeds,
+        # then generic HTML. Do not reduce source coverage or pagination.
+        order = sorted(order, key=lambda k: (
+            0 if tasks[k]["scope"] in {"tenant_listing", "tenant_language_listing",
+                                      "bounded_employer_feed", "bounded_group_feed"} else
+            2 if tasks[k]["kind"] == "html" else 1))
     plan = {"sources":source_rows,"tasks":[tasks[k] for k in order],
             "registry_snapshot_sha256":digest(list(active.values())),"config_snapshot_sha256":digest(policy)}
     # Only the new controller mode adds this binding; legacy direct plans and
@@ -556,6 +570,88 @@ def linkval(value,base=None):
         return None
 
 
+_LISTING_FIELDS = (
+    "first_published", "updated_at", "publishedAt", "createdAt", "datePosted",
+    "published_at", "published_on", "created_at", "pubDate", "published",
+    "updated", "date_published", "publication_date", "validThrough",
+    "application_deadline", "workplaceType", "remoteStatus", "isRemote",
+    "remote", "location", "locations", "locationRestrictions", "secondaryLocations",
+    "candidate_required_location", "jobGeo", "country", "categories",
+    "employmentType", "employment_type", "salaryRange", "compensation",
+    "baseSalary", "salary", "salary_text", "annualSalaryMin", "annualSalaryMax",
+    "salaryMin", "salaryMax", "currency",
+)
+
+
+def _listing_evidence(record, task, rid):
+    """Keep the already imported public text/fields, never trust them as fit.
+
+    No new requests, no candidate profile and no arbitrary raw record export.
+    Bounded values and provenance travel with the specific observation.
+    """
+    blocks, fields = [], []
+    clipped = record.get("_description_truncated") is True
+    def append(value, field):
+        nonlocal clipped
+        text, cut = listing_text(value)
+        clipped |= cut
+        if text and text not in blocks:
+            blocks.append(text)
+            fields.append(field)
+        return bool(text)
+
+    primary = ("descriptionPlain", "full_description", "descriptionHtml", "jobDescription",
+               "description", "content_text", "content_html", "encoded", "content", "summary")
+    for field in primary:
+        if append(record.get(field), field):
+            break
+    if task["kind"] == "lever":
+        extra = record.get("lists")
+        if isinstance(extra, list):
+            clipped |= len(extra) > 64
+            for section in extra[:64]:
+                if isinstance(section, dict):
+                    append(section.get("text"), "lists.heading")
+                    append(section.get("content"), "lists.content")
+        append(record.get("additionalPlain") or record.get("additional"), "additional")
+        append(record.get("salaryDescriptionPlain") or record.get("salaryDescription"), "salaryDescription")
+    text = "\n\n".join(blocks).encode("utf-8")
+    clipped |= len(text) > LISTING_TEXT_BYTES
+    text = text[:LISTING_TEXT_BYTES].decode("utf-8", errors="ignore")
+    facts, omitted = {}, []
+    for key in _LISTING_FIELDS:
+        value = record.get(key)
+        if value is None or value == "":
+            continue
+        try:
+            encoded = json.dumps(value, ensure_ascii=False, allow_nan=False,
+                                 separators=(",", ":")).encode("utf-8")
+        except (ValueError, TypeError, RecursionError, UnicodeError):
+            omitted.append(key)
+            continue
+        if len(encoded) > 4096:
+            omitted.append(key)
+            continue
+        facts[key] = copy.deepcopy(value)
+    return {"provider": task["kind"], "scope": task.get("scope", "bounded_discovery"),
+            "observed_source_ids": list(task["source_ids"]), "provider_record_id": rid,
+            "text": text, "text_fields": list(dict.fromkeys(fields)),
+            "text_status": "truncated" if clipped else "summary_only" if fields == ["summary"] else
+                           "provided_text" if text else "missing",
+            "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            "provider_fields": facts, "omitted_fields": omitted,
+            "verification_status": "untrusted_listing_evidence"}
+
+
+def _listing_preference(candidate):
+    evidence = candidate.get("listing_evidence") or {}
+    scope = evidence.get("scope")
+    return (0 if scope in {"tenant_listing", "tenant_language_listing", "bounded_employer_feed"}
+            else 1 if scope == "bounded_group_feed" else 2,
+            {"provided_text": 0, "truncated": 1, "summary_only": 2, "missing": 3}.get(
+                evidence.get("text_status"), 4))
+
+
 def candidate(record,task):
     kind=task["kind"]
     if kind=="ashby" and record.get("isListed") is False:
@@ -571,7 +667,10 @@ def candidate(record,task):
             return None
     ext=record.get("_job") if isinstance(record.get("_job"),dict) else {}
     title=textval(record.get("jobTitle") or record.get("job_title") or record.get("position") or record.get("title") or record.get("text") or record.get("name"),240)
-    body=textval(record.get("jobDescription") or record.get("description") or record.get("descriptionPlain") or record.get("content") or record.get("content_text") or record.get("content_html") or record.get("summary"),12000)
+    # Read the full bounded imported description (including Lever lists),
+    # rather than discarding it after the preliminary title/body filter.
+    listing = _listing_evidence(record, task, "")
+    body = listing["text"]
     exact_aybi_design = (kind == AYBI_KIND and task.get("source_ids") == [AYBI_SOURCE]
                          and task.get("base_url") == AYBI_FEED and AYBI_DESIGN.search(title))
     if not title or not (exact_aybi_design or MATCH.search(title+" "+body+" "+textval(record.get("tags"),1000))):
@@ -607,11 +706,12 @@ def candidate(record,task):
     rid=textval(record.get("guid") or record.get("id") or record.get("slug") or url or apply,1000)
     if not rid:
         return None
-    return {"identity":digest([kind,company,rid,title if kind=="html" else None]),"source_ids":task["source_ids"],"provider":kind,
+    listing["provider_record_id"] = rid
+    return {"listing_evidence":listing,"identity":digest([kind,company,rid,title if kind=="html" else None]),"source_ids":task["source_ids"],"provider":kind,
         "title":title,"employer":company,"url":url or apply,"apply_url_hint":apply,
         "provider_date":textval((date_hint(record.get("first_published")) if kind == "greenhouse" else "") or record.get("datePosted") or record.get("date_published") or record.get("pubDate") or record.get("pub_date") or record.get("publication_date") or record.get("posted_at") or record.get("published_at") or record.get("publishedAt") or record.get("created_at") or record.get("date"),80),
-        "location_hint":textval(record.get("jobGeo") or record.get("location") or record.get("locationRestrictions") or record.get("candidate_required_location") or record.get("region") or ext.get("location"),260),
-        "salary_hint":textval(record.get("salary") or record.get("salary_text") or record.get("annualSalaryMin") or record.get("baseSalary") or record.get("compensation") or ext.get("salary"),200),
+        "location_hint":textval(record.get("jobGeo") or record.get("location") or record.get("locations") or record.get("locationRestrictions") or record.get("candidate_required_location") or record.get("region") or ext.get("location"),260),
+        "salary_hint":textval(record.get("salary") or record.get("salary_text") or record.get("salaryRange") or record.get("annualSalaryMin") or record.get("baseSalary") or record.get("compensation") or ext.get("salary"),200),
         "wordpress_in_title":bool(MATCH.search(title)),"shopify_mentioned":bool(re.search(r"\bshopify\b",title+" "+body,re.I)),
         "verification_status":"discovery_only"}
 
@@ -744,7 +844,25 @@ def parse_page(task,url,raw,meta,state):
             row={}
             for ch in node:
                 name=ch.tag.rsplit("}",1)[-1]
-                row[name]=ch.attrib.get("href") or "".join(ch.itertext())[:12000]
+                value=ch.attrib.get("href") or "".join(ch.itertext())
+                body_field=name in {"description","summary","encoded","content","content_text","content_html"}
+                cap=LISTING_INPUT_CHARS if body_field else 12000
+                if body_field and len(value)>cap:
+                    row["_description_truncated"]=True
+                row[name]=value[:cap]
+            if task["base_url"] in {"https://careers.team.blue/jobs.rss","https://careers.vaimo.com/jobs.rss"}:
+                # Group feed identifies the actual subsidiary, not the group.
+                # Vaimo's feed contains same-host role links and no company_name.
+                if task["base_url"]=="https://careers.vaimo.com/jobs.rss":
+                    if root.findtext("channel/title")!="Vaimo":
+                        raise ValueError("vaimo_feed_identity")
+                    link=linkval(row.get("link"))
+                    if not link or safe_url(link).hostname!="careers.vaimo.com" or not re.fullmatch(
+                            r"/jobs/[1-9][0-9]*-[^/]+/?",safe_url(link).path):
+                        raise ValueError("vaimo_role_identity")
+                    row["company"]="Vaimo"
+                elif root.findtext("channel/title")!="team.blue Global":
+                    raise ValueError("teamblue_feed_identity")
             records.append(row)
     else:
         data=json.loads(raw)
@@ -918,6 +1036,9 @@ def parse_page(task,url,raw,meta,state):
     if records and page_key in state["page_keys"]:
         raise StopScan("repeated_page","partial")
     found=[c for r in records if (c:=candidate(r,task)) is not None]
+    page_sha=hashlib.sha256(raw).hexdigest()
+    for item in found:
+        item["listing_evidence"].update(response_url=url,response_sha256=page_sha)
     empty_feed = empty_employer_feed(task,url,meta,state,records,clean_empty_xml=(
         kind=="personio" and not root.attrib and not (root.text or "").strip()))
     return {**({"official_no_hiring_statement":no_hiring} if no_hiring else {}),
@@ -1282,7 +1403,13 @@ def report(plan,state,*,target=7,web_queries=()):
             # Only exact URLs or provider IDs; never merge distinct employer roles.
             key=job_key(c)
             if key in candidates:
-                candidates[key]["source_ids"]=sorted(set(candidates[key]["source_ids"]+c["source_ids"]))
+                prior=candidates[key]
+                ids=sorted(set(prior["source_ids"]+c["source_ids"]))
+                # The earlier board copy must not hide a subsequently imported
+                # employer/ATS record. Do not blend facts from different copies.
+                if _listing_preference(c)<_listing_preference(prior):
+                    candidates[key]=copy.deepcopy(c)
+                candidates[key]["source_ids"]=ids
             else:
                 candidates[key]=copy.deepcopy(c)
     # Direct HTTP coverage is represented in sources/tasks, not browser visits.
