@@ -13,7 +13,8 @@ import hashlib
 import json
 import math
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -21,6 +22,9 @@ from urllib.parse import urlsplit
 from vacature_engine.observations import is_role_specific_vacancy_url, normalize_canonical_url
 from .official_page import extract_ats_page_signals
 from .provider_chain import _public_url
+from .normalize import LISTING_TEXT_BYTES
+from .requirement_match import compare_imported_requirements
+from .final_review import _verified_evidence
 from vacature_engine.current_search_policy import current_scope
 from .source_batch import (
     PublicReader, StopScan, atomic_json, digest, job_key, now, report as build_report,
@@ -141,6 +145,203 @@ def registered_plan(rows, specs, config):
     return plan
 
 
+# Availability is distinct from eligibility. Field names retain provider
+# semantics; no positive final fact or assessment can be supplied by a feed.
+_FIELD_GROUPS = {
+    "publication": ("first_published", "datePosted", "createdAt", "created_at",
+                    "publishedAt", "published_at", "published_on", "published",
+                    "pubDate", "date_published", "publication_date", "posted_at"),
+    "remote": ("workplaceType", "work_arrangement", "remoteStatus", "isRemote", "remote"),
+    "location": ("location", "locations", "locationRestrictions", "secondaryLocations",
+                 "candidate_required_location", "jobGeo", "country", "categories"),
+    "salary": ("salary", "salaryRange", "compensation", "baseSalary", "salary_text",
+               "annualSalaryMin", "annualSalaryMax", "salaryMin", "salaryMax",
+               "salary_min", "salary_max"),
+    "hours": ("hours_per_week_min", "hours_per_week_max", "employmentType",
+              "employment_type", "schedule_type"),
+}
+_TEXT_CUES = {
+    "publication": r"\b(?:originally posted|original publication date|date posted|posted on|oorspronkelijk gepubliceerd|publicatiedatum)\b",
+    "remote": r"\b(?:remote|hybrid|hybride|on.site|op afstand|thuiswerken)\b",
+    "location": r"\b(?:netherlands|nederland|worldwide|anywhere|europe|europa|residency|based in|work from|woonachtig)\b",
+    "salary": r"(?:[€$£]\s*\d|\b(?:salary|base pay|compensation|salaris|basissalaris|loon)\b)",
+    "hours": r"\b(?:hours per week|uur per week|part.time|full.time|deeltijd|voltijd)\b",
+    "languages": r"\b(?:english|dutch|german|french|engels|nederlands|duits|frans|language|taal)\b",
+}
+_CUE_PATTERNS = {k: re.compile(v, re.I) for k, v in _TEXT_CUES.items()}
+
+
+def _imported_listing(candidate, active_ids):
+    """Validate the shape of the private engine's saved listing handoff.
+
+    Digests detect changed text; they do not authenticate external facts.
+    Do not accept an embedded assessment, employer claim, or verification
+    status as authority. A legacy or malformed listing remains review-only.
+    """
+    ev = candidate.get("listing_evidence")
+    if not isinstance(ev, dict):
+        return None
+    text = ev.get("text")
+    observed = ev.get("observed_source_ids")
+    if (candidate.get("verification_status") != "discovery_only"
+            or ev.get("verification_status") != "untrusted_listing_evidence"
+            or ev.get("provider") != candidate.get("provider")
+            or not isinstance(observed, list) or not observed
+            or not all(isinstance(s, str) and s in active_ids
+                       and s in candidate.get("source_ids", []) for s in observed)
+            or not _public_url(ev.get("response_url"))
+            or not isinstance(ev.get("response_sha256"), str)
+            or re.fullmatch(r"[a-f0-9]{64}", ev["response_sha256"]) is None
+            or not isinstance(text, str)
+            or len(text.encode("utf-8", "replace")) > LISTING_TEXT_BYTES
+            or hashlib.sha256(text.encode("utf-8", "replace")).hexdigest() != ev.get("text_sha256")
+            or ev.get("text_status") not in {"provided_text", "truncated", "summary_only", "missing"}
+            or not isinstance(ev.get("provider_fields"), dict)):
+        return None
+    if bool(text) != (ev["text_status"] != "missing") and ev["text_status"] != "truncated":
+        return None
+    return ev
+
+
+def _listing_review_needs(candidate, active_ids):
+    ev = _imported_listing(candidate, active_ids)
+    text = ev["text"] if ev else ""
+    fields = ev["provider_fields"] if ev else {}
+    # Line numbers refer to the retained text, so avoid returning duplicate
+    # descriptions or manufactured quotes. Cues are not interpreted proof.
+    lines = text.splitlines()
+    groups = {}
+    for key, names in (*_FIELD_GROUPS.items(), ("languages", ())):
+        supplied = [name for name in names if name in fields
+                    and fields[name] is not None and fields[name] != "" and fields[name] != [] and fields[name] != {}]
+        refs = [i for i, line in enumerate(lines, 1) if _CUE_PATTERNS[key].search(line)][:6]
+        groups[key] = {"availability": ("provider_fields_present" if supplied else
+                         "text_mentions" if refs else "not_found_in_import"),
+                       "fields": supplied, "text_lines": refs}
+    # Only documented Greenhouse first_published carries original-publication
+    # semantics. All other source timestamps stay provider hints.
+    date_field = None
+    if ev and ev.get("scope") == "tenant_listing" and ev.get("provider") == "greenhouse":
+        u = urlsplit(ev["response_url"])
+        stamp = fields.get("first_published")
+        if (u.hostname == "boards-api.greenhouse.io"
+                and re.fullmatch(r"/v1/boards/[A-Za-z0-9._-]+/jobs", u.path)
+                and isinstance(stamp, str)):
+            try:
+                date_field = datetime.fromisoformat(stamp.replace("Z", "+00:00")).date().isoformat()
+            except ValueError:
+                pass
+    groups["publication"]["original_date_provider_hint"] = date_field
+    groups["publication"]["semantics"] = ("first_published_field" if date_field else
+                                         "original_date_unconfirmed")
+    # Isolated availability map. Never call a boolean isRemote or a location
+    # list proof of full remote NL eligibility; salary presence is not pay proof.
+    groups["remote"]["workplace_hint"] = textval(fields.get("workplaceType") or
+                                                 fields.get("work_arrangement") or
+                                                 fields.get("remoteStatus"), 80)
+    text_status = ev["text_status"] if ev else "missing_or_unusable"
+    gaps = [key for key, value in groups.items()
+            if value["availability"] == "not_found_in_import"]
+    if not date_field:
+        gaps.append("original_publication_semantics")
+    if text_status != "provided_text":
+        gaps.append("complete_role_text")
+    if not candidate.get("employer"):
+        gaps.append("employer_identity")
+    if not candidate.get("apply_url_hint"):
+        gaps.append("exact_application_link")
+    return {
+        "status": "imported_evidence_review_only",
+        "reuse_imported_text": bool(text),
+        "text_status": text_status,
+        "fields": groups,
+        "missing_or_unresolved_in_import": list(dict.fromkeys(gaps)),
+        "detail_read": "verify_exact_current_official_role_once",
+        "still_requires_official_verification": [
+            "contracting_employer_and_open_role", "original_publication_date",
+            "fully_remote_and_netherlands_contract", "guaranteed_actual_salary_and_hours",
+            "high_income_employer_and_hiring_market", "work_and_application_language",
+            "complete_requirements_and_candidate_source_evidence", "exact_application_form",
+        ],
+        "final_score_authorized": False,
+    }
+
+
+def prepare_registered_review(report, *, prior_role_urls, candidate_evidence, config, today):
+    """Existing controller's private, offline review of the current discovery report.
+
+    Reuse the latest deduplicated listing copy and the existing requirement
+    matcher; no source authority is inferred. The fixed discovery worker
+    must never receive candidate claims or history. This phase is called
+    only by the trusted private controller after an authorized import.
+    """
+    if (not isinstance(report, dict) or report.get("schema_version") != "2.1"
+            or report.get("verified_count") != 0 or report.get("shortlist") != []
+            or (report.get("current_registered_phase") or {}).get("status") != "registered_discovery_only"
+            or not isinstance(config, dict) or not current_scope(config)
+            or type(today) is not date or not isinstance(candidate_evidence, list)
+            or len(candidate_evidence) > 10000):
+        raise ValueError("Current private registered discovery and candidate context required")
+    try:
+        stamp = datetime.fromisoformat(report["finished_at"].replace("Z", "+00:00"))
+        if stamp.tzinfo is None or stamp.astimezone(ZoneInfo("Europe/Amsterdam")).date() != today:
+            raise ValueError("Stale discovery report")
+    except (KeyError, AttributeError, TypeError, ValueError) as exc:
+        raise ValueError("Current same-day discovery report required") from exc
+    candidates = report.get("candidate_discovery")
+    ids = report.get("active_source_ids")
+    if (not isinstance(ids, list) or not all(isinstance(x, str) and x for x in ids)
+            or not isinstance(candidates, list) or len(candidates) > 10000):
+        raise ValueError("Bounded registered worklist required")
+    active_ids = set(ids)
+    # Reuse the final gate's live evidence index (unique IDs, current CV
+    # pointer, positive claims, provenance). Source existence/meaning remains
+    # independently verified by the owning specialist, not this matcher.
+    evidence = list(_verified_evidence(candidate_evidence, today, config).values())
+    prior = _unique_role_keys(prior_role_urls)
+    seen, queue = set(), []
+    counts = {"raw_candidates": len(candidates), "prior_or_duplicate": 0,
+              "invalid_or_unapproved": 0, "with_imported_text": 0,
+              "without_imported_text": 0, "accepted": 0}
+    public_keys = ("identity", "source_ids", "provider", "title", "employer",
+                   "url", "apply_url_hint", "provider_date", "location_hint",
+                   "salary_hint", "wordpress_in_title", "shopify_mentioned",
+                   "verification_status")
+    for item in candidates:
+        url = _role_url(item.get("url")) if isinstance(item, dict) else None
+        if (not url or item.get("verification_status") != "discovery_only"
+                or not textval(item.get("title"), 240)
+                or not isinstance(item.get("source_ids"), list) or not item["source_ids"]
+                or not all(isinstance(s, str) and s in active_ids for s in item["source_ids"])):
+            counts["invalid_or_unapproved"] += 1
+            continue
+        key = _role_key(url)
+        if key in prior or key in seen:
+            counts["prior_or_duplicate"] += 1
+            continue
+        seen.add(key)
+        ev = _imported_listing(item, active_ids)
+        out = {k: copy.deepcopy(item[k]) for k in public_keys if k in item}
+        out["url"] = url
+        # Exact provider text retained once. No arbitrary fields or embedded
+        # assessments accepted. All candidate claims/IDs remain private.
+        if ev:
+            out["listing_evidence"] = {k: copy.deepcopy(ev[k]) for k in (
+                "provider", "scope", "observed_source_ids", "provider_record_id",
+                "text", "text_status", "text_fields", "text_sha256",
+                "provider_fields", "omitted_fields", "response_url", "response_sha256",
+                "verification_status") if k in ev}
+        out["review_needs"] = _listing_review_needs(item, active_ids)
+        text = ev["text"] if ev else ""
+        out.update(compare_imported_requirements(text, evidence))
+        counts["with_imported_text" if text else "without_imported_text"] += 1
+        queue.append(out)
+    counts["accepted"] = len(queue)
+    return {"schema": "private-registered-review-queue.v1",
+            "status": "provisional_review_only", "queue": queue, "counts": counts,
+            "verified_count": 0, "register_writes": 0, "network_requests": 0}
+
+
 def registered_scan(plan, directory, *, target=5, batches=20, batch_size=32,
                     page_cap=6, retry_transient=False, reader=None, on_batch=None):
     """Trusted caller's bounded registered-only scan using one private checkpoint.
@@ -182,6 +383,9 @@ def registered_scan(plan, directory, *, target=5, batches=20, batch_size=32,
             "private_runtime_required": True,
             "unverified_results_count_toward_target": False,
         }
+        active_ids = set(result["active_source_ids"])
+        for candidate in result["candidate_discovery"]:
+            candidate["review_needs"] = _listing_review_needs(candidate, active_ids)
         atomic_json(directory / "coverage_report.json", result)
         if on_batch is not None:
             on_batch(copy.deepcopy(result["candidate_discovery"]))
@@ -488,7 +692,7 @@ def _load(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Private on-demand external discovery worklist")
-    parser.add_argument("phase", choices=["plan", "prepare", "hydrate"])
+    parser.add_argument("phase", choices=["plan", "prepare", "hydrate", "review"])
     parser.add_argument("--input", type=Path, required=True,
                         help="Trusted controller input JSON in private runtime")
     parser.add_argument("--out", type=Path, required=True)
@@ -496,10 +700,10 @@ def main(argv=None):
     data = _load(args.input)
     if not isinstance(data, dict):
         parser.error("Input must be an object")
-    if args.phase in {"plan", "hydrate"}:
+    if args.phase in {"plan", "hydrate", "review"}:
         data["today"] = date.fromisoformat(data["today"])
     action = {"plan": external_query_plan, "prepare": prepare_external_hits,
-              "hydrate": hydrate_external}[args.phase]
+              "hydrate": hydrate_external, "review": prepare_registered_review}[args.phase]
     # Do not allow untrusted JSON to inject an alternate reader.
     if "reader" in data:
         parser.error("Reader injection is not a CLI input")
