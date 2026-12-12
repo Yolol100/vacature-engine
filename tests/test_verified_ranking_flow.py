@@ -528,7 +528,8 @@ class VerifiedRankingFlowTests(unittest.TestCase):
             if change == "schema": a["schema_version"] = True
             self.assertEqual(evaluate(t, row, page, a)["final_recommendations"], [])
 
-    def test_stale_closed_non_nl_sales_and_unofficial_roles_never_score(self):
+    @patch("vacature_ingestion.official_page._fetch_html", return_value=(0, None))
+    def test_stale_closed_non_nl_sales_and_unofficial_roles_never_score(self, fetch):
         for change in ("old", "closed", "country", "sales", "unofficial"):
             t, row, page, a = fixture()
             if change == "old": page["structured"]["date_posted"] = "2026-09-01"
@@ -537,6 +538,7 @@ class VerifiedRankingFlowTests(unittest.TestCase):
             if change == "sales": row["title"] = "Account Executive, WordPress VIP"
             if change == "unofficial": row["source_instance"] = "ashby:imposter"
             self.assertEqual(evaluate(t, row, page, a)["final_recommendations"], [])
+        fetch.assert_called()
 
     def test_previously_applied_role_never_reaches_final_ranker(self):
         t, row, page, a = fixture()
