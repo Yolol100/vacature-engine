@@ -634,11 +634,72 @@ _ATS_DESCRIPTION_TERMS = {
 }
 
 
+# Current WordPress scope uses the same provisional evidence threshold for
+# exact ATS and direct employer observations. A title can be generic; a brand
+# mention or optional skill alone is not a material role signal.
+_WP_DOMAIN = re.compile(
+    r"\b(?:word\s?press|woocommerce|elementor|gutenberg|acf|advanced custom fields|block editor)\b", re.I)
+_WP_TECH_TITLE = re.compile(
+    r"\b(?:developers?|engineers?|programmers?|entwickler|ontwikkelaars?|"
+    r"web\s*designers?|technical support|support (?:wizard|specialist)|"
+    r"qa|quality assurance|(?:front[- ]?end|frontend|web|technical) (?:team )?lead)\b", re.I)
+_WP_OPTIONAL = re.compile(
+    r"\b(?:optional|nice[- ]to[- ]have|bonus(?:es)?|desirable|preferred|"
+    r"(?:a|an|great|huge|additional) (?:plus|advantage|benefit)|"
+    r"not required|not mandatory|will be a plus|would be a plus|"
+    r"preference|pr[eé]|niet vereist)\b", re.I)
+_WP_BOILERPLATE = re.compile(
+    r"\b(?:customers? include|partners? include|clients? include|"
+    r"people behind|makes and maintains|products are used by|ran wordpress|"
+    r"acquisition by|installed on|our products include)\b", re.I)
+_WP_MATERIAL = re.compile(
+    r"\b(?:develop(?:ment|ing|ers?)?|build(?:ing)?|maintain(?:ing|ance)?|"
+    r"customi[sz](?:e|ing|ation)|implement(?:ation|ing)?|design(?:ing)?|"
+    r"troubleshoot(?:ing)?|test(?:ing|s)?|support(?:ing)?|"
+    r"themes?|plugins?|blocks?|websites?|storefront|infrastructure|"
+    r"platform|products?|core|api|integrations?|"
+    r"experience|expertise|knowledge|proficien(?:t|cy)|skills?|stack)\b", re.I)
+
+
+def _current_wordpress_review_hint(row: dict[str, Any]) -> bool:
+    title = str(row.get("title") or "")
+    if re.search(r"\bshopify\b", title, re.I):
+        return False
+    if _WP_DOMAIN.search(title):
+        return True
+    if row.get("source_type") not in {"ats", "employer_direct"} or not _WP_TECH_TITLE.search(title):
+        return False
+    description = str(row.get("description") or "")[:40000]
+    # Preserve headings/bullets but reconnect common soft-wrapped prose.
+    description = re.sub(r"(?<=[\w)])\r?\n(?=[a-z])", " ", description)
+    optional_section = False
+    # Work on bounded clauses and keep optional sections distinct. This is
+    # only a candidate hint; the specialist still checks exact official facts.
+    for clause in re.split(r"[\n;•●▪]+|(?<=[.!?])\s+|(?:^|\s)[-–]\s+", description):
+        clause = " ".join(clause.split()).strip(" *#:")
+        if re.match(r"^(?:requirements?|qualifications?|responsibilities|duties|"
+                    r"required skills|what (?:we|you) (?:need|bring|do)|"
+                    r"vereisten|functie-eisen|taken|verantwoordelijkheden)\b", clause, re.I):
+            optional_section = False
+        if re.match(r"^(?:nice[- ]to[- ]have|bonus(?:es)?(?: experience)?|"
+                    r"preferred(?: skills| qualifications)?|desirable(?: skills| qualifications)?|optional|"
+                    r"will be a plus|would be a plus)\b", clause, re.I):
+            optional_section = True
+        if (optional_section or _WP_OPTIONAL.search(clause)
+                or _WP_BOILERPLATE.search(clause)):
+            continue
+        if _WP_DOMAIN.search(clause) and _WP_MATERIAL.search(clause):
+            return True
+    return False
+
+
 def _role_hints(row: dict[str, Any], policy: VacancyPolicy) -> list[str]:
     """Strict review hints only: not eligibility or candidate fit evidence."""
     title = str(row.get("title") or "").casefold()
     if _NON_TECH_BUSINESS_TITLE.search(title):
         return []
+    if policy.high_income_required:
+        return ["wordpress_ecosystem"] if _current_wordpress_review_hint(row) else []
     matched = {name for name, tokens in _ROLE_TERMS.items()
                if name in policy.target_role_families
                and any(term in title for term in tokens)}
