@@ -618,7 +618,7 @@ def _listing_evidence(record, task, rid):
     text = "\n\n".join(blocks).encode("utf-8")
     clipped |= len(text) > LISTING_TEXT_BYTES
     text = text[:LISTING_TEXT_BYTES].decode("utf-8", errors="ignore")
-    facts, omitted = {}, []
+    facts, omitted, fact_bytes = {}, [], 0
     for key in _LISTING_FIELDS:
         value = record.get(key)
         if value is None or value == "":
@@ -629,9 +629,10 @@ def _listing_evidence(record, task, rid):
         except (ValueError, TypeError, RecursionError, UnicodeError):
             omitted.append(key)
             continue
-        if len(encoded) > 4096:
+        if len(encoded) > 4096 or fact_bytes + len(encoded) > 12000:
             omitted.append(key)
             continue
+        fact_bytes += len(encoded)
         facts[key] = copy.deepcopy(value)
     return {"provider": task["kind"], "scope": task.get("scope", "bounded_discovery"),
             "observed_source_ids": list(task["source_ids"]), "provider_record_id": rid,
@@ -667,6 +668,8 @@ def candidate(record,task):
             return None
     ext=record.get("_job") if isinstance(record.get("_job"),dict) else {}
     title=textval(record.get("jobTitle") or record.get("job_title") or record.get("position") or record.get("title") or record.get("text") or record.get("name"),240)
+    if not title or not (ROLE.search(title) or MATCH.search(title)):
+        return None
     # Read the full bounded imported description (including Lever lists),
     # rather than discarding it after the preliminary title/body filter.
     listing = _listing_evidence(record, task, "")
@@ -674,8 +677,6 @@ def candidate(record,task):
     exact_aybi_design = (kind == AYBI_KIND and task.get("source_ids") == [AYBI_SOURCE]
                          and task.get("base_url") == AYBI_FEED and AYBI_DESIGN.search(title))
     if not title or not (exact_aybi_design or MATCH.search(title+" "+body+" "+textval(record.get("tags"),1000))):
-        return None
-    if not ROLE.search(title) and not MATCH.search(title):
         return None
     # A provider hint is never first-party publication or compensation proof.
     company=textval(record.get("companyName") or record.get("company_name") or record.get("company") or record.get("employer") or record.get("hiringOrganization") or ext.get("company"),180)
