@@ -269,6 +269,10 @@ def compare_requirements(row: dict[str, Any], evidence: list[dict[str, str]], *,
     A positive technical token match is not semantic/core fit, legal work
     eligibility, application language or an authorized score anchor.
     """
+    return _compare_requirement_text(_review_description(row, direct_page), evidence)
+
+
+def _compare_requirement_text(description, evidence):
     result: dict[str, Any] = {
         "status": "requirements_unverified",
         "explicit_technical_requirements": 0,
@@ -277,7 +281,6 @@ def compare_requirements(row: dict[str, Any], evidence: list[dict[str, str]], *,
         "ambiguous_or_unparsed_requirements": 0,
         "final_score_authorized": False,
     }
-    description = _review_description(row, direct_page)
     if description is None:
         return result
     groups, unresolved = _requirement_groups(description)
@@ -419,6 +422,10 @@ def compare_requirement_dimensions(row: dict[str, Any],
     match needs specialist interpretation of scope and level. No private claim,
     evidence ID, source locator, candidate duration or language level is emitted.
     """
+    return _compare_dimension_text(_review_description(row, direct_page), evidence)
+
+
+def _compare_dimension_text(description, evidence):
     dimensions: dict[str, list[dict[str, Any]]] = {key: [] for key in (
         "mandatory_skills", "optional_skills", "experience_years", "languages",
         "responsibilities", "work_style", "projects",
@@ -428,7 +435,6 @@ def compare_requirement_dimensions(row: dict[str, Any],
         "ambiguous_or_unparsed_requirements": 0,
         "semantic_review_required": True, "final_score_authorized": False,
     }
-    description = _review_description(row, direct_page)
     if description is None:
         return result
     claims = [claim for claim in _verified_claims(evidence, require_provenance=True)
@@ -516,3 +522,23 @@ def compare_requirement_dimensions(row: dict[str, Any],
     if any(dimensions.values()) or unresolved:
         result["status"] = "requirement_dimensions_review_only"
     return result
+
+
+def compare_imported_requirements(description, evidence):
+    """Private preliminary mapping of already imported text; no ATS authority.
+
+    Use the existing literal requirement extraction and candidate comparison
+    without forging an official observation. Absence of a claim is unknown.
+    The owning reviewer must still verify complete role text and source claims.
+    """
+    text = description if isinstance(description, str) and description.strip() else None
+    technical = _compare_requirement_text(text, evidence)
+    dimensions = _compare_dimension_text(text, evidence)
+    # Keep this explicit even where every recognized technical term is covered.
+    # No downstream consumer may mistake a provider listing for verified fit.
+    technical["status"] = ("imported_text_mapping_only" if text else
+                           "imported_text_missing")
+    dimensions["status"] = technical["status"]
+    return {"technical_requirement_review": technical,
+            "requirement_dimensions": dimensions,
+            "semantic_review_required": True, "final_score_authorized": False}
