@@ -12,7 +12,7 @@ from unittest.mock import patch
 from scripts.one_pass_vacancies import evaluate_observations
 from vacature_engine.simple import policy_from_config
 from vacature_ingestion.final_review import assessment_context
-from vacature_ingestion.official_page import direct_employer_page, verified_direct_page
+from vacature_ingestion.official_page import direct_employer_page, verified_direct_page, extract_ats_page_signals
 from vacature_ingestion.requirement_match import compare_requirements
 from test_high_income_search_policy import strict_fixture
 from test_verified_ranking_flow import TODAY
@@ -85,6 +85,30 @@ def run(t, rows, pages, assessments):
 
 
 class DirectEmployerReviewTests(unittest.TestCase):
+    def test_official_dash_variants_preserve_old_date_and_restricted_location(self):
+        # Synthetic reproduction of a real H1/JSON-LD punctuation mismatch.
+        title = "QA \u2013 WordPress Plugin Tester"
+        schema = {"@type": "JobPosting", "title": "QA - WordPress Plugin Tester",
+                  "hiringOrganization": {"name": "FixtureCo"},
+                  "datePosted": "2023-03-17", "jobLocationType": "TELECOMMUTE",
+                  "applicantLocationRequirements": {"name": "USA"}}
+        html = ("<html lang='en'><script type='application/ld+json'>" +
+                json.dumps(schema) + "</script><h1>" + title + "</h1></html>")
+        page = extract_ats_page_signals(html, title=title, employer="FixtureCo", today=TODAY)
+        self.assertEqual(page["status"], "matching_first_party_jobposting")
+        self.assertEqual(page["structured"]["date_posted"], "2023-03-17")
+        self.assertEqual(page["structured"]["applicant_locations"], ["USA"])
+        from scripts.one_pass_vacancies import _official_page_exclusion
+        t, _, _, _ = strict_fixture()
+        cfg = {r["key"]: r["value"] for r in t["Config"]}
+        self.assertEqual(_official_page_exclusion(page, policy_from_config(cfg), TODAY),
+                         "official_original_post_too_old")
+        for different in ("QA \u2013 WordPress Plugin Developer", "QA \u2013 WordPress",
+                          "QA \u2013 WordPress Plugin Tester II"):
+            with self.subTest(different=different):
+                self.assertIsNone(extract_ats_page_signals(
+                    html, title=different, employer="FixtureCo", today=TODAY)["structured"])
+
     def test_positive_direct_role_uses_existing_ranker(self):
         t, row, page, a = direct_fixture()
         self.assertIsNotNone(page)
