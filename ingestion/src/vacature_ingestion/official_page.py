@@ -19,6 +19,7 @@ from typing import Any
 from vacature_engine.observations import is_role_specific_vacancy_url
 from vacature_engine.structured import jobposting_signals
 from .ats_resolver import resolve_ats_url
+from .normalize import LISTING_TEXT_BYTES
 from .board_ats_discovery import resolve_board_role_link
 from .himalayas_job_check import check_himalayas_job_api
 
@@ -159,10 +160,23 @@ def _matches_identity(signals: dict[str, Any], title: str, employer: str) -> boo
     return company == expected
 
 
-def extract_ats_page_signals(html: str, *, title: str, employer: str, today: date) -> dict[str, Any]:
+def extract_ats_page_signals(html: str, *, title: str, employer: str, today: date,
+                             include_visible_text: bool = False) -> dict[str, Any]:
     """Read only matching first-party JSON-LD; schema alone is not a hiring proof."""
     parser = _Markup()
     parser.feed(html[:_LIMIT])
+    text_fields = {}
+    if include_visible_text:
+        # Reuse the very same parse. This is page text (including possible
+        # navigation/boilerplate), not proof of a complete role description.
+        chunks = [" ".join(part.split()) for part in parser._visible]
+        data = "\n".join(part for part in chunks if part).encode("utf-8", errors="replace")
+        clipped = (len(html) > _LIMIT or sum(map(len, parser._visible)) >= 100_000
+                   or len(data) > LISTING_TEXT_BYTES)
+        text = data[:LISTING_TEXT_BYTES].decode("utf-8", errors="ignore")
+        text_fields = {"page_text": text, "page_text_status": "truncated" if clipped else
+                       "visible_page_text" if text else "missing",
+                       "page_text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
     matching: list[dict[str, Any]] = []
     for script in parser._scripts:
         try:
@@ -176,16 +190,16 @@ def extract_ats_page_signals(html: str, *, title: str, employer: str, today: dat
     if len(matching) != 1:
         # Multiple conflicting JobPosting records cannot be picked arbitrarily.
         return {"page_language": parser.language, "structured": None,
-                "status": "no_unique_matching_first_party_jobposting"}
+                "status": "no_unique_matching_first_party_jobposting", **text_fields}
     # Search Central requires structured facts to match visible page content.
     # Script/meta/hidden text must never by itself establish a real opening.
     visible = _identity_text(" ".join(parser._visible))
     expected = _identity_text(title)
     if not expected or expected not in visible:
         return {"page_language": parser.language, "structured": None,
-                "status": "structured_role_not_visible_on_page"}
+                "status": "structured_role_not_visible_on_page", **text_fields}
     return {"page_language": parser.language, "structured": matching[0],
-            "status": "matching_first_party_jobposting"}
+            "status": "matching_first_party_jobposting", **text_fields}
 
 
 def _same_exact_role_application(role_url: str, application_url: str, *,
