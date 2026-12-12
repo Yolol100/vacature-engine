@@ -80,12 +80,18 @@ boolean `mandatory`, exact public `quote`, `outcome` (`met`, `not_met`, or
 `unknown`), `candidate_evidence` references and a private `rationale`.
 Language requirements also have a `language` code. All required languages must
 have their own supported mandatory requirement. Optional unknowns do not block
-the result but cannot support a scoring anchor. A negative conclusion also
+the result but cannot support a scoring anchor. Unsupported optional
+assertions are treated as unknown, rather than blocking an otherwise proven
+match. A negative mandatory conclusion also
 requires actual candidate proof; absence of proof is not a mismatch.
 
 Every candidate reference supplies `evidence_id`, `claim_sha256` from
 `proof_digest(live_row["claim"])`, the exact `source_ref`,
-`source_status=verified`, and current `source_checked_on`. The referenced live
+`source_status=verified`, and `source_checked_on`. An unchanged, active
+`user_confirmed` claim can reuse its confirmation date (no earlier than
+`verified_at`, never in the future). Mutable sources, including CV and
+portfolio files, still require a current source check; reuse the same check
+within a run for references to that source. The referenced live
 row must be uniquely identified, active, dated, source-backed, have medium/high
 confidence and use an allowed evidence-source type. Negative or index-only
 claims cannot establish a positive requirement match. Neither an old CV nor a
@@ -94,7 +100,9 @@ new score claim can override a superseding live CandidateEvidence correction.
 Each anchor has `value`, `requirement_ids` and `rationale`. Its references must
 resolve to requirements whose outcome is `met`. Core-fit references skills or
 responsibilities; evidence-fit references skills, projects or experience;
-workstyle-fit references work style or responsibilities. Allowed values remain:
+workstyle-fit references work style or responsibilities. Missing optional
+workstyle-fit evidence yields zero workstyle points, never a fabricated
+positive anchor or a separate exclusion. Allowed values remain:
 
 - `core_fit`: 0, 25, 40, 50.
 - `evidence_fit`: 0, 10, 18, 25.
