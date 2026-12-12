@@ -1367,18 +1367,8 @@ def main(argv=None):
     from vacature_engine.current_search_policy import current_scope
     try:
         current = current_scope(policy)
-        if current:
-            target = int(policy["vacancy_external_browser_fallback_min_verified"])
-            if (not 5 <= target <= 50 or int(policy["max_output_roles"]) < target
-                    or float(policy["min_monthly_salary_eur"]) < 3000
-                    or not 1 <= int(policy["max_posting_age_days"]) <= 14
-                    or args.target not in (None, target)):
-                raise ValueError("Current hard policy cannot be weakened")
-            args.target = target
     except (KeyError, TypeError, ValueError) as exc:
         raise RegistrySourceError("Current high-income Config is incomplete or inconsistent") from exc
-    if args.target is None:
-        args.target = 7
     if args.batches is None:
         args.batches = 20 if (current or args.provider_chain) else 1
     if current and (args.provider_chain or args.public_query or args.historical_report):
@@ -1386,20 +1376,28 @@ def main(argv=None):
     excluded=["exa","chatgpt_web_browser","google","searxng"]
     if args.provider_chain and not args.public_query:
         parser.error("Supply public queries for the on-demand discovery chain")
-    policy.update({"requested_language":"en","excluded_providers":excluded,"target_count":args.target})
-    if args.provider_chain:
-        policy["provider_chain"]=True
     manifest=Path(__file__).resolve().parents[2]/"source-specs.deploy.json"
     specs=json.loads(manifest.read_text(encoding="utf-8"))
     if current:
         from .current_discovery import registered_plan, registered_scan
-        plan=registered_plan(rows,specs,policy)
-        rep=registered_scan(plan,args.out_dir,target=args.target,batches=args.batches,
+        try:
+            plan=registered_plan(rows,specs,policy)
+            target=plan["current_search_policy"]["target"]
+            if args.target not in (None, target):
+                raise ValueError("Current hard policy cannot be weakened")
+        except (KeyError, TypeError, ValueError) as exc:
+            raise RegistrySourceError("Current high-income Config is incomplete or inconsistent") from exc
+        rep=registered_scan(plan,args.out_dir,target=target,batches=args.batches,
                             batch_size=args.batch_size,page_cap=args.page_cap,
                             retry_transient=args.retry_transient)
         print(json.dumps({"source_counts":rep["source_counts"],"task_counts":rep["task_counts"],
                           "candidate_count":len(rep["candidate_discovery"])}))
         return 2  # No verified shortlist can be inferred from discovery.
+    if args.target is None:
+        args.target = 7
+    policy.update({"requested_language":"en","excluded_providers":excluded,"target_count":args.target})
+    if args.provider_chain:
+        policy["provider_chain"]=True
     plan=routes_for(rows,specs,policy)
     args.out_dir.mkdir(parents=True,exist_ok=True)
     atomic_json(args.out_dir/"route-plan.json",plan)
