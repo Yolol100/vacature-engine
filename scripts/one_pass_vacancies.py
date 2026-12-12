@@ -37,7 +37,7 @@ from vacature_ingestion.official_review import (
 )
 from vacature_ingestion.official_page import (
     fetch_official_page_evidence, probe_discovery_official_ats_link,
-    verified_source_account,
+    verified_source_account, verified_direct_page,
 )
 from vacature_ingestion.requirement_match import compare_requirements, compare_requirement_dimensions
 from vacature_ingestion.final_review import (
@@ -762,6 +762,7 @@ def screen_review_candidates(observations: list[dict[str, Any]],
                              policy: VacancyPolicy, *, today: date,
                              limit: int = 60,
                              count_overflow: bool = False,
+                             page_cache: dict[str, dict[str, Any]] | None = None,
                              ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Suppress prior roles; hard-exclude only explicit mismatches; keep all unknowns unverified."""
     historical_keys, weak = _previous_index(tables)
@@ -888,7 +889,14 @@ def screen_review_candidates(observations: list[dict[str, Any]],
                 and not re.search(r"/(?:jobs?|careers?|vacatur(?:e|es))/", article_path)):
             counted["non_job_page"] += 1
             continue
-        hints = _role_hints(row, policy)
+        direct_page = (page_cache or {}).get(url)
+        if not (policy.high_income_required and verified_direct_page(
+                row, direct_page, source_rows=tables["Bronnen"], today=today)):
+            direct_page = None
+        hints = _role_hints(
+            {**row, "description": direct_page["direct_requirement_text"]} if direct_page else row,
+            policy,
+        )
         if not hints:
             counted["off_target"] += 1
             continue
@@ -902,7 +910,16 @@ def screen_review_candidates(observations: list[dict[str, Any]],
             row, candidate=preliminary, active_ids=active_ids,
             evidence=tables["CandidateEvidence"], policy=policy, today=today,
         )
-        if (verified_signals["official_role"] == "confirmed_current_public_ats"
+        if direct_page:
+            info = direct_page["structured"]
+            verified_signals.update(
+                official_role="confirmed_current_public_direct",
+                role_open="present_on_linked_employer_page",
+                remote="confirmed" if info.get("remote_signal") is True else "unknown",
+                netherlands=geography_signal(", ".join(info.get("applicant_locations") or [])),
+            )
+        if (verified_signals["official_role"] in {"confirmed_current_public_ats",
+                                                "confirmed_current_public_direct"}
                 and (verified_signals["netherlands"] == "restricted"
                      or verified_signals["remote"] == "not_remote"
                      or verified_signals["original_publication"] == "too_old")):
@@ -916,8 +933,8 @@ def screen_review_candidates(observations: list[dict[str, Any]],
         # Only verified ATS-provider records can be compared with private,
         # active CandidateEvidence. The report contains counts, not claims.
         requirement_review = (
-            compare_requirements(row, tables["CandidateEvidence"])
-            if verified_signals["official_role"] == "confirmed_current_public_ats"
+            compare_requirements(row, tables["CandidateEvidence"], direct_page=direct_page)
+            if verified_signals["official_role"] in {"confirmed_current_public_ats", "confirmed_current_public_direct"}
             else {
                 "status": "requirements_unverified",
                 "explicit_technical_requirements": 0,
@@ -928,8 +945,8 @@ def screen_review_candidates(observations: list[dict[str, Any]],
             }
         )
         requirement_dimensions = (
-            compare_requirement_dimensions(row, tables["CandidateEvidence"])
-            if verified_signals["official_role"] == "confirmed_current_public_ats"
+            compare_requirement_dimensions(row, tables["CandidateEvidence"], direct_page=direct_page)
+            if verified_signals["official_role"] in {"confirmed_current_public_ats", "confirmed_current_public_direct"}
             else {"status": "requirements_unverified", "final_score_authorized": False}
         )
         # Third-party timestamps are discovery hints, NOT employer original
@@ -1041,7 +1058,7 @@ def evaluate_observations(observations: list[dict[str, Any]],
         "vacancy_exhaustive_return_all_verified", "FALSE").strip().upper() == "TRUE"
     candidates, counts = screen_review_candidates(
         observations, tables, policy, today=today,
-        limit=review_budget, count_overflow=exhaustive,
+        limit=review_budget, count_overflow=exhaustive, page_cache=page_cache,
     )
     active_ids = {r["source_id"] for r in tables["Bronnen"]
                   if r.get("status", "").casefold() == "active"}
@@ -1052,7 +1069,10 @@ def evaluate_observations(observations: list[dict[str, Any]],
         {**_scoped_observation_identity(row), "_source_job_id_before_clustering": row.get("source_job_id")}
         for row in observations if isinstance(row, dict)
         and not _is_nonproduction(row, prefixes)
-        and verified_source_account(row, active_ids=active_ids) is not None
+        and (verified_source_account(row, active_ids=active_ids) is not None
+             or (policy.high_income_required and verified_direct_page(
+                 row, page_cache.get(_safe_candidate_url(row.get("canonical_url") or row.get("url"))),
+                 source_rows=tables["Bronnen"], today=today)))
     ]
     # Only active, nonproduction observations may supply an ATS URL to the
     # independent discovery probe. Never give third-party rows ATS authority.
@@ -1113,7 +1133,7 @@ def evaluate_observations(observations: list[dict[str, Any]],
         url = candidate["official_role_candidate_url"]
         original = originals.get(url)
         if (original is None or candidate["official_checks"]["official_role"]
-                != "confirmed_current_public_ats"):
+                not in {"confirmed_current_public_ats", "confirmed_current_public_direct"}):
             # A Google/board hit is NOT official evidence. Nevertheless, if it
             # provides an exact approved ATS role/apply link, check that link
             # automatically with bounded first-party GET requests. Report
@@ -1193,7 +1213,7 @@ def evaluate_observations(observations: list[dict[str, Any]],
         decision = validate_assessment(
             original, candidate, page, assessments.get(url), config=config,
             evidence=tables["CandidateEvidence"], policy=policy, today=today,
-            missing=missing, active_ids=active_ids,
+            missing=missing, active_ids=active_ids, source_rows=tables["Bronnen"],
         )
         if decision["status"] == "verified":
             verified.append(decision["engine_input"])
