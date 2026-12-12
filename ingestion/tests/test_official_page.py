@@ -67,6 +67,41 @@ class OfficialPageTests(unittest.TestCase):
         fetch.assert_not_called()
         self.assertEqual(result["status"],"unverified")
     @patch("vacature_ingestion.official_page._fetch_html")
+    def test_old_exact_role_skips_separate_application_read(self,fetch):
+        old = HTML.replace("2026-10-18", "2026-09-01")
+        fetch.return_value = (200,old)
+        result=fetch_official_page_evidence(row(),active_ids={"ashby"},today=TODAY,
+                                            max_posting_age_days=14)
+        self.assertEqual(result["application_check_skipped"],"official_original_post_too_old")
+        self.assertEqual(result["status"],"matching_first_party_jobposting")
+        self.assertEqual(result["structured"]["date_posted"],"2026-09-01")
+        self.assertIsNone(result["apply_http_status"])
+        fetch.assert_called_once_with(row()["canonical_url"])
+
+    @patch("vacature_ingestion.official_page._fetch_html")
+    def test_expired_exact_role_skips_separate_application_read(self,fetch):
+        expired=HTML.replace('"datePosted":"2026-10-18"', '"datePosted":"2026-10-18","validThrough":"2026-10-18"')
+        fetch.return_value=(200,expired)
+        result=fetch_official_page_evidence(row(),active_ids={"ashby"},today=TODAY,
+                                            max_posting_age_days=14)
+        self.assertEqual(result["application_check_skipped"],"official_job_expired")
+        fetch.assert_called_once_with(row()["canonical_url"])
+
+    @patch("vacature_ingestion.official_page._fetch_html")
+    def test_unknown_or_current_date_does_not_skip_application_read(self,fetch):
+        for body in (HTML,HTML.replace('"datePosted":"2026-10-18",',''),
+                     HTML.replace('"hiringOrganization":{"name":"Acme"}',
+                                  '"hiringOrganization":{"name":"Different Employer"}')
+                         .replace("2026-10-18","2026-09-01")):
+            with self.subTest(body=body):
+                fetch.reset_mock()
+                fetch.side_effect=[(200,body),(200,"<html lang='en'><body>Apply</body></html>")]
+                result=fetch_official_page_evidence(row(),active_ids={"ashby"},today=TODAY,
+                                                    max_posting_age_days=14)
+                self.assertNotIn("application_check_skipped",result)
+                self.assertEqual(fetch.call_count,2)
+
+    @patch("vacature_ingestion.official_page._fetch_html")
     def test_application_language_from_separate_page(self,fetch):
         fetch.side_effect=[(200,HTML),(200,"<html lang='en'><body>Apply</body></html>")]
         result=fetch_official_page_evidence(row(),active_ids={"ashby"},today=TODAY)
