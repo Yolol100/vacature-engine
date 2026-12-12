@@ -59,6 +59,16 @@ class DataRouteAuditTests(unittest.TestCase):
         self.assertIsNone(c["apply_url_hint"])
         self.assertEqual(c["provider_date"],"2026-12-10T12:00:00Z")
 
+    def test_nullable_company_does_not_discard_valid_page_or_invent_employer(self):
+        result=parse_page(self.task,self.url,payload([item(),item(2,company=None)]),JSON,STATE)
+        self.assertEqual(result["records"],2)
+        self.assertEqual(len(result["candidates"]),2)
+        self.assertEqual(result["candidates"][1]["employer"],"")
+        self.assertEqual(result["candidates"][1]["verification_status"],"discovery_only")
+        self.assertEqual(result["candidates"][0]["employer"],"Fixture Employer")
+        with self.assertRaises(ValueError):
+            parse_page(self.task,self.url,payload([item(company="not-an-object")]),JSON,STATE)
+
     def test_api_pagination_and_repeat_guard(self):
         first=payload([item(i) for i in range(1,26)],total=26,has_more=True)
         a=parse_page(self.task,self.url,first,JSON,STATE)
