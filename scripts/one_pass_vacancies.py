@@ -37,7 +37,7 @@ from vacature_ingestion.official_review import (
 )
 from vacature_ingestion.official_page import (
     fetch_official_page_evidence, probe_discovery_official_ats_link,
-    verified_source_account, verified_direct_page,
+    verified_source_account, verified_direct_page, exact_official_role_page, official_role_facts,
 )
 from vacature_ingestion.requirement_match import compare_requirements, compare_requirement_dimensions
 from vacature_ingestion.final_review import (
@@ -911,7 +911,7 @@ def screen_review_candidates(observations: list[dict[str, Any]],
             evidence=tables["CandidateEvidence"], policy=policy, today=today,
         )
         if direct_page:
-            info = direct_page["structured"]
+            info = official_role_facts(direct_page)
             verified_signals.update(
                 official_role="confirmed_current_public_direct",
                 role_open="present_on_linked_employer_page",
@@ -998,11 +998,9 @@ def _official_page_exclusion(page: dict[str, Any], policy: VacancyPolicy,
     """Only definitive first-party closure/expiry/old-original proof can drop a role."""
     if page.get("status") == "closed_at_exact_ats_route":
         return "official_job_route_closed"
-    if page.get("status") != "matching_first_party_jobposting":
+    if not exact_official_role_page(page):
         return None
-    info = page.get("structured")
-    if not isinstance(info, dict):
-        return None
+    info = official_role_facts(page)
     if info.get("expired_by_valid_through") is True:
         return "official_job_expired"
     posted = info.get("date_posted")
@@ -1186,7 +1184,7 @@ def evaluate_observations(observations: list[dict[str, Any]],
             if page.get("apply_http_status") == 200
             and page.get("application_form_detected") is True else None
         )
-        locations = (page.get("structured") or {}).get("applicant_locations")
+        locations = official_role_facts(page).get("applicant_locations")
         first_party_location = (
             ", ".join(locations) if isinstance(locations, list)
             and all(isinstance(x, str) for x in locations) else ""
@@ -1202,6 +1200,11 @@ def evaluate_observations(observations: list[dict[str, Any]],
             candidate["official_structured_date"] = structured.get("date_posted")
             candidate["official_structured_remote"] = structured.get("remote_signal")
             candidate["official_applicant_locations"] = structured.get("applicant_locations")
+        elif exact_official_role_page(page):
+            visible = official_role_facts(page)
+            candidate["official_visible_original_date"] = visible.get("date_posted")
+            candidate["official_visible_remote"] = visible.get("remote_signal")
+            candidate["official_applicant_locations"] = visible.get("applicant_locations")
         reason = _official_page_exclusion(page, policy, today)
         if reason is not None:
             exclusions[reason] += 1
