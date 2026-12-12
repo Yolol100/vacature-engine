@@ -140,16 +140,22 @@ def _jobposting_nodes(value: Any):
             yield from _jobposting_nodes(graph)
 
 
+def _identity_text(value: str) -> str:
+    # Equivalent typographic dash separators occur in actual employer H1s
+    # versus JSON-LD. Preserve every other character and word boundary.
+    return " ".join(re.sub(r"[-\u2010\u2011\u2012\u2013\u2014\u2015]", " ",
+                           value.casefold()).split())
+
+
 def _matches_identity(signals: dict[str, Any], title: str, employer: str) -> bool:
     posted_title = signals.get("title")
     org = signals.get("hiring_organization")
     if not isinstance(posted_title, str) or not isinstance(org, str):
         return False
-    normal = lambda s: " ".join(s.casefold().replace("-", " ").split())
-    a, b = normal(posted_title), normal(title)
+    a, b = _identity_text(posted_title), _identity_text(title)
     if a != b:
         return False
-    company, expected = normal(org), normal(employer)
+    company, expected = _identity_text(org), _identity_text(employer)
     return company == expected
 
 
@@ -173,8 +179,8 @@ def extract_ats_page_signals(html: str, *, title: str, employer: str, today: dat
                 "status": "no_unique_matching_first_party_jobposting"}
     # Search Central requires structured facts to match visible page content.
     # Script/meta/hidden text must never by itself establish a real opening.
-    visible = " ".join(" ".join(parser._visible).casefold().split())
-    expected = " ".join(title.casefold().split())
+    visible = _identity_text(" ".join(parser._visible))
+    expected = _identity_text(title)
     if not expected or expected not in visible:
         return {"page_language": parser.language, "structured": None,
                 "status": "structured_role_not_visible_on_page"}
