@@ -1,4 +1,6 @@
 """Synthetic current-policy regression fixtures, no live provider calls."""
+import copy
+import itertools
 import unittest
 from datetime import timedelta
 
@@ -25,6 +27,7 @@ def strict_fixture():
         "vacancy_allowed_employer_regions": "world_bank_high_income",
         "vacancy_income_classification_id": "world_bank_fy2027",
         "allowed_work_locations": "NL",
+        "target_role_families": "wordpress_ecosystem",
         "vacancy_require_verified_salary_for_final": "TRUE",
         "vacancy_browser_fallback_if_under_target": "TRUE",
         "min_monthly_salary_eur": "3000",
@@ -120,11 +123,60 @@ class HighIncomePolicyTests(unittest.TestCase):
                          ("min_monthly_salary_eur", "2999"),
                          ("max_posting_age_days", "15"),
                          ("vacancy_browser_fallback_if_under_target", "FALSE"),
-                         ("allowed_work_locations", "US")):
+                         ("allowed_work_locations", "US"),
+                         ("target_role_families", "ai_workflow_automation"),
+                         ("target_role_families", "wordpress_ecosystem,web_design_development"),
+                         ("allowed_listing_languages", "en,de")):
             t, _, _, _ = strict_fixture()
             config_set(t, key, val)
             with self.subTest(key=key), self.assertRaises(ValueError):
                 policy_from_config({r["key"]: r["value"] for r in t["Config"]})
+
+    def test_current_policy_cross_product_of_200_prelabelled_synthetic_cases(self):
+        # Independent hand-written pass/fail labels for each scenario dimension.
+        # Synthetic gate regression, not empirical precision/recall or live evidence.
+        geo = (
+            ({"employer_country_code": "CA"}, True),
+            ({"employer_country_code": "PH"}, False),
+            ({"hiring_market": "usa_only"}, False),
+            ({"hiring_market_verified": False}, False),
+            ({"low_wage_targeted_offshore": True}, False),
+        )
+        salary = (
+            ({"eur_per_currency_unit": 0.65}, True),
+            ({"eur_per_currency_unit": 0.6}, True),  # exactly EUR 3000/month
+            ({"eur_per_currency_unit": 0.5998}, False),
+            ({"guaranteed_base_pay": False}, False),
+            ({"amount_is_actual_contract": False}, False),
+        )
+        requirements = (
+            ("complete", True),
+            ("incomplete", False),
+            ("unknown_mandatory", False),
+            ("invented_quote", False),
+        )
+        ownership = (("verified", True), ("unknown", False))
+        base = strict_fixture()
+        count = 0
+        for (g, g_ok), (s, s_ok), (req, r_ok), (owner, o_ok) in itertools.product(
+                geo, salary, requirements, ownership):
+            count += 1
+            with self.subTest(geo=g, salary=s, requirement=req, ownership=owner):
+                t, row, page, a = copy.deepcopy(base)
+                proof = a["search_policy_evidence"]
+                proof.update(g)
+                proof["salary_evidence"].update(s)
+                a["employer_verification"]["status"] = owner
+                if req == "incomplete":
+                    a["requirements_complete"] = False
+                elif req == "unknown_mandatory":
+                    a["requirements"][0].update(outcome="unknown", candidate_evidence=[])
+                elif req == "invented_quote":
+                    a["requirements"][0]["quote"] = "A requirement absent from the official page."
+                expected = g_ok and s_ok and r_ok and o_ok
+                result = run(t, row, page, a)
+                self.assertEqual(len(result["final_recommendations"]), int(expected))
+        self.assertEqual(count, 200)
 
     def test_external_fallback_counts_unique_roles_and_never_claims_run(self):
         row = {"canonical_url": URL}
