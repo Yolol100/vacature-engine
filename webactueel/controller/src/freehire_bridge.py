@@ -49,6 +49,19 @@ def search_plan(config, *, offset=0, limit=100):
 def _url(value):
     return _safe_candidate_url(value)
 
+def _provider_salary_hint(job):
+    """Retain native detail or search-enrichment evidence, never a verified salary."""
+    detail=job.get("salary")
+    if isinstance(detail,dict) and detail:
+        return detail, "detail_salary"
+    enrichment=job.get("enrichment")
+    if isinstance(enrichment,dict):
+        fields=("salary_min","salary_max","salary_currency","salary_period")
+        hint={k:enrichment[k] for k in fields if k in enrichment and enrichment[k] is not None}
+        if hint:
+            return hint, "search_enrichment"
+    return None, None
+
 def _record(job):
     if not isinstance(job,dict):
         raise ValueError("invalid Freehire Job")
@@ -60,13 +73,14 @@ def _record(job):
     desc=job.get("description") or job.get("blurb") or ""
     if not isinstance(desc,str):
         raise ValueError("invalid listing text")
+    salary_hint,salary_source=_provider_salary_hint(job)
     source=job.get("source")
     external=job.get("external_id")
     identities=["freehire:"+slug]+(["provider:"+source+":"+external] if isinstance(source,str) and source and isinstance(external,str) and external else [])
     return {"identity":identities[0],"identity_keys":identities,"title":title,"employer":job.get("company"),
             "provider_urls":urls,"exact_role_url_hints":[u for u in urls if is_role_specific_vacancy_url(u)],
             "canonical_url_hint":next((u for u in urls if is_role_specific_vacancy_url(u)),None),
-            "provider_posted_at":job.get("posted_at"),"provider_salary":job.get("salary"),
+            "provider_posted_at":job.get("posted_at"),"provider_salary":salary_hint,"provider_salary_source":salary_source,
             "provider_work_mode":job.get("work_mode"),"provider_countries":job.get("countries"),
             "provider_regions":job.get("regions"),"provider_closed_at":job.get("closed_at"),
             "provider_reality":job.get("reality"),"provider_ghost":job.get("ghost"),

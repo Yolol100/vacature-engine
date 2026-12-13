@@ -35,6 +35,28 @@ class BridgeTests(unittest.TestCase):
         for key in ("original_publication_verified","remote_verified","salary_verified","final_score_authorized"):
             self.assertIs(item[key],False)
         self.assertEqual(item["verification_status"],"discovery_only")
+    def test_native_search_salary_is_preserved_as_unverified_hint(self):
+        raw=dict(JOB)
+        raw.pop("salary")
+        raw["enrichment"]={"salary_min":48000,"salary_max":60000,"salary_currency":"EUR","salary_period":"year","guaranteed_base_pay":True}
+        r=import_pages([page([raw])],CONFIG)
+        item=r["candidates"][0]
+        self.assertEqual(item["provider_salary"],{"salary_min":48000,"salary_max":60000,"salary_currency":"EUR","salary_period":"year"})
+        self.assertEqual(item["provider_salary_source"],"search_enrichment")
+        self.assertFalse(item["salary_verified"])
+        self.assertFalse(item["final_score_authorized"])
+        self.assertEqual(r["verified_count"],0)
+    def test_native_detail_salary_and_absent_hints(self):
+        raw=dict(JOB,enrichment={"salary_min":1})
+        item=import_pages([page([raw])],CONFIG)["candidates"][0]
+        self.assertEqual(item["provider_salary"],JOB["salary"])
+        self.assertEqual(item["provider_salary_source"],"detail_salary")
+        for malformed in (None, [], "untrusted", {}):
+            raw=dict(JOB,salary=None,enrichment=malformed)
+            item=import_pages([page([raw])],CONFIG)["candidates"][0]
+            self.assertIsNone(item["provider_salary"])
+            self.assertIsNone(item["provider_salary_source"])
+            self.assertFalse(item["salary_verified"])
     def test_exact_history_and_cross_query_dedupe(self):
         r=import_pages([page([JOB]),page([JOB],query="WooCommerce")],CONFIG)
         self.assertEqual(len(r["candidates"]),1)
