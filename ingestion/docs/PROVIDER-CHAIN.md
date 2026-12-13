@@ -41,8 +41,11 @@ yield deduplicated ats_board_hints, never automatic activation. After a
 same-day independent check of an employer-owned page linking to its public
 ATS board, the trusted controller may supply a binding with exactly employer,
 employer_url, board_url, checked_on (Amsterdam date), ownership_evidence.
-The planner derives only documented Greenhouse global, Lever global/EU and
-Ashby public GET routes. It rejects missing evidence fields, stale dates,
+The candidate planner derives documented Greenhouse global, Lever global/EU,
+Ashby, Workable public account, Personio XML, Teamtailor RSS, SmartRecruiters
+public Posting API and Pinpoint public posting JSON routes for independently
+reviewed bindings. Existing egress authorization is still required; the
+candidate code is not deployment or host approval. It rejects missing evidence fields, stale dates,
 duplicate tenants, generic/private/malformed URLs, raw hit objects and
 unsupported routes. The caller remains responsible for actual ownership and
 terms; a text assertion is not cryptographic proof. EU Greenhouse and other
@@ -59,6 +62,45 @@ are excluded. Do not replay refusals or treat the reference as access approval.
 Fresh online discovery is allowed at any unmet target; the old source list is
 not required. Official role/form verification is still allowed and necessary;
 no automatic broad HTML collection.
+
+## Indie/open-source source discovery
+
+Use the public provider and tenant directories in [freehire](https://github.com/strelov1/freehire),
+[openroles](https://github.com/datascry/openroles),
+[Job Forager](https://github.com/nipunsomani/job-forager), and the
+[ATS job boards dataset](https://huggingface.co/datasets/storesignalhq/ats-job-boards)
+as research references, not authoritative source activations. Their breadth,
+shared normalization and per-employer adapters are useful design precedents;
+no third-party code, whole dataset, scheduler, personal profile, or paid API
+is added. Public board lists remain untrusted hints until current employer
+ownership, source terms and access are independently reviewed. A provider's
+advertised total is not our verified coverage. Do not guess slugs or scrape
+all tenants just because an external directory contains them.
+
+Official docs for additional routes:
+- https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page
+- https://developer.personio.de/v1.0/reference/get_xml
+- https://support.teamtailor.com/en/articles/11171756-rss-feed-how-to-guide
+- https://developers.smartrecruiters.com/docs/endpoints
+- https://developers.pinpointhq.com/docs/jobs-json-endpoint
+
+Research-only (not active adapters or egress approval): Recruitee, BambooHR,
+Breezy, Rippling, Workday, Oracle HCM, iCIMS, SAP SuccessFactors, ADP,
+UKG, Paylocity, Taleo, Jobvite, Zoho Recruit, JazzHR, JOIN, Jobylon,
+TalentLyft, Factorial, Manatal, Homerun, Eightfold, Phenom, PageUp,
+ApplicantPro, ApplicantStack, CareerPlug, Hireology, HRMDirect,
+Hirebridge, Workstream, Apploi, Cornerstone, Softgarden, Coveto,
+Hireserve, Bullhorn, Avature, Freshteam, Comeet, Gem, Deel, HiBob and
+all other providers in the upstream catalogs. Use public exact role pages
+for permitted manual research until a provider's public contract, terms,
+pagination, ownership and egress are proven. No authenticated endpoints,
+hidden APIs, bypasses or automatic source promotions.
+
+Google Sheets remains the single private policy, CV evidence, feedback and
+application history source. The old Bronnen tab is optional research only;
+GitHub owns adapter code and tested source definitions, not personal data.
+New tenant bindings are reviewed per run via the existing bounded snapshot.
+Do not create a second register or duplicate application tracking.
 
 ## Runtime and compatibility
 
