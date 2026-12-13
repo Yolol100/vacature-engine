@@ -244,6 +244,53 @@ def _has_explicit_nl_applicant_exclusion(page: dict[str, Any]) -> bool:
             _OFFICIAL_NL_APPLICANT_EXCLUSION.search(visible[:25_000]) is not None)
 
 
+# Recognize explicit publication labels conservatively. Do not use a feed
+# timestamp, page-modification date, or a generic search-index date as proof.
+_PUBLICATION_LABEL = re.compile(
+    r"\b(?:original(?:ly)?\s+(?:posted|published)(?:\s+on)?|date\s+posted|"
+    r"posted\s+on|publication\s+date|published\s+on|"
+    r"oorspronkelijk\s+gepubliceerd(?:\s+op)?|publicatiedatum|"
+    r"gepubliceerd\s+op|geplaatst\s+op)\s*[:\-]?\s*", re.I,
+)
+
+
+def _structured_publication_fact(fact: Any, page: dict[str, Any], visible: str) -> bool:
+    """Reuse the exact role's normalized original JobPosting date, not a board hint.
+
+    The specialist must inspect the complete official role for any repost or
+    conflicting date and affirm that the visible original date is consistent
+    or not displayed. Recognizable visible labels must agree with the ISO
+    date; ambiguous formats require the existing literal visible proof route.
+    """
+    if (not isinstance(fact, dict)
+            or fact.get("source") != "official_jobposting_datePosted"
+            or fact.get("visible_date_review") != "consistent_or_not_displayed"
+            or fact.get("quote") not in (None, "")
+            or page.get("status") != "matching_first_party_jobposting"
+            or page.get("job_http_status") != 200
+            or not visible):
+        return False
+    info = official_role_facts(page)
+    posted = info.get("date_posted")
+    if (info.get("is_job_posting") is not True
+            or info.get("date_posted_valid") is not True
+            or not isinstance(posted, str)
+            or fact.get("value") != posted):
+        return False
+    try:
+        if date.fromisoformat(posted).isoformat() != posted:
+            return False
+    except ValueError:
+        return False
+    for label in _PUBLICATION_LABEL.finditer(visible):
+        # A contradictory or non-ISO explicit visible date is not silently
+        # ignored. The specialist must use the literal evidence route.
+        match = re.match(r"\d{4}-\d{2}-\d{2}(?!\d)", visible[label.end():])
+        if match is None or match.group() != posted:
+            return False
+    return True
+
+
 def automated_ranking_blockers(candidate: dict[str, Any], page: dict[str, Any],
                               policy: VacancyPolicy, today: date) -> list[str]:
     """Non-overridable machine checks plus the specialist-owned proof gates."""
@@ -432,6 +479,10 @@ def validate_assessment(
     for key in ("fully_remote", "netherlands_execution", "original_publication",
                 "application_language", "required_languages"):
         fact = facts.get(key)
+        if key == "original_publication" and isinstance(fact, dict) and fact.get("source") is not None:
+            if not _structured_publication_fact(fact, page, visible):
+                pending.append("visible_employer_fact:" + key)
+            continue
         allowed_text = visible + " " + application_visible if key == "application_language" else visible
         if (not isinstance(fact, dict) or len(_text(fact.get("quote"))) < 5
                 or _text(fact.get("quote")) not in allowed_text):
