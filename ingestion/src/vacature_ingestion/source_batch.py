@@ -313,6 +313,16 @@ def routes_for(rows, specs, policy):
             region = spec.get("options",{}).get("api_region")
             host = "api.eu.lever.co" if region == "eu" else "api.lever.co"
             add(ids,f"https://{host}/v0/postings/{account}","lever",{"mode":"json","limit":100},"tenant_listing")
+        elif adapter == "recruitee" and spec.get("options", {}).get("reviewed_board_url"):
+            opts = spec["options"]
+            if (policy.get("data_only") is not True or spec.get("endpoint")
+                    or not re.fullmatch(r"data-tenant-[a-f0-9]{24}", str(opts.get("registry_source_id", "")))
+                    or not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", account)
+                    or account in {"www", "api", "docs", "support", "jobs", "careers", "login"}
+                    or opts["reviewed_board_url"] != f"https://{account}.recruitee.com"):
+                continue
+            add(ids, f"https://{account}.recruitee.com/api/feeds/offers.xml",
+                AYBI_KIND, scope="tenant_listing")
         elif adapter in {"gem", "polymer"} and spec.get("options", {}).get("reviewed_board_url"):
             opts = spec["options"]
             if (policy.get("data_only") is not True or spec.get("endpoint")
@@ -926,8 +936,8 @@ def parse_page(task,url,raw,meta,state):
     elif kind == AYBI_KIND:
         records = parse_public_feed(task, url, raw, meta, state)
         listing = bool(records)
-        complete = task.get("source_ids") == [AYBI_SOURCE]
-        if not listing and complete:
+        complete = task.get("source_ids") == [AYBI_SOURCE] or "recruitee" in task.get("source_ids", [])
+        if not listing and task.get("source_ids") == [AYBI_SOURCE]:
             no_hiring = {"source_id":AYBI_SOURCE,"scope":"public_employer_feed_only",
                          "proves_complete_listing":True,"evidence_kind":"validated_empty_xml_offers"}
     elif kind=="personio":

@@ -44,7 +44,7 @@ employer_url, board_url, checked_on (Amsterdam date), ownership_evidence.
 The candidate planner derives documented Greenhouse global, Lever global/EU,
 Ashby, Workable public account, Personio XML, Teamtailor RSS, SmartRecruiters
 public Posting API, Pinpoint public posting JSON, Gem Job Board API and
-Polymer Public API routes for independently reviewed bindings. Existing egress authorization is still required; the
+Polymer Public API, and Recruitee public XML offer-feed routes for independently reviewed bindings. Existing egress authorization is still required; the
 candidate code is not deployment or host approval. It rejects missing evidence fields, stale dates,
 duplicate tenants, generic/private/malformed URLs, raw hit objects and
 unsupported routes. The caller remains responsible for actual ownership and
@@ -86,7 +86,7 @@ Official docs for additional routes:
 - https://api.gem.com/job_board/v0/reference
 - https://developer.polymer.co/
 
-Research-only (not active adapters or egress approval): Recruitee, BambooHR,
+Research-only (not active adapters or egress approval): BambooHR,
 Breezy, Rippling, Workday, Oracle HCM, iCIMS, SAP SuccessFactors, ADP,
 UKG, Paylocity, Taleo, Jobvite, Zoho Recruit, JazzHR, JOIN, Jobylon,
 TalentLyft, Factorial, Manatal, Homerun, Eightfold, Phenom, PageUp,
@@ -95,7 +95,20 @@ Hirebridge, Workstream, Apploi, Cornerstone, Softgarden, Coveto,
 Hireserve, Bullhorn, Avature, Freshteam, Comeet, Deel, HiBob and
 all other providers in the upstream catalogs. Recruitee requires a customer
 Careers Site token from 2027-02-10 (https://docs.recruitee.com/reference/authentication-1);
-no new short-lived unauthenticated adapter is added. Jobylon feeds require
+the documented XML offer feed is explicitly outside that token scope.
+Use only https://{reviewed-tenant}.recruitee.com/api/feeds/offers.xml with
+the existing bounded XML parser, exact same-tenant role URLs and independently
+reviewed ownership; no JSON /api/offers or credential route is added.
+Official feed documentation:
+https://support.recruitee.com/en/articles/8213076-faq-api and
+https://support.recruitee.com/en/articles/8206006-faq-data-export .
+BambooHR job summaries require authenticated ATS permissions
+(https://documentation.bamboohr.com/reference/get-job-summaries).
+Breezy requires authorized API access
+(https://help.breezy.hr/en/articles/15948850-can-i-generate-a-breezy-api-access-token).
+Rippling's official REST API requires an authorized token
+(https://developer.rippling.com/documentation/rest-api/essentials/api-tokens).
+Undocumented public UI endpoints remain research-only, not automatic acquisition. Jobylon feeds require
 customer setup (https://developer.jobylon.com/feed-api); do not guess feed hashes.
 For offline catalog triage, prepare_ats_catalog_hints(board_urls,
 blocked_route_prefixes=...) accepts up to 5,000 public URLs per batch. It

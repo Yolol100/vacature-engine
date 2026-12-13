@@ -197,6 +197,7 @@ _DYNAMIC_PROVIDERS = {
     "pinpoint": "https://www.pinpointhq.com/",
     "gem": "https://jobs.gem.com/",
     "polymer": "https://jobs.polymer.co/",
+    "recruitee": "https://recruitee.com/",
 }
 
 
@@ -249,6 +250,10 @@ def prepare_ats_catalog_hints(board_urls, *, blocked_route_prefixes=()):
                          and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", hint["account"])
                          and hint["account"].casefold() not in {
                              "j", "job", "jobs", "careers", "api", "login", "search", "apply"})
+            if hint["provider"] == "recruitee":
+                supported = bool(supported and re.fullmatch(
+                    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", hint["account"])
+                    and hint["account"] not in {"www", "docs", "support"})
             if blocked(board):
                 counts["invalid_or_denied"] += 1
                 continue
@@ -381,7 +386,9 @@ def data_first_plan(config, specs, *, bindings=None, today=None):
         if provider in {"workable", "smartrecruiters", "gem", "polymer"} and account.casefold() in {
                 "j", "jobs", "job", "careers", "api", "login", "search", "apply"}:
             raise ValueError("Generic provider navigation is not a tenant")
-        if provider in {"personio", "teamtailor", "pinpoint"} and not re.fullmatch(
+        if provider == "recruitee" and account in {"www", "api", "docs", "support", "jobs", "careers", "login"}:
+            raise ValueError("Generic provider navigation is not a tenant")
+        if provider in {"personio", "teamtailor", "pinpoint", "recruitee"} and not re.fullmatch(
                 r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", account):
             raise ValueError("Exact DNS tenant label required")
         if provider == "greenhouse" and ".eu." in board.hostname:
@@ -402,7 +409,7 @@ def data_first_plan(config, specs, *, bindings=None, today=None):
         options = {"registry_source_id": sid}
         if provider == "lever":
             options["api_region"] = region
-        if provider in {"personio", "teamtailor", "pinpoint", "smartrecruiters", "workable", "gem", "polymer"}:
+        if provider in {"personio", "teamtailor", "pinpoint", "smartrecruiters", "workable", "gem", "polymer", "recruitee"}:
             options["reviewed_board_url"] = board_url.rstrip("/")
         if provider == "personio":
             options["personio_tld"] = board.hostname.rsplit(".", 1)[-1]

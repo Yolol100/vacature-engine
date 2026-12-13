@@ -125,8 +125,8 @@ class DataFirstTests(unittest.TestCase):
             "https://127.0.0.1/jobs",
             "https://upwork.com/jobs",
         ],blocked_route_prefixes=["https://jobs.lever.co/blocked"])
-        self.assertEqual(out["counts"]["reviewable"],2)
-        self.assertEqual(out["counts"]["research_only"],2)
+        self.assertEqual(out["counts"]["reviewable"],3)
+        self.assertEqual(out["counts"]["research_only"],1)
         self.assertEqual(out["counts"]["duplicates"],1)
         self.assertEqual(out["counts"]["invalid_or_denied"],4)
         self.assertTrue(all(not h["automatic_fetch"] for h in out["ats_board_hints"]))
@@ -207,7 +207,7 @@ class DataFirstTests(unittest.TestCase):
             parse_page(t,task_url(t,state),json.dumps({"data":[dict(row,url=role.replace("fictional.","other."))]}).encode(),{"status":200},state)
 
     def test_recognized_nonimplemented_board_is_research_only(self):
-        out = prepare_external_hits([{"url":"https://fictional.recruitee.com/o/wordpress-developer",
+        out = prepare_external_hits([{"url":"https://fictional.bamboohr.com/careers/123",
                                      "title":"WordPress Developer"}],
                     registered_role_urls=[],prior_role_urls=[],seen_external_urls=[])
         hint, = out["ats_board_hints"]
@@ -215,6 +215,36 @@ class DataFirstTests(unittest.TestCase):
         self.assertEqual(hint["status"], "research_only_provider_not_implemented")
         with self.assertRaises(ValueError):
             data_first_plan(config(),SPECS,today=TODAY,bindings=[binding(hint["careers_url"])])
+
+    def test_reviewed_recruitee_uses_public_xml_not_token_api(self):
+        board = "https://fictional.recruitee.com"
+        p = data_first_plan(config(), SPECS, today=TODAY, bindings=[binding(board)])
+        self.assertEqual(len(p["tasks"]), 42)
+        task, = [t for t in p["tasks"] if t["kind"] == "recruitee_official_xml"]
+        url = board + "/api/feeds/offers.xml"
+        self.assertEqual(task["base_url"], url)
+        state = {"page": 1, "cursor": None, "page_keys": []}
+        raw = b"""<offers><offer><id>123</id><title>WordPress Engineer</title>
+            <careers_url>https://fictional.recruitee.com/o/wordpress-engineer</careers_url>
+            <slug>wordpress-engineer</slug><description>Build WordPress websites</description>
+            <published_at>2026-12-01T00:00:00Z</published_at>
+            <country_code>NL</country_code><remote>true</remote><hybrid>false</hybrid>
+            <on_site>false</on_site></offer></offers>"""
+        meta = {"status": 200, "content_type": "application/xml"}
+        out = parse_page(task, task_url(task, state), raw, meta, state)
+        self.assertTrue(out["complete"])
+        self.assertEqual(len(out["candidates"]), 1)
+        self.assertEqual(out["candidates"][0]["verification_status"], "discovery_only")
+        self.assertEqual(out["candidates"][0]["url"], board + "/o/wordpress-engineer")
+        with self.assertRaises(ValueError):
+            parse_page(task, url, raw.replace(b"fictional.recruitee.com", b"other.recruitee.com"), meta, state)
+        with self.assertRaises(ValueError):
+            parse_page(task, url, b"<!DOCTYPE offers><offers/>", meta, state)
+        empty = parse_page(task, url, b"<offers/>", meta, state)
+        self.assertNotIn("official_no_hiring_statement", empty)
+        for bad in ("https://www.recruitee.com", board + "/api/offers", board + "?token=x"):
+            with self.assertRaises(ValueError):
+                data_first_plan(config(), SPECS, today=TODAY, bindings=[binding(bad)])
 
     def test_untrusted_or_unsupported_dynamic_bindings_fail_closed(self):
         bad = [
