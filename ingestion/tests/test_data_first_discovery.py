@@ -1,5 +1,6 @@
 """Data-first replacement: no legacy source input, no HTML auto-discovery."""
 import copy
+import csv
 import json
 import tempfile
 import unittest
@@ -8,7 +9,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from vacature_ingestion.current_discovery import (
-    data_first_plan, registered_scan, external_query_plan, prepare_external_hits, prepare_ats_catalog_hints,
+    data_first_plan, registered_scan, external_query_plan, prepare_external_hits, prepare_ats_catalog_hints, prepare_ats_catalog_csv,
+    main as discovery_main,
 )
 from vacature_ingestion.source_batch import StopScan, main as batch_main, parse_page, task_url, job_key
 from vacature_ingestion.registry_filter import RegistrySourceError
@@ -132,6 +134,35 @@ class DataFirstTests(unittest.TestCase):
         self.assertEqual(out["register_writes"],0)
         with self.assertRaises(ValueError):
             data_first_plan(config(),SPECS,today=TODAY,bindings=out["ats_board_hints"][:1])
+
+    def test_real_directory_board_shape_and_global_csv_deduplication(self):
+        teamtailor = "https://fictional.teamtailor.com"
+        urls = [teamtailor + "/jobs"] + [
+            "https://jobs.lever.co/company" + str(i) for i in range(4999)
+        ] + [teamtailor, "https://fictional.bamboohr.com/careers"]
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp)/"boards.csv", Path(tmp)/"hints.json"
+            with src.open("w", encoding="utf-8", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["ats", "board_url", "api_url"])
+                for url in urls:
+                    w.writerow(["untrusted provider", url, "https://127.0.0.1/private"])
+            result = prepare_ats_catalog_csv(src)
+            self.assertEqual(result["counts"], {"raw_urls":5002,"invalid_or_denied":0,
+                "duplicates":1,"reviewable":5000,"research_only":1})
+            self.assertEqual(result["batches"], 2)
+            hint = result["ats_board_hints"][0]
+            self.assertEqual(hint["careers_url"], teamtailor)
+            self.assertEqual(hint["catalog_board_url"], teamtailor + "/jobs")
+            self.assertFalse(any(h["automatic_fetch"] for h in result["ats_board_hints"]))
+            self.assertEqual(discovery_main(["catalog","--input",str(src),"--out",str(dst)]),0)
+            self.assertEqual(json.loads(dst.read_text()),result)
+            denied=prepare_ats_catalog_csv(src,blocked_route_prefixes=[teamtailor])
+            self.assertEqual(denied["counts"]["invalid_or_denied"],2)
+            self.assertEqual(denied["counts"]["reviewable"],4999)
+            with self.assertRaises(ValueError):
+                src.write_text("ats,api_url\nfixture,https://127.0.0.1/private\n")
+                prepare_ats_catalog_csv(src)
 
     def test_smartrecruiters_exact_page_and_duplicate_guard(self):
         p = data_first_plan(config(), SPECS, today=TODAY,
