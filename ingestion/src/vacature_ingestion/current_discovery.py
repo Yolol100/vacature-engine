@@ -189,6 +189,11 @@ _DYNAMIC_PROVIDERS = {
     "greenhouse": "https://boards.greenhouse.io/",
     "lever": "https://jobs.lever.co/",
     "ashby": "https://jobs.ashbyhq.com/",
+    "workable": "https://apply.workable.com/",
+    "personio": "https://www.personio.com/",
+    "teamtailor": "https://www.teamtailor.com/",
+    "smartrecruiters": "https://jobs.smartrecruiters.com/",
+    "pinpoint": "https://www.pinpointhq.com/",
 }
 
 
@@ -242,6 +247,12 @@ def data_first_plan(config, specs, *, bindings=None, today=None):
                 or resolve_ats_url(owner_url) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", resolved["account"])):
             raise ValueError("Exact employer-owned public board required")
         provider, account = resolved["provider"], resolved["account"]
+        if provider in {"workable", "smartrecruiters"} and account.casefold() in {
+                "j", "jobs", "job", "careers", "api", "login", "search", "apply"}:
+            raise ValueError("Generic provider navigation is not a tenant")
+        if provider in {"personio", "teamtailor", "pinpoint"} and not re.fullmatch(
+                r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", account):
+            raise ValueError("Exact DNS tenant label required")
         if provider == "greenhouse" and ".eu." in board.hostname:
             # The existing global adapter cannot safely infer an EU API route.
             raise ValueError("EU Greenhouse bulk route not implemented")
@@ -260,6 +271,10 @@ def data_first_plan(config, specs, *, bindings=None, today=None):
         options = {"registry_source_id": sid}
         if provider == "lever":
             options["api_region"] = region
+        if provider in {"personio", "teamtailor", "pinpoint", "smartrecruiters", "workable"}:
+            options["reviewed_board_url"] = board_url.rstrip("/")
+        if provider == "personio":
+            options["personio_tld"] = board.hostname.rsplit(".", 1)[-1]
         selected.append({"source_id": provider, "adapter": provider, "account": account,
                          "employer": binding["employer"][:180], "options": options})
         provenance.append({"source_id": sid, "provider": provider, "account": account,
@@ -831,11 +846,14 @@ def prepare_external_hits(hits, *, registered_role_urls, prior_role_urls,
     hints = {}
     for item in queue:
         hint = resolve_ats_url(item["url"])
-        if (hint and hint["provider"] in _DYNAMIC_PROVIDERS
-                and not (hint["provider"] == "greenhouse" and ".eu." in urlsplit(hint["careers_url"]).hostname)
+        if (hint and hint["provider"] != "jobylon-ats"
                 and not blocked(hint["careers_url"])):
+            supported = (hint["provider"] in _DYNAMIC_PROVIDERS and not (
+                hint["provider"] == "greenhouse" and ".eu." in urlsplit(hint["careers_url"]).hostname))
             hints.setdefault(hint["careers_url"], {**hint, "from_role_url": item["url"],
-                "status": "independent_employer_binding_required", "automatic_fetch": False})
+                "status": "independent_employer_binding_required" if supported
+                          else "research_only_provider_not_implemented",
+                "automatic_fetch": False})
     counts["accepted"] = len(queue)
     return {"schema": "private-external-review-queue.v1", "counts": counts,
             "ats_board_hints": list(hints.values()),
