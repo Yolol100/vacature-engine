@@ -155,9 +155,20 @@ scripts/one_pass_vacancies.py live CLI fails closed; its private history and
 ranking helpers remain importable. Older parser/receipt and explicit technical
 adapter fixtures remain for compatibility, not automatic primary acquisition.
 The existing live NovaCloud discovery worker is pinned to the verified
-acquisition release e3f0a9c0a370a7439d540e6b613f55930dd296c1 (PR #432,
-deployed 2026-12-13). PR #427 is historical/rollback only; the candidate
-extensions in this branch are not deployed. Its contract is connector-data-first-v1 with run_id, issued_at,
+acquisition release b40402439172d0a8ec18f55fdad29a3416626dcb (PR #434,
+deployed 2026-12-13). Its tree is identical to tested candidate
+217df46752e0386b2e3a1ddf98ea2fb489b31728. PR #432 acquisition release
+e3f0a9c0a370a7439d540e6b613f55930dd296c1 is the immediate rollback;
+PR #427 is historical. The live probe and fresh owner-gated plan confirmed
+the new pin, unchanged 25 default source IDs / 41 tasks and identical
+baseline plan hash. Existing 17 approved egress hosts and IP pins were
+preserved. A one-off smoke run completed 44 network pages, 51 provisional
+candidates, 23 source IDs checked_content and 4 blocked, zero verified.
+The newly reviewed dotted Ashby tenant was refused by robots policy; the
+reviewed Lever endpoint had a changed DNS pin and was not retried. This
+proves deployment and fail-closed behavior, not live coverage of every
+new ATS or employer. No Register writes or blanket catalog promotion.
+Its contract is connector-data-first-v1 with run_id, issued_at,
 config and bindings, no sources field. Keep the existing five owner-gated
 MCP methods, snapshot hash, private socket, network pins and bounded
 next_offset pagination. Use separate fresh run IDs for offline planning
@@ -178,7 +189,7 @@ This is one existing workflow, not a second live worker or scoring system.
 PRs #428 and #430 change private assessment rules and their tests/docs
 only. PR #430 leaves the acquisition planner, source_batch, deploy
 manifest, policy, role matcher, official-page and ranking modules unchanged.
-The approved acquisition worker remains at the PR #432 live pin above.
+The approved acquisition worker is at the PR #434 live pin above; the private review boundary remains separate.
 The private evidence-index function imported by current_discovery retains
 its behavior; the updated source-check, optional scoring and original-date
 proof rules are used in private assessment, not registered_scan.
