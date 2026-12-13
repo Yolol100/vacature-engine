@@ -183,6 +183,25 @@ class CurrentDiscoveryTests(unittest.TestCase):
         self.assertEqual(result["queries"][0]["startPublishedDate"], "2026-11-24T00:00:00Z")
         self.assertFalse(result["paid_api_allowed"])
 
+    def test_external_query_plan_varies_language_and_region_without_legacy_provider(self):
+        queries = []
+        for i in range(4):
+            result = plan(round_index=i)
+            self.assertEqual(result["provider_preference"], ["chatgpt_web_browser"])
+            self.assertEqual(result["status"], "external_requested_not_run")
+            self.assertFalse(result["paid_api_allowed"])
+            self.assertEqual(len(result["queries"]), 4)
+            for item in result["queries"]:
+                self.assertEqual(item["startPublishedDate"], "2026-11-24T00:00:00Z")
+                self.assertEqual(item["numResults"], 10)
+                queries.append(item["query"])
+        self.assertEqual(len(set(queries)), 16)
+        self.assertTrue(any("vacature" in x for x in queries))
+        self.assertTrue(any("worldwide" in x for x in queries))
+        self.assertTrue(any("Europe" in x for x in queries))
+        self.assertTrue(any("EMEA" in x for x in queries))
+        self.assertFalse(any("job opening fully remote from Netherlands" in x for x in queries))
+
     def test_unresolved_registry_never_requests_external_stage(self):
         for kwargs in ({"registered_phase_closed": False}, {"documented_gaps": {}}):
             with self.subTest(kwargs=kwargs):
