@@ -82,31 +82,35 @@ and live acquisition, since planning reserves its run ID.
 
 The same controller owns both acquisition and private review. The fixed
 worker is discovery-only; never pass candidate evidence or application
-history to it. The controller uses the tested, merged private review
-implementation in PR #428 (merge f3dc7f81ccc0d35363f1532a99e45a8e08f7536e,
-final_review.py blob 64e2a4db5fd3cb2ad2fc1d858358ced6c375aeed) for
-private final assessment, with its existing dependencies and verified
-evidence. Read the exact approved review revision for the private
-assessment, not the worker's discovery pin. Do not count imported hints
-as final evidence. This is one existing workflow, not a second live
-worker or a new scoring system.
+history to it. The approved private review implementation is [PR #430](https://github.com/Yolol100/vacature-engine/pull/430)
+(merge 42adf7db6317ae20526839336d5dae47b0108b39,
+final_review.py blob 1f3af5bf235df0161ae7a0700828c0e9b99bf0fa),
+which incorporates PR #428. Use that tested revision with its existing
+dependencies and verified evidence for private final assessment, not
+the worker's discovery pin. Do not count imported hints as final evidence.
+This is one existing workflow, not a second live worker or scoring system.
 
-PR #428 only changes private assessment rules and their tests/docs.
-The acquisition planner, source_batch and deploy manifest, current
-policy, role matcher, official-page and ranking modules have identical
-blobs to the live discovery release. The changed final_review module is
-imported by current_discovery for the private evidence-index function;
-its date parsing is a behavior-preserving extraction. The changed
-source-check and optional scoring rules are called during private
-assessment, not by registered_scan. Thus the approved existing
-acquisition release need not be replaced solely for this review-only
-change. CI passed on the exact PR #428 head. Reuse unchanged active
-user-confirmed proof within valid dates, check mutable sources as
-before, and leave unsupported optional requirements/optional workstyle
-at unknown or zero. Preserve all mandatory evidence and eligibility
-gates. For future updates affecting acquisition or the runtime
-contract, still require the separately authorized deployment and live
-pin verification. This release note does not authorize production
-host changes, old live scans, new permissions or scheduled searches.
+PRs #428 and #430 change private assessment rules and their tests/docs
+only. PR #430 leaves the acquisition planner, source_batch, deploy
+manifest, policy, role matcher, official-page and ranking modules unchanged.
+The approved acquisition worker remains at the PR #427 pin above.
+The private evidence-index function imported by current_discovery retains
+its behavior; the updated source-check, optional scoring and original-date
+proof rules are used in private assessment, not registered_scan.
+CI passed on the exact PR #430 head (9980e7b7376979fd2cc662c94170a67fd142e57e;
+run https://github.com/Yolol100/vacature-engine/actions/runs/49045039420).
+Reuse unchanged active user-confirmed proof within valid dates, verify
+mutable sources as before, and leave unsupported optional requirements
+or workstyle at unknown or zero. Reuse exact matched official JobPosting
+datePosted proof only under the specialist conflict-review contract in
+../../docs/VERIFIED-RANKING-HANDOFF.md. All mandatory eligibility,
+evidence, original-date and candidate-fit gates remain intact.
+The same-day negative replay accepted no provider-only date hints as
+official proof. A full positive real-vacancy assessment is not yet proven.
+No acquisition deployment is required solely for these private review
+changes. Future acquisition or runtime-contract updates still require
+separately authorized deployment and live pin verification. This note
+does not authorize production host changes, old live scans, new
+permissions or scheduled searches.
 
 Historical evidence: ../../docs/REGISTERED-FIRST-DISCOVERY-OFFLOAD.md .
