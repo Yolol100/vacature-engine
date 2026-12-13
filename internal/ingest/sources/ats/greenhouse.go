@@ -88,11 +88,12 @@ func (g greenhouse) CompanyDescription(ctx context.Context, e kit.CompanyEntry) 
 // with content=true and the per-job endpoint share the shape), exported so the
 // link-following adapter (internal/ingest/linksource) decodes the same payload.
 type GreenhousePosting struct {
-	ID          int64  `json:"id"`
-	Title       string `json:"title"`
-	AbsoluteURL string `json:"absolute_url"`
-	UpdatedAt   string `json:"updated_at"`
-	Content     string `json:"content"`
+	ID             int64  `json:"id"`
+	Title          string `json:"title"`
+	AbsoluteURL    string `json:"absolute_url"`
+	UpdatedAt      string `json:"updated_at"`
+	FirstPublished string `json:"first_published"`
+	Content        string `json:"content"`
 	// CompanyName is served by the per-job endpoint only; the board list leaves it empty.
 	CompanyName string `json:"company_name"`
 	Location    struct {
@@ -155,13 +156,18 @@ type GreenhouseMetadataField struct {
 // namespaces the id itself and takes the company from the API's company_name (a TG link
 // can point at a board the crawl config does not list).
 func MapGreenhousePosting(j GreenhousePosting) kit.Job {
+	// Prefer the original posting date when supplied. UpdatedAt remains only a search hint.
+	postedAt := kit.ParseRFC3339(j.FirstPublished)
+	if postedAt == nil {
+		postedAt = kit.ParseRFC3339(j.UpdatedAt)
+	}
 	job := kit.Job{
 		URL:               j.AbsoluteURL,
 		Title:             j.Title,
 		Location:          j.Location.Name,
 		Description:       kit.SanitizeHTML(html.UnescapeString(j.Content)),
 		Remote:            kit.IsRemote(j.Location.Name),
-		PostedAt:          kit.ParseRFC3339(j.UpdatedAt),
+		PostedAt:          postedAt,
 		EmploymentType:    greenhouseMetadataEmploymentType(j.Metadata),
 		FallbackCountries: greenhouseOfficeCountry(j),
 		Team:              greenhouseTeam(j),
