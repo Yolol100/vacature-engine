@@ -1,0 +1,56 @@
+name: One-time Freehire library bridge
+on:
+  push:
+    branches: [migration/freehire-library-bridge-20261214]
+    paths: [freehire-migration-compact-bridge.txt, .github/workflows/freehire-library-bridge.yml]
+permissions:
+  contents: write
+concurrency:
+  group: freehire-library-bridge-once
+  cancel-in-progress: false
+jobs:
+  import:
+    if: github.repository == 'Yolol100/vacature-engine' && github.ref == 'refs/heads/migration/freehire-library-bridge-20261214'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+          persist-credentials: true
+      - name: Reconstruct exact migration commit without executing imported code
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=45658cfe1d98caec938f525674adfc58351ef2c9
+          upstream=2169e189b998f7be004c47432a4372dd688d975f
+          target=d0d7877434bc5934addb792ba85b2691da1301ae
+          tree=8fc2bf2ecdb142d209722f41e5831eedb35e8b07
+          destination=refs/heads/migration/freehire-unified
+          test "$(git ls-remote origin "$destination" | cut -f1)" = "$base"
+          python3 - <<'PY'
+          import base64, hashlib, json, pathlib, os
+          raw=pathlib.Path("freehire-migration-compact-bridge.txt").read_bytes()
+          assert len(raw)==44851
+          assert hashlib.sha256(raw).hexdigest()=="0211de1aefe2a5e8b70bbb1aa9a79d36a0ea54ad477ab0d7247df87f8d22f7db"
+          data=json.loads(raw)
+          expected={"schema":"webactueel-freehire-git-bridge-v1","base_repo":"https://github.com/Yolol100/vacature-engine.git","base_commit":"45658cfe1d98caec938f525674adfc58351ef2c9","upstream_repo":"https://github.com/strelov1/freehire.git","upstream_commit":"2169e189b998f7be004c47432a4372dd688d975f","target_commit":"d0d7877434bc5934addb792ba85b2691da1301ae","target_tree":"8fc2bf2ecdb142d209722f41e5831eedb35e8b07","tracked_files":14422,"pack_encoding":"base64","pack_bytes":33216,"pack_sha256":"c56bf7fae7f2ea88b17b2fc3c9180c975d96f783b0aaa9008b4b626dc547f6d6"}
+          assert all(data.get(k)==v for k,v in expected.items())
+          pack=base64.b64decode(data["pack_b64"],validate=True)
+          assert pack[:4]==b"PACK" and len(pack)==33216 and int.from_bytes(pack[8:12],"big")==18
+          assert hashlib.sha256(pack).hexdigest()==expected["pack_sha256"]
+          pathlib.Path(os.environ["RUNNER_TEMP"],"freehire-overlay.pack").write_bytes(pack)
+          PY
+          git fetch --no-tags --depth=1 origin "$base"
+          test "$(git rev-parse FETCH_HEAD)" = "$base"
+          git fetch --no-tags --depth=1 https://github.com/strelov1/freehire.git "$upstream"
+          test "$(git rev-parse FETCH_HEAD)" = "$upstream"
+          git index-pack --stdin < "$RUNNER_TEMP/freehire-overlay.pack" >/dev/null
+          test "$(git rev-parse "$target^{tree}")" = "$tree"
+          test "$(git rev-parse "$target^")" = "$base"
+          test "$(git ls-tree -r --name-only "$target" | wc -l)" -eq 14422
+          git fsck --connectivity-only --no-dangling "$target"
+          test "$(git ls-remote origin "$destination" | cut -f1)" = "$base"
+          git push --porcelain origin "$target:$destination"
+          test "$(git ls-remote origin "$destination" | cut -f1)" = "$target"
+          printf 'LIBRARY_BRIDGE_IMPORT_PASS %s %s\n' "$target" "$tree"
