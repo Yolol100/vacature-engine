@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from vacature_ingestion.current_discovery import (
     data_first_plan, registered_scan, external_query_plan, prepare_external_hits, prepare_ats_catalog_hints, prepare_ats_catalog_csv,
-    main as discovery_main,
+    _listing_review_needs, main as discovery_main,
 )
 from vacature_ingestion.source_batch import StopScan, main as batch_main, parse_page, task_url, job_key
 from vacature_ingestion.registry_filter import RegistrySourceError
@@ -105,6 +105,18 @@ class DataFirstTests(unittest.TestCase):
                 self.assertTrue(obs["complete"])
                 self.assertEqual(len(obs["candidates"]),1)
                 self.assertEqual(obs["candidates"][0]["verification_status"],"discovery_only")
+        # Validated provider URLs must win over every unchecked alias.
+        aliases = ("detail_url", "absolute_url", "hostedUrl", "jobUrl", "url",
+                   "link", "redirect_url", "guid", "applicationLink", "apply_url", "applyUrl")
+        for kind, row, role_field in (("gem", gem, "absolute_url"),
+                                       ("polymer", polymer, "job_post_url")):
+            mixed = {**row, **{key: "https://other.example/jobs/foreign" for key in aliases if key != role_field}}
+            payload = [mixed] if kind == "gem" else {"items":[mixed],
+                "meta":{"is_first":True,"is_last":True,"page":1,"total":1}}
+            task = tasks[kind]
+            c, = parse_page(task, task_url(task,state), json.dumps(payload).encode(), {"status":200}, state)["candidates"]
+            self.assertEqual(c["url"], row[role_field])
+            self.assertIsNone(c["apply_url_hint"])
         bad = dict(gem, absolute_url="https://jobs.gem.com/other/aBc123")
         with self.assertRaises(ValueError):
             parse_page(tasks["gem"],task_url(tasks["gem"],state),json.dumps([bad]).encode(),{"status":200},state)
@@ -203,6 +215,34 @@ class DataFirstTests(unittest.TestCase):
         self.assertIn("WooCommerce", obs["candidates"][0]["listing_evidence"]["text"])
         self.assertEqual(obs["candidates"][0]["url"], role)
         self.assertEqual(obs["candidates"][0]["verification_status"], "discovery_only")
+        salary = {"compensation_minimum": 50000, "compensation_maximum": 65000,
+                  "compensation_currency": "EUR", "compensation_frequency": "annual"}
+        foreign = {key: "https://other.example/jobs/foreign" for key in
+                   ("detail_url", "absolute_url", "hostedUrl", "jobUrl", "link", "redirect_url",
+                    "guid", "applicationLink", "apply_url", "applyUrl")}
+        for visible in (True, False, "true"):
+            mixed = {**row, **salary, **foreign, "compensation_visible": visible}
+            mixed.pop("compensation", None)
+            if visible is not True:
+                mixed.update({"salary_text": "secret", "baseSalary": 999999,
+                              "salary_min": 888888, "_job": {"salary": "hidden"}})
+            c, = parse_page(t,task_url(t,state),json.dumps({"data":[mixed]}).encode(),
+                            {"status":200},state)["candidates"]
+            self.assertEqual(c["url"], role)
+            self.assertIsNone(c["apply_url_hint"])
+            self.assertEqual(c["verification_status"], "discovery_only")
+            fields = c["listing_evidence"]["provider_fields"]
+            review = _listing_review_needs(c, set(c["source_ids"]))
+            if visible is True:
+                self.assertEqual({k: fields[k] for k in salary}, salary)
+                self.assertIn("50000", c["salary_hint"])
+                self.assertIn("EUR", c["salary_hint"])
+                self.assertEqual(review["fields"]["salary"]["availability"], "provider_fields_present")
+            else:
+                self.assertFalse(set(fields) & (set(salary) | {"salary_text", "baseSalary", "salary_min"}))
+                self.assertEqual(c["salary_hint"], "")
+                self.assertEqual(review["fields"]["salary"]["availability"], "not_found_in_import")
+            self.assertFalse(review["final_score_authorized"])
         with self.assertRaises(ValueError):
             parse_page(t,task_url(t,state),json.dumps({"data":[dict(row,url=role.replace("fictional.","other."))]}).encode(),{"status":200},state)
 
@@ -251,6 +291,12 @@ class DataFirstTests(unittest.TestCase):
             obs = parse_page(task, url, json.dumps(payload).encode(), {"status": 200}, state)
             self.assertEqual(len(obs["candidates"]), 1)
             self.assertEqual(obs["candidates"][0]["verification_status"], "discovery_only")
+            record.update({key: "https://other.example/jobs/foreign" for key in
+                           ("detail_url", "absolute_url", "url", "link", "redirect_url",
+                            "guid", "applicationLink", "apply_url")})
+            c, = parse_page(task, url, json.dumps(payload).encode(), {"status": 200}, state)["candidates"]
+            self.assertEqual(c["url"], role)
+            self.assertEqual(c["apply_url_hint"], apply)
             record[field] = role.replace("fictional.example", "other.example")
             with self.assertRaises(ValueError):
                 parse_page(task, url, json.dumps(payload).encode(), {"status": 200}, state)

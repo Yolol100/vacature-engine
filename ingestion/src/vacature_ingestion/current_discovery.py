@@ -443,7 +443,7 @@ _FIELD_GROUPS = {
                  "candidate_required_location", "jobGeo", "country", "categories"),
     "salary": ("salary", "salaryRange", "compensation", "baseSalary", "salary_text",
                "annualSalaryMin", "annualSalaryMax", "salaryMin", "salaryMax",
-               "salary_min", "salary_max"),
+               "salary_min", "salary_max", "compensation_minimum", "compensation_maximum"),
     "hours": ("hours_per_week_min", "hours_per_week_max", "employmentType",
               "employment_type", "schedule_type"),
 }

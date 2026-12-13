@@ -687,6 +687,22 @@ def linkval(value,base=None):
         return None
 
 
+_ROLE_URL_FIELDS = ("detail_url", "absolute_url", "hostedUrl", "jobUrl", "url", "link", "redirect_url", "guid")
+_APPLY_URL_FIELDS = ("applicationLink", "apply_url", "applyUrl", "absolute_url", "jobUrl")
+_PINPOINT_COMPENSATION_FIELDS = ("compensation_minimum", "compensation_maximum",
+                                 "compensation_currency", "compensation_frequency")
+
+
+def _bound_role_record(record, role, apply=None):
+    """After exact role validation, do not emit any unchecked URL alias."""
+    clean = {k: v for k, v in record.items()
+             if k not in _ROLE_URL_FIELDS and k not in _APPLY_URL_FIELDS}
+    clean["url"] = role
+    if apply is not None:
+        clean["apply_url"] = apply
+    return clean
+
+
 _LISTING_FIELDS = (
     "first_published", "updated_at", "publishedAt", "createdAt", "datePosted",
     "published_at", "published_on", "created_at", "pubDate", "published",
@@ -699,6 +715,7 @@ _LISTING_FIELDS = (
     "salaryMin", "salaryMax", "currency", "posted_at", "expires_at",
     "work_arrangement", "contract_type", "schedule_type", "hours_per_week_min",
     "hours_per_week_max", "salary_min", "salary_max", "salary_currency", "salary_period",
+    *_PINPOINT_COMPENSATION_FIELDS,
 )
 
 
@@ -812,7 +829,7 @@ def candidate(record,task):
     company=textval(record.get("companyName") or record.get("company_name") or record.get("company") or record.get("employer") or record.get("hiringOrganization") or ext.get("company"),180)
     if not company and isinstance(task.get("registered_employer_hint"),dict):
         company=textval(task["registered_employer_hint"].get("name"),180)
-    url=next((v for key in ("detail_url","absolute_url","hostedUrl","jobUrl","url","link","redirect_url","guid") if (v:=linkval(record.get(key),task["base_url"] if key=="link" else None))),None)
+    url=next((v for key in _ROLE_URL_FIELDS if (v:=linkval(record.get(key),task["base_url"] if key=="link" else None))),None)
     apply=linkval(record.get("applicationLink") or record.get("apply_url") or record.get("applyUrl") or record.get("absolute_url") or record.get("jobUrl"))
     if kind=="workingnomads":
         url,apply=record["url"],None
@@ -1086,7 +1103,8 @@ def parse_page(task,url,raw,meta,state):
                         or u.path.rstrip("/") != f"/{account}/{rid}"):
                     raise ValueError("gem_tenant_or_role_identity")
                 seen.add(rid)
-                records.append({**r, "published_at": r.get("first_published_at"),
+                records.append({**_bound_role_record(r, role),
+                                "published_at": r.get("first_published_at"),
                                 "work_arrangement": r.get("location_type")})
             complete = True
         elif kind in ("lever","remoteok","workingnomads","wpjson"):
@@ -1227,7 +1245,7 @@ def parse_page(task,url,raw,meta,state):
                             or u.path.rstrip("/") != f"/{account}/{rid}"):
                         raise ValueError("polymer_tenant_or_role_identity")
                     seen.add(rid)
-                    normalized.append({**r, "id": str(rid), "url": role,
+                    normalized.append({**_bound_role_record(r, role), "id": str(rid),
                         "company": r.get("organization_name"),
                         "location": r.get("display_location"),
                         "employment_type": r.get("kind_pretty"),
@@ -1296,11 +1314,30 @@ def parse_page(task,url,raw,meta,state):
                         raise ValueError("pinpoint_tenant_or_role_identity")
                     posting_id = match.group(1).casefold()
                     seen.add(posting_id)
-                    item = {**r, "id": posting_id}
+                    item = {**_bound_role_record(r, role), "id": posting_id}
                     if r.get("compensation_visible") is not True:
-                        for field in ("compensation", "compensation_minimum", "compensation_maximum",
-                                      "compensation_currency", "compensation_frequency", "salary", "salaryRange"):
+                        # Remove all recognized structured pay aliases, including
+                        # the nested generic fallback; keep public description text.
+                        for field in (*_PINPOINT_COMPENSATION_FIELDS, "compensation",
+                                      "salary", "salaryRange", "salary_text", "baseSalary",
+                                      "annualSalaryMin", "annualSalaryMax", "salaryMin", "salaryMax",
+                                      "currency", "salary_min", "salary_max", "salary_currency", "salary_period"):
                             item.pop(field, None)
+                        if isinstance(item.get("_job"), dict):
+                            item["_job"] = {k: v for k, v in item["_job"].items() if k != "salary"}
+                    else:
+                        # Only retain bounded scalar provider values. No currency,
+                        # period, gross/net, guaranteed pay or monthly conversion.
+                        for field in _PINPOINT_COMPENSATION_FIELDS:
+                            value = item.get(field)
+                            if (type(value) not in (str, int, float)
+                                    or not textval(value, 80)
+                                    or (isinstance(value, float) and not (-float("inf") < value < float("inf")))):
+                                item.pop(field, None)
+                        if any(field in item for field in _PINPOINT_COMPENSATION_FIELDS[:2]):
+                            item["salary_text"] = "; ".join(
+                                field.removeprefix("compensation_") + ": " + textval(item[field], 60)
+                                for field in _PINPOINT_COMPENSATION_FIELDS if field in item)
                     normalized.append(item)
                 records = normalized
                 complete = not any(data.get(k) for k in ("next", "next_page", "cursor", "pagination", "has_more"))
@@ -1370,7 +1407,7 @@ def parse_page(task,url,raw,meta,state):
             apply_field = "applyUrl"
             role_pattern = re.compile(r"/" + re.escape(account) +
                 r"/[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}/?")
-            for record in records:
+            for index, record in enumerate(records):
                 if kind == "ashby" and record.get("isListed") is False:
                     continue
                 role = safe_url(record.get(role_field))
@@ -1383,6 +1420,7 @@ def parse_page(task,url,raw,meta,state):
                             or apply.path.rstrip("/") != role.path.rstrip("/") +
                             ("/application" if kind == "ashby" else "/apply")):
                         raise ValueError("dotted_board_apply_identity")
+                records[index] = _bound_role_record(record, record[role_field], apply_url or None)
     page_ids=[digest([textval(r.get("guid") or r.get("id") or r.get("slug") or r.get("url") or r.get("absolute_url") or r.get("title"),1000),textval(r.get("title") or r.get("jobTitle") or r.get("text"),300)]) for r in records]
     page_key=digest(page_ids)
     if next_cursor is not None and next_cursor==state.get("cursor"):
