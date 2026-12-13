@@ -16,6 +16,8 @@ _PATH_HOSTS = {
     "jobs.smartrecruiters.com": "smartrecruiters",
     "careers.smartrecruiters.com": "smartrecruiters",
     "ats.rippling.com": "rippling",
+    "jobs.gem.com": "gem",
+    "jobs.polymer.co": "polymer",
 }
 _SUBDOMAIN_HOSTS = {
     ".recruitee.com": "recruitee",
