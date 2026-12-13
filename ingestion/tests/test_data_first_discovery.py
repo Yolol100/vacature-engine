@@ -10,7 +10,7 @@ from unittest.mock import patch
 from vacature_ingestion.current_discovery import (
     data_first_plan, registered_scan, external_query_plan, prepare_external_hits,
 )
-from vacature_ingestion.source_batch import StopScan, main as batch_main
+from vacature_ingestion.source_batch import StopScan, main as batch_main, parse_page, task_url, job_key
 from vacature_ingestion.registry_filter import RegistrySourceError
 from test_current_discovery import config, report, TODAY
 from test_source_batch import row
@@ -55,6 +55,81 @@ class DataFirstTests(unittest.TestCase):
         self.assertIn("https://api.ashbyhq.com/posting-api/job-board/fictional", urls)
         self.assertTrue(all("ownership_evidence" not in b for b in p["discovered_bindings"]))
         self.assertFalse(any(t["kind"]=="html" for t in p["tasks"]))
+
+    def test_reviewed_additional_platforms_plan_without_default_expansion(self):
+        boards = ["https://apply.workable.com/fictional",
+                  "https://fictional.jobs.personio.de",
+                  "https://fictional.teamtailor.com",
+                  "https://jobs.smartrecruiters.com/Fictional",
+                  "https://fictional.pinpointhq.com"]
+        p = data_first_plan(config(), SPECS, today=TODAY,
+                            bindings=[binding(b) for b in boards])
+        self.assertEqual(len(p["discovered_bindings"]), 5)
+        self.assertEqual(len(p["tasks"]), 47)
+        urls = {t["base_url"] for t in p["tasks"]}
+        self.assertTrue({"https://www.workable.com/api/accounts/fictional",
+                         "https://fictional.jobs.personio.de/xml",
+                         "https://fictional.teamtailor.com/jobs.rss",
+                         "https://api.smartrecruiters.com/v1/companies/Fictional/postings",
+                         "https://fictional.pinpointhq.com/postings.json"} <= urls)
+        self.assertEqual({t["params"]["language"] for t in p["tasks"]
+                          if t["base_url"] == "https://fictional.jobs.personio.de/xml"}, {"en", "nl"})
+        self.assertFalse(any(t["kind"] == "html" for t in p["tasks"]))
+        self.assertEqual(len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]), 41)
+        with self.assertRaises(ValueError):
+            data_first_plan(config(), SPECS, today=TODAY, bindings=[binding("https://apply.workable.com/j")])
+
+    def test_smartrecruiters_exact_page_and_duplicate_guard(self):
+        p = data_first_plan(config(), SPECS, today=TODAY,
+                            bindings=[binding("https://jobs.smartrecruiters.com/Fictional")])
+        t = next(t for t in p["tasks"] if t["kind"] == "smartrecruiters")
+        state = {"page": 1, "cursor": None, "page_keys": []}
+        row = {"id": "123", "name": "WordPress Developer",
+               "company": {"identifier": "Fictional", "name": "Fictional Employer"},
+               "ref": "https://api.smartrecruiters.com/v1/companies/Fictional/postings/123"}
+        data = {"limit": 100, "offset": 0, "totalFound": 2, "content": [row]}
+        obs = parse_page(t, task_url(t,state), json.dumps(data).encode(), {"status":200}, state)
+        self.assertFalse(obs["complete"])
+        self.assertEqual(obs["next"], 1)
+        self.assertEqual(obs["candidates"][0]["verification_status"], "discovery_only")
+        self.assertEqual(job_key(obs["candidates"][0]), job_key({
+            "url":"https://jobs.smartrecruiters.com/Fictional/123-wordpress-developer",
+            "title":"WordPress Developer"}))
+        nxt = {"page":2,"cursor":1,"page_keys":[obs["page_key"]],
+               "smartrecruiters_total":2,"smartrecruiters_ids":["123"]}
+        with self.assertRaises(ValueError):
+            parse_page(t,task_url(t,nxt),json.dumps(dict(data,offset=1)).encode(),{"status":200},nxt)
+        bad = dict(row,ref="https://api.smartrecruiters.com/v1/companies/other/postings/123")
+        with self.assertRaises(ValueError):
+            parse_page(t,task_url(t,state),json.dumps(dict(data,content=[bad])).encode(),{"status":200},state)
+
+    def test_pinpoint_preserves_exact_posting_and_not_hidden_salary(self):
+        p = data_first_plan(config(), SPECS, today=TODAY,
+                            bindings=[binding("https://fictional.pinpointhq.com")])
+        t = next(t for t in p["tasks"] if t["kind"] == "pinpoint")
+        role = "https://fictional.pinpointhq.com/en/postings/01234567-89ab-cdef-0123-456789abcdef"
+        row = {"id":"123", "title":"WordPress Developer","url":role,
+               "description":"Maintain websites", "key_responsibilities":"Develop WooCommerce plugins",
+               "compensation_visible":False,"compensation":"EUR 6000 / month"}
+        state = {"page":1,"cursor":None,"page_keys":[]}
+        obs = parse_page(t,task_url(t,state),json.dumps({"data":[row]}).encode(),{"status":200},state)
+        self.assertTrue(obs["complete"])
+        self.assertEqual(obs["candidates"][0]["salary_hint"], "")
+        self.assertIn("WooCommerce", obs["candidates"][0]["listing_evidence"]["text"])
+        self.assertEqual(obs["candidates"][0]["url"], role)
+        self.assertEqual(obs["candidates"][0]["verification_status"], "discovery_only")
+        with self.assertRaises(ValueError):
+            parse_page(t,task_url(t,state),json.dumps({"data":[dict(row,url=role.replace("fictional.","other."))]}).encode(),{"status":200},state)
+
+    def test_recognized_nonimplemented_board_is_research_only(self):
+        out = prepare_external_hits([{"url":"https://fictional.recruitee.com/o/wordpress-developer",
+                                     "title":"WordPress Developer"}],
+                    registered_role_urls=[],prior_role_urls=[],seen_external_urls=[])
+        hint, = out["ats_board_hints"]
+        self.assertFalse(hint["automatic_fetch"])
+        self.assertEqual(hint["status"], "research_only_provider_not_implemented")
+        with self.assertRaises(ValueError):
+            data_first_plan(config(),SPECS,today=TODAY,bindings=[binding(hint["careers_url"])])
 
     def test_untrusted_or_unsupported_dynamic_bindings_fail_closed(self):
         bad = [
