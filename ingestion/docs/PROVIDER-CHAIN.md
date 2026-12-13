@@ -70,9 +70,10 @@ api_ats_feed_first is the replacement mode. The old direct
 scripts/one_pass_vacancies.py live CLI fails closed; its private history and
 ranking helpers remain importable. Older parser/receipt and explicit technical
 adapter fixtures remain for compatibility, not automatic primary acquisition.
-The existing live NovaCloud discovery worker remains pinned to the
-verified data-first release d1642dd835b24e96c69a782b2a33b97aad0726f1
-(PR #427). Its contract is connector-data-first-v1 with run_id, issued_at,
+The existing live NovaCloud discovery worker is pinned to the
+verified acquisition release e3f0a9c0a370a7439d540e6b613f55930dd296c1
+(PR #432, deployed 2026-12-13). The prior d1642dd835b24e96c69a782b2a33b97aad0726f1
+(PR #427) is historical/rollback, not the active acquisition revision. Its contract is connector-data-first-v1 with run_id, issued_at,
 config and bindings, no sources field. Keep the existing five owner-gated
 MCP methods, snapshot hash, private socket, network pins and bounded
 next_offset pagination. Use separate fresh run IDs for offline planning
@@ -93,7 +94,8 @@ This is one existing workflow, not a second live worker or scoring system.
 PRs #428 and #430 change private assessment rules and their tests/docs
 only. PR #430 leaves the acquisition planner, source_batch, deploy
 manifest, policy, role matcher, official-page and ranking modules unchanged.
-The approved acquisition worker remains at the PR #427 pin above.
+The approved acquisition worker is now at the PR #432 acquisition pin above;
+this does not change the separately approved private review boundary.
 The private evidence-index function imported by current_discovery retains
 its behavior; the updated source-check, optional scoring and original-date
 proof rules are used in private assessment, not registered_scan.
