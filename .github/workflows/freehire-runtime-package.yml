@@ -1,0 +1,51 @@
+name: Freehire NovaCloud installation package
+on:
+  push:
+    branches: [qa/freehire-runtime-package-71711a2]
+    paths: [.github/workflows/freehire-runtime-package.yml]
+permissions:
+  contents: read
+jobs:
+  package:
+    if: github.repository == 'Yolol100/vacature-engine'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 71711a2aea75dc3e79a610aee3649c5c7141791c
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build exact portable private-installation binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = 71711a2aea75dc3e79a610aee3649c5c7141791c
+          test "$(git rev-parse HEAD^{tree})" = dd112c5669e1c72c8e08683f2a261834b9412a7a
+          mkdir -p "$RUNNER_TEMP/wa-package/bin" "$RUNNER_TEMP/wa-artifact"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -mod=readonly -trimpath -ldflags='-s -w' -o "$RUNNER_TEMP/wa-package/bin/" ./cmd/server ./cmd/migrate ./cmd/reindex ./cmd/ingest
+          cd "$RUNNER_TEMP/wa-package"
+          printf '%s\n' 71711a2aea75dc3e79a610aee3649c5c7141791c > SOURCE-COMMIT
+          printf '%s\n' dd112c5669e1c72c8e08683f2a261834b9412a7a > SOURCE-TREE
+          sha256sum bin/server bin/migrate bin/reindex bin/ingest > SHA256SUMS
+          for f in bin/*; do test -x "$f"; file "$f"; stat -c '%n %s' "$f"; done
+          tar -czf "$RUNNER_TEMP/wa-artifact/freehire-linux-amd64-71711a2.tar.gz" SOURCE-COMMIT SOURCE-TREE SHA256SUMS bin
+          cd "$RUNNER_TEMP/wa-artifact"
+          sha256sum *.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+          stat -c '%n %s' *.tar.gz
+          echo PORTABLE_INSTALLATION_PACKAGE_READY
+      - name: Upload exact build for authorized installation
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: freehire-linux-amd64-71711a2
+          path: ${{ runner.temp }}/wa-artifact/
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+      - name: Remove build workspace
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/wa-package" "$RUNNER_TEMP/wa-artifact"
