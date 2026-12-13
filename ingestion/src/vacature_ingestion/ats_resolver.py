@@ -25,6 +25,7 @@ _SUBDOMAIN_HOSTS = {
     ".jobs.personio.de": "personio",
     ".teamtailor.com": "teamtailor",
     ".bamboohr.com": "bamboohr",
+    ".pinpointhq.com": "pinpoint",
 }
 _TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 
