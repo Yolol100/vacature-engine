@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import csv
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
@@ -21,7 +22,7 @@ from urllib.parse import urlsplit
 
 from vacature_engine.observations import is_role_specific_vacancy_url, normalize_canonical_url
 from .official_page import extract_ats_page_signals
-from .ats_resolver import resolve_ats_url
+from .ats_resolver import resolve_ats_url, valid_board_account
 from .provider_chain import _public_url
 from .normalize import LISTING_TEXT_BYTES
 from .requirement_match import compare_imported_requirements
@@ -189,7 +190,147 @@ _DYNAMIC_PROVIDERS = {
     "greenhouse": "https://boards.greenhouse.io/",
     "lever": "https://jobs.lever.co/",
     "ashby": "https://jobs.ashbyhq.com/",
+    "workable": "https://apply.workable.com/",
+    "personio": "https://www.personio.com/",
+    "teamtailor": "https://www.teamtailor.com/",
+    "smartrecruiters": "https://jobs.smartrecruiters.com/",
+    "pinpoint": "https://www.pinpointhq.com/",
+    "gem": "https://jobs.gem.com/",
+    "polymer": "https://jobs.polymer.co/",
+    "recruitee": "https://recruitee.com/",
 }
+
+
+def prepare_ats_catalog_hints(board_urls, *, blocked_route_prefixes=()):
+    """Classify public directory links offline; never activate or fetch a URL.
+
+    Feed independently sourced public board URLs in batches. An unknown
+    platform stays manual research, not an invented adapter or a source grant.
+    Output contains no candidate data and no claim of employer ownership.
+    """
+    if not isinstance(board_urls, list) or len(board_urls) > 5000:
+        raise ValueError("Bounded public board URL batch required")
+    if (not isinstance(blocked_route_prefixes, (list, tuple))
+            or any(_public_url(x) is None for x in blocked_route_prefixes)):
+        raise ValueError("Invalid blocked route scope")
+    denied = [urlsplit(_public_url(u)) for u in blocked_route_prefixes]
+
+    def blocked(url):
+        u = urlsplit(url)
+        return any(u.hostname == d.hostname and
+                   (not d.path.rstrip("/") or u.path.rstrip("/") == d.path.rstrip("/")
+                    or u.path.startswith(d.path.rstrip("/") + "/"))
+                   for d in denied)
+
+    hints = {}
+    counts = {"raw_urls": len(board_urls), "invalid_or_denied": 0,
+              "duplicates": 0, "reviewable": 0, "research_only": 0}
+    for raw in board_urls:
+        url = _public_url(raw)
+        try:
+            if not url or is_marketplace(url):
+                raise ValueError("Not a permitted public board hint")
+            parts = safe_url(url)
+            if parts.query or blocked(url) or parts.hostname in {
+                    "google.com", "www.google.com", "serpapi.com", "www.serpapi.com"}:
+                raise ValueError("Unsafe or denied board hint")
+        except (StopScan, ValueError):
+            counts["invalid_or_denied"] += 1
+            continue
+        hint = resolve_ats_url(url)
+        if hint and hint["provider"] != "jobylon-ats":
+            board = hint["careers_url"]
+            # No guessed account, generic navigation or URL with unreviewed
+            # path suffix can turn an unsupported provider into an API call.
+            supported = (hint["provider"] in _DYNAMIC_PROVIDERS
+                         and not (hint["provider"] == "greenhouse" and
+                                  ".eu." in urlsplit(board).hostname)
+                         and (url.rstrip("/") == board or (hint["provider"] == "teamtailor"
+                              and url.rstrip("/") == board + "/jobs"))
+                         and valid_board_account(hint["provider"], hint["account"])
+                         and hint["account"].casefold() not in {
+                             "j", "job", "jobs", "careers", "api", "login", "search", "apply"})
+            if hint["provider"] == "recruitee":
+                supported = bool(supported and re.fullmatch(
+                    r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", hint["account"])
+                    and hint["account"] not in {"www", "docs", "support"})
+            if blocked(board):
+                counts["invalid_or_denied"] += 1
+                continue
+            key = board
+            item = {**hint, "catalog_board_url": url, "status": "independent_employer_binding_required" if supported
+                    else "research_only_provider_or_noncanonical_board", "automatic_fetch": False}
+        else:
+            key = url.rstrip("/")
+            supported = False
+            item = {"provider": hint["provider"] if hint else "unknown",
+                    "careers_url": key, "status": "research_only_provider_or_noncanonical_board",
+                    "automatic_fetch": False}
+        if key in hints:
+            counts["duplicates"] += 1
+            # A canonical board seen later can improve a research hint, but
+            # neither entry authorizes a network request.
+            if supported and hints[key]["status"] != "independent_employer_binding_required":
+                hints[key] = item
+            continue
+        hints[key] = item
+    counts["reviewable"] = sum(x["status"] == "independent_employer_binding_required"
+                              for x in hints.values())
+    counts["research_only"] = len(hints) - counts["reviewable"]
+    return {"schema": "private-ats-catalog-hints.v1", "counts": counts,
+            "ats_board_hints": list(hints.values()), "verified_count": 0, "register_writes": 0}
+
+
+def prepare_ats_catalog_csv(csv_path, *, blocked_route_prefixes=()):
+    """Read a local public board directory, never a network/activation plan."""
+    path = Path(csv_path)
+    if not path.is_file() or path.stat().st_size > 16 * 1024 * 1024:
+        raise ValueError("Bounded local CSV required")
+    totals = {"raw_urls": 0, "invalid_or_denied": 0, "duplicates": 0,
+              "reviewable": 0, "research_only": 0}
+    hints = {}
+    batches = 0
+
+    def consume(urls):
+        nonlocal batches
+        if not urls:
+            return
+        result = prepare_ats_catalog_hints(urls, blocked_route_prefixes=blocked_route_prefixes)
+        batches += 1
+        for key in ("raw_urls", "invalid_or_denied", "duplicates"):
+            totals[key] += result["counts"][key]
+        for item in result["ats_board_hints"]:
+            key = item["careers_url"]
+            if key in hints:
+                totals["duplicates"] += 1
+                if (item["status"] == "independent_employer_binding_required"
+                        and hints[key]["status"] != item["status"]):
+                    hints[key] = item
+            else:
+                hints[key] = item
+
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f, strict=True)
+        if (not reader.fieldnames or "board_url" not in reader.fieldnames
+                or len(reader.fieldnames) != len(set(reader.fieldnames))):
+            raise ValueError("Unique CSV header with board_url required")
+        pending = []
+        for row in reader:
+            if None in row or any(v is None for v in row.values()):
+                raise ValueError("Malformed public directory row")
+            pending.append(row["board_url"])
+            if totals["raw_urls"] + len(pending) > 100000:
+                raise ValueError("Public directory exceeds 100,000 rows")
+            if len(pending) == 5000:
+                consume(pending)
+                pending = []
+        consume(pending)
+    totals["reviewable"] = sum(x["status"] == "independent_employer_binding_required"
+                               for x in hints.values())
+    totals["research_only"] = len(hints) - totals["reviewable"]
+    return {"schema": "private-ats-catalog-hints.v1", "counts": totals,
+            "batches": batches, "ats_board_hints": list(hints.values()),
+            "verified_count": 0, "register_writes": 0}
 
 
 def data_first_plan(config, specs, *, bindings=None, today=None):
@@ -239,9 +380,17 @@ def data_first_plan(config, specs, *, bindings=None, today=None):
         if (not resolved or resolved["provider"] not in _DYNAMIC_PROVIDERS
                 or board_url.rstrip("/") != resolved["careers_url"]
                 or board.query or board.fragment or owner.hostname == board.hostname
-                or resolve_ats_url(owner_url) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", resolved["account"])):
+                or resolve_ats_url(owner_url) or not valid_board_account(resolved["provider"], resolved["account"])):
             raise ValueError("Exact employer-owned public board required")
         provider, account = resolved["provider"], resolved["account"]
+        if provider in {"workable", "smartrecruiters", "gem", "polymer"} and account.casefold() in {
+                "j", "jobs", "job", "careers", "api", "login", "search", "apply"}:
+            raise ValueError("Generic provider navigation is not a tenant")
+        if provider == "recruitee" and account in {"www", "api", "docs", "support", "jobs", "careers", "login"}:
+            raise ValueError("Generic provider navigation is not a tenant")
+        if provider in {"personio", "teamtailor", "pinpoint", "recruitee"} and not re.fullmatch(
+                r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", account):
+            raise ValueError("Exact DNS tenant label required")
         if provider == "greenhouse" and ".eu." in board.hostname:
             # The existing global adapter cannot safely infer an EU API route.
             raise ValueError("EU Greenhouse bulk route not implemented")
@@ -260,6 +409,10 @@ def data_first_plan(config, specs, *, bindings=None, today=None):
         options = {"registry_source_id": sid}
         if provider == "lever":
             options["api_region"] = region
+        if provider in {"personio", "teamtailor", "pinpoint", "smartrecruiters", "workable", "gem", "polymer", "recruitee"}:
+            options["reviewed_board_url"] = board_url.rstrip("/")
+        if provider == "personio":
+            options["personio_tld"] = board.hostname.rsplit(".", 1)[-1]
         selected.append({"source_id": provider, "adapter": provider, "account": account,
                          "employer": binding["employer"][:180], "options": options})
         provenance.append({"source_id": sid, "provider": provider, "account": account,
@@ -290,7 +443,7 @@ _FIELD_GROUPS = {
                  "candidate_required_location", "jobGeo", "country", "categories"),
     "salary": ("salary", "salaryRange", "compensation", "baseSalary", "salary_text",
                "annualSalaryMin", "annualSalaryMax", "salaryMin", "salaryMax",
-               "salary_min", "salary_max"),
+               "salary_min", "salary_max", "compensation_minimum", "compensation_maximum"),
     "hours": ("hours_per_week_min", "hours_per_week_max", "employmentType",
               "employment_type", "schedule_type"),
 }
@@ -831,11 +984,14 @@ def prepare_external_hits(hits, *, registered_role_urls, prior_role_urls,
     hints = {}
     for item in queue:
         hint = resolve_ats_url(item["url"])
-        if (hint and hint["provider"] in _DYNAMIC_PROVIDERS
-                and not (hint["provider"] == "greenhouse" and ".eu." in urlsplit(hint["careers_url"]).hostname)
+        if (hint and hint["provider"] != "jobylon-ats"
                 and not blocked(hint["careers_url"])):
+            supported = (hint["provider"] in _DYNAMIC_PROVIDERS and not (
+                hint["provider"] == "greenhouse" and ".eu." in urlsplit(hint["careers_url"]).hostname))
             hints.setdefault(hint["careers_url"], {**hint, "from_role_url": item["url"],
-                "status": "independent_employer_binding_required", "automatic_fetch": False})
+                "status": "independent_employer_binding_required" if supported
+                          else "research_only_provider_not_implemented",
+                "automatic_fetch": False})
     counts["accepted"] = len(queue)
     return {"schema": "private-external-review-queue.v1", "counts": counts,
             "ats_board_hints": list(hints.values()),
@@ -938,11 +1094,17 @@ def _load(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Private on-demand external discovery worklist")
-    parser.add_argument("phase", choices=["data-plan", "plan", "prepare", "hydrate", "review"])
+    parser.add_argument("phase", choices=["data-plan", "catalog", "plan", "prepare", "hydrate", "review"])
     parser.add_argument("--input", type=Path, required=True,
-                        help="Trusted controller input JSON in private runtime")
+                        help="Trusted private input JSON, or local public CSV for catalog phase")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.phase == "catalog":
+        result = prepare_ats_catalog_csv(args.input)
+        atomic_json(args.out, result)
+        print(json.dumps({"schema": result["schema"], "batches": result["batches"],
+                          "counts": result["counts"], "verified_count": 0, "register_writes": 0}))
+        return 0
     data = _load(args.input)
     if not isinstance(data, dict):
         parser.error("Input must be an object")

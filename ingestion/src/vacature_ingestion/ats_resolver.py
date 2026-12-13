@@ -16,6 +16,8 @@ _PATH_HOSTS = {
     "jobs.smartrecruiters.com": "smartrecruiters",
     "careers.smartrecruiters.com": "smartrecruiters",
     "ats.rippling.com": "rippling",
+    "jobs.gem.com": "gem",
+    "jobs.polymer.co": "polymer",
 }
 _SUBDOMAIN_HOSTS = {
     ".recruitee.com": "recruitee",
@@ -25,8 +27,19 @@ _SUBDOMAIN_HOSTS = {
     ".jobs.personio.de": "personio",
     ".teamtailor.com": "teamtailor",
     ".bamboohr.com": "bamboohr",
+    ".pinpointhq.com": "pinpoint",
 }
 _TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
+
+
+def valid_board_account(provider: str, account: str) -> bool:
+    """Bound exact path tenant names; dots are supported only for Ashby/Lever."""
+    if not isinstance(account, str) or not 1 <= len(account) <= 81:
+        return False
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", account):
+        return True
+    return provider in {"ashby", "lever"} and bool(re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)+", account))
 
 
 def resolve_ats_url(url: str) -> dict[str, str] | None:

@@ -55,8 +55,28 @@ def parse_public_feed(task, url, raw, meta, state):
     endpoint, job_pattern, employer = (
         (SHOPWARE_FEED, SHOPWARE_JOB, "shopware AG") if shopware
         else (FEED, JOB_URL, "All Your BI"))
-    if (task.get("source_ids") not in ([SOURCE], [SHOPWARE_SOURCE])
-            or task.get("base_url") != endpoint or url != endpoint
+    ids = task.get("source_ids")
+    dynamic = isinstance(ids, list) and len(ids) == 2 and "recruitee" in ids
+    if dynamic:
+        hint = task.get("registered_employer_hint")
+        match = re.fullmatch(
+            r"https://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.recruitee\.com/api/feeds/offers\.xml",
+            task.get("base_url", ""))
+        if (not match or match.group(1) in {"www", "api", "docs", "support", "jobs", "careers", "login"}
+                or not isinstance(hint, dict)
+                or not isinstance(hint.get("source_id"), str)
+                or not re.fullmatch(r"data-tenant-[a-f0-9]{24}", hint["source_id"])
+                or set(ids) != {"recruitee", hint["source_id"]}
+                or not isinstance(hint.get("name"), str) or not hint["name"].strip()
+                or task.get("scope") != "tenant_listing"):
+            raise ValueError("recruitee_scope_mismatch")
+        endpoint = match.group(0)
+        job_pattern = re.compile(r"https://" + re.escape(match.group(1)) +
+                                 r"\.recruitee\.com/o/[a-z0-9][a-z0-9-]{0,179}\Z")
+        employer = hint["name"][:180]
+    elif ids not in ([SOURCE], [SHOPWARE_SOURCE]):
+        raise ValueError("recruitee_scope_mismatch")
+    if (task.get("base_url") != endpoint or url != endpoint
             or state.get("page") != 1 or state.get("cursor") is not None):
         raise ValueError("recruitee_scope_mismatch")
     media = (meta.get("content_type") or "").split(";", 1)[0].strip().lower()
@@ -80,7 +100,9 @@ def parse_public_feed(task, url, raw, meta, state):
         if (not re.fullmatch(r"[1-9][0-9]{0,15}", uid) or not title or len(title) > 240
                 or not job_pattern.fullmatch(href) or uid in ids or href in links
                 or (shopware and (field("company_name") != employer
-                                  or field("slug") != href.rsplit("/", 1)[-1]))):
+                                  or field("slug") != href.rsplit("/", 1)[-1]))
+                or (dynamic and field("slug") and field("slug") != href.rsplit("/", 1)[-1])):
+
             raise ValueError("recruitee_job_identity")
         ids.add(uid)
         links.add(href)
@@ -95,7 +117,8 @@ def parse_public_feed(task, url, raw, meta, state):
         description, requirements = field("description"), field("requirements")
         text = description + ("\n\n" + requirements if requirements else "")
         records.append({
-            "id": uid, "title": title, "url": href, "company": employer,
+            "id": uid, "title": title, "url": href,
+            "company": (field("company_name")[:180] or employer) if dynamic else employer,
             "datePosted": date_hint(field("published_at")), "location": location,
             "salary": _salary(offer), "published_at": field("published_at"),
             "updated_at": field("updated_at"), "remote": remote, "country": geo,

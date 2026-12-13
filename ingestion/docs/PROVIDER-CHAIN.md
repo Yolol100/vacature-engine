@@ -41,8 +41,11 @@ yield deduplicated ats_board_hints, never automatic activation. After a
 same-day independent check of an employer-owned page linking to its public
 ATS board, the trusted controller may supply a binding with exactly employer,
 employer_url, board_url, checked_on (Amsterdam date), ownership_evidence.
-The planner derives only documented Greenhouse global, Lever global/EU and
-Ashby public GET routes. It rejects missing evidence fields, stale dates,
+The candidate planner derives documented Greenhouse global, Lever global/EU,
+Ashby, Workable public account, Personio XML, Teamtailor RSS, SmartRecruiters
+public Posting API, Pinpoint public posting JSON, Gem Job Board API and
+Polymer Public API, and Recruitee public XML offer-feed routes for independently reviewed bindings. Existing egress authorization is still required; the
+candidate code is not deployment or host approval. It rejects missing evidence fields, stale dates,
 duplicate tenants, generic/private/malformed URLs, raw hit objects and
 unsupported routes. The caller remains responsible for actual ownership and
 terms; a text assertion is not cryptographic proof. EU Greenhouse and other
@@ -60,6 +63,87 @@ Fresh online discovery is allowed at any unmet target; the old source list is
 not required. Official role/form verification is still allowed and necessary;
 no automatic broad HTML collection.
 
+## Indie/open-source source discovery
+
+Use the public provider and tenant directories in [freehire](https://github.com/strelov1/freehire),
+[openroles](https://github.com/datascry/openroles),
+[Job Forager](https://github.com/nipunsomani/job-forager), and the
+[ATS job boards dataset](https://huggingface.co/datasets/storesignalhq/ats-job-boards)
+as research references, not authoritative source activations. Their breadth,
+shared normalization and per-employer adapters are useful design precedents;
+no third-party code, whole dataset, scheduler, personal profile, or paid API
+is added. Public board lists remain untrusted hints until current employer
+ownership, source terms and access are independently reviewed. A provider's
+advertised total is not our verified coverage. Do not guess slugs or scrape
+all tenants just because an external directory contains them.
+
+Official docs for additional routes:
+- https://help.workable.com/hc/en-us/articles/115012771647-Using-the-Workable-API-to-create-a-careers-page
+- https://developer.personio.de/v1.0/reference/get_xml
+- https://support.teamtailor.com/en/articles/11171756-rss-feed-how-to-guide
+- https://developers.smartrecruiters.com/docs/endpoints
+- https://developers.pinpointhq.com/docs/jobs-json-endpoint
+- https://api.gem.com/job_board/v0/reference
+- https://developer.polymer.co/
+
+Research-only (not active adapters or egress approval): BambooHR,
+Breezy, Rippling, Workday, Oracle HCM, iCIMS, SAP SuccessFactors, ADP,
+UKG, Paylocity, Taleo, Jobvite, Zoho Recruit, JazzHR, JOIN, Jobylon,
+TalentLyft, Factorial, Manatal, Homerun, Eightfold, Phenom, PageUp,
+ApplicantPro, ApplicantStack, CareerPlug, Hireology, HRMDirect,
+Hirebridge, Workstream, Apploi, Cornerstone, Softgarden, Coveto,
+Hireserve, Bullhorn, Avature, Freshteam, Comeet, Deel, HiBob and
+all other providers in the upstream catalogs. Recruitee requires a customer
+Careers Site token from 2027-02-10 (https://docs.recruitee.com/reference/authentication-1);
+the documented XML offer feed is explicitly outside that token scope.
+Use only https://{reviewed-tenant}.recruitee.com/api/feeds/offers.xml with
+the existing bounded XML parser, exact same-tenant role URLs and independently
+reviewed ownership; no JSON /api/offers or credential route is added.
+Official feed documentation:
+https://support.recruitee.com/en/articles/8213076-faq-api and
+https://support.recruitee.com/en/articles/8206006-faq-data-export .
+BambooHR job summaries require authenticated ATS permissions
+(https://documentation.bamboohr.com/reference/get-job-summaries).
+Breezy requires authorized API access
+(https://help.breezy.hr/en/articles/15948850-can-i-generate-a-breezy-api-access-token).
+Rippling's official REST API requires an authorized token
+(https://developer.rippling.com/documentation/rest-api/essentials/api-tokens).
+Undocumented public UI endpoints remain research-only, not automatic acquisition.
+Rippling's developer program prohibits scraping/reverse engineering outside
+approved methods (https://developer.rippling.com/documentation/rippling-platform/developer-program/guidelines).
+Breezy provides its own supported widget/API, not a documented third-party
+JSON collection contract (https://breezy.hr/attract). Do not treat a third-party
+scraper's availability as source permission.
+Ashby and Lever public posting APIs accept the exact reviewed path tenant name
+(https://developers.ashbyhq.com/docs/public-job-posting-api and
+https://github.com/lever/postings-api). Dotted account names are supported
+only for these two providers, with bounded segments, same-tenant role checks,
+and unchanged employer ownership and egress gates. Jobylon feeds require
+customer setup (https://developer.jobylon.com/feed-api); do not guess feed hashes.
+For offline catalog triage, prepare_ats_catalog_hints(board_urls,
+blocked_route_prefixes=...) accepts up to 5,000 public URLs per batch. It
+recognizes supported exact board links, deduplicates them, and preserves
+unrecognized provider URLs for manual research. It makes no network requests
+or writes and never supplies an authorized binding. Exact Teamtailor /jobs
+listing URLs normalize to the recognized tenant root for research only; this
+is not employer verification. The same classifier supports a full local CSV:
+python -m vacature_ingestion.current_discovery catalog --input boards.csv
+--out PRIVATE-HINTS.json (100,000 rows / 16 MiB maximum, global deduplication,
+board_url column required, provider API URLs ignored). Source attribution:
+StoreSignal ATS job boards directory, CC BY 4.0,
+https://github.com/storesignalhq/ats-job-boards . Store the output in private
+research workspace only; no second source administration. Only separately
+reviewed bindings may enter the existing 50-binding plan. Use public exact role pages
+for permitted manual research until a provider's public contract, terms,
+pagination, ownership and egress are proven. No authenticated endpoints,
+hidden APIs, bypasses or automatic source promotions.
+
+Google Sheets remains the single private policy, CV evidence, feedback and
+application history source. The old Bronnen tab is optional research only;
+GitHub owns adapter code and tested source definitions, not personal data.
+New tenant bindings are reviewed per run via the existing bounded snapshot.
+Do not create a second register or duplicate application tracking.
+
 ## Runtime and compatibility
 
 Offline plan: python -m vacature_ingestion.current_discovery data-plan
@@ -70,9 +154,10 @@ api_ats_feed_first is the replacement mode. The old direct
 scripts/one_pass_vacancies.py live CLI fails closed; its private history and
 ranking helpers remain importable. Older parser/receipt and explicit technical
 adapter fixtures remain for compatibility, not automatic primary acquisition.
-The existing live NovaCloud discovery worker remains pinned to the
-verified data-first release d1642dd835b24e96c69a782b2a33b97aad0726f1
-(PR #427). Its contract is connector-data-first-v1 with run_id, issued_at,
+The existing live NovaCloud discovery worker is pinned to the verified
+acquisition release e3f0a9c0a370a7439d540e6b613f55930dd296c1 (PR #432,
+deployed 2026-12-13). PR #427 is historical/rollback only; the candidate
+extensions in this branch are not deployed. Its contract is connector-data-first-v1 with run_id, issued_at,
 config and bindings, no sources field. Keep the existing five owner-gated
 MCP methods, snapshot hash, private socket, network pins and bounded
 next_offset pagination. Use separate fresh run IDs for offline planning
@@ -93,7 +178,7 @@ This is one existing workflow, not a second live worker or scoring system.
 PRs #428 and #430 change private assessment rules and their tests/docs
 only. PR #430 leaves the acquisition planner, source_batch, deploy
 manifest, policy, role matcher, official-page and ranking modules unchanged.
-The approved acquisition worker remains at the PR #427 pin above.
+The approved acquisition worker remains at the PR #432 live pin above.
 The private evidence-index function imported by current_discovery retains
 its behavior; the updated source-check, optional scoring and original-date
 proof rules are used in private assessment, not registered_scan.
