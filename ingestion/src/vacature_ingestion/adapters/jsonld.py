@@ -2,9 +2,6 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
-import extruct
-from trafilatura import extract as extract_main_text
-
 from .base import Adapter, source_job_id
 from ..models import SourceSpec
 from ..normalize import clean_text, html_to_text
@@ -74,6 +71,10 @@ def _identifier(value: Any) -> str | None:
 
 
 def _structured_payloads(html: str, url: str) -> Iterable[dict[str, Any]]:
+    # HTML extraction is optional for the offline private review import path.
+    # Real extraction still requires the pinned dependency; never fake it.
+    import extruct
+
     try:
         payload = extruct.extract(html, base_url=url, syntaxes=["json-ld"])
     except (TypeError, ValueError):
@@ -83,6 +84,8 @@ def _structured_payloads(html: str, url: str) -> Iterable[dict[str, Any]]:
 
 
 def _fallback_page_text(html: str) -> str | None:
+    from trafilatura import extract as extract_main_text
+
     try:
         return clean_text(
             extract_main_text(
