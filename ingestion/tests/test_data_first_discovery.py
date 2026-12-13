@@ -1,5 +1,6 @@
 """Data-first replacement: no legacy source input, no HTML auto-discovery."""
 import copy
+import csv
 import json
 import tempfile
 import unittest
@@ -8,9 +9,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from vacature_ingestion.current_discovery import (
-    data_first_plan, registered_scan, external_query_plan, prepare_external_hits,
+    data_first_plan, registered_scan, external_query_plan, prepare_external_hits, prepare_ats_catalog_hints, prepare_ats_catalog_csv,
+    _listing_review_needs, main as discovery_main,
 )
-from vacature_ingestion.source_batch import StopScan, main as batch_main
+from vacature_ingestion.source_batch import StopScan, main as batch_main, parse_page, task_url, job_key
 from vacature_ingestion.registry_filter import RegistrySourceError
 from test_current_discovery import config, report, TODAY
 from test_source_batch import row
@@ -55,6 +57,287 @@ class DataFirstTests(unittest.TestCase):
         self.assertIn("https://api.ashbyhq.com/posting-api/job-board/fictional", urls)
         self.assertTrue(all("ownership_evidence" not in b for b in p["discovered_bindings"]))
         self.assertFalse(any(t["kind"]=="html" for t in p["tasks"]))
+
+    def test_reviewed_additional_platforms_plan_without_default_expansion(self):
+        boards = ["https://apply.workable.com/fictional",
+                  "https://fictional.jobs.personio.de",
+                  "https://fictional.teamtailor.com",
+                  "https://jobs.smartrecruiters.com/Fictional",
+                  "https://fictional.pinpointhq.com"]
+        p = data_first_plan(config(), SPECS, today=TODAY,
+                            bindings=[binding(b) for b in boards])
+        self.assertEqual(len(p["discovered_bindings"]), 5)
+        self.assertEqual(len(p["tasks"]), 47)
+        urls = {t["base_url"] for t in p["tasks"]}
+        self.assertTrue({"https://www.workable.com/api/accounts/fictional",
+                         "https://fictional.jobs.personio.de/xml",
+                         "https://fictional.teamtailor.com/jobs.rss",
+                         "https://api.smartrecruiters.com/v1/companies/Fictional/postings",
+                         "https://fictional.pinpointhq.com/postings.json"} <= urls)
+        self.assertEqual({t["params"]["language"] for t in p["tasks"]
+                          if t["base_url"] == "https://fictional.jobs.personio.de/xml"}, {"en", "nl"})
+        self.assertFalse(any(t["kind"] == "html" for t in p["tasks"]))
+        self.assertEqual(len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]), 41)
+        with self.assertRaises(ValueError):
+            data_first_plan(config(), SPECS, today=TODAY, bindings=[binding("https://apply.workable.com/j")])
+
+    def test_gem_polymer_official_dynamic_routes(self):
+        p = data_first_plan(config(), SPECS, today=TODAY, bindings=[
+            binding("https://jobs.gem.com/fictional"),
+            binding("https://jobs.polymer.co/fictional"),
+        ])
+        self.assertEqual(len(p["tasks"]), 43)
+        tasks = {t["kind"]:t for t in p["tasks"]}
+        self.assertEqual(tasks["gem"]["base_url"], "https://api.gem.com/job_board/v0/fictional/job_posts/")
+        self.assertEqual(tasks["polymer"]["base_url"], "https://api.polymer.co/v1/hire/organizations/fictional/jobs")
+        state = {"page":1,"cursor":None,"page_keys":[]}
+        gem = {"id":"aBc123", "title":"WordPress Engineer",
+               "absolute_url":"https://jobs.gem.com/fictional/aBc123",
+               "content_plain":"Maintain WordPress plugins", "first_published_at":"2026-12-01"}
+        polymer = {"id":15394,"job_id":15394,"title":"Web Designer",
+                   "job_post_url":"https://jobs.polymer.co/fictional/15394",
+                   "remoteness_pretty":"Remote","remote_restriction_country_list":["NL"]}
+        for kind,payload in (("gem",[gem]),("polymer",{"items":[polymer],
+                "meta":{"is_first":True,"is_last":True,"page":1,"total":1}})):
+            with self.subTest(kind=kind):
+                task=tasks[kind]
+                obs=parse_page(task,task_url(task,state),json.dumps(payload).encode(),{"status":200},state)
+                self.assertTrue(obs["complete"])
+                self.assertEqual(len(obs["candidates"]),1)
+                self.assertEqual(obs["candidates"][0]["verification_status"],"discovery_only")
+        # Validated provider URLs must win over every unchecked alias.
+        aliases = ("detail_url", "absolute_url", "hostedUrl", "jobUrl", "url",
+                   "link", "redirect_url", "guid", "applicationLink", "apply_url", "applyUrl")
+        for kind, row, role_field in (("gem", gem, "absolute_url"),
+                                       ("polymer", polymer, "job_post_url")):
+            mixed = {**row, **{key: "https://other.example/jobs/foreign" for key in aliases if key != role_field}}
+            payload = [mixed] if kind == "gem" else {"items":[mixed],
+                "meta":{"is_first":True,"is_last":True,"page":1,"total":1}}
+            task = tasks[kind]
+            c, = parse_page(task, task_url(task,state), json.dumps(payload).encode(), {"status":200}, state)["candidates"]
+            self.assertEqual(c["url"], row[role_field])
+            self.assertIsNone(c["apply_url_hint"])
+        bad = dict(gem, absolute_url="https://jobs.gem.com/other/aBc123")
+        with self.assertRaises(ValueError):
+            parse_page(tasks["gem"],task_url(tasks["gem"],state),json.dumps([bad]).encode(),{"status":200},state)
+        partial={"items":[polymer],"meta":{"is_first":True,"is_last":False,"page":1,"total":2}}
+        obs=parse_page(tasks["polymer"],task_url(tasks["polymer"],state),json.dumps(partial).encode(),{"status":200},state)
+        self.assertFalse(obs["complete"])
+        self.assertIsNone(obs["next"])  # no undocumented public continuation
+
+    def test_catalog_hints_never_activate_or_guess(self):
+        out=prepare_ats_catalog_hints([
+            "https://jobs.gem.com/fictional",
+            "https://jobs.gem.com/fictional/",
+            "https://jobs.polymer.co/fictional",
+            "https://fictional.recruitee.com",
+            "https://fictional.wd5.myworkdayjobs.com/Careers",
+            "https://jobs.lever.co/blocked",
+            "https://jobs.gem.com/fictional?token=secret",
+            "https://127.0.0.1/jobs",
+            "https://upwork.com/jobs",
+        ],blocked_route_prefixes=["https://jobs.lever.co/blocked"])
+        self.assertEqual(out["counts"]["reviewable"],3)
+        self.assertEqual(out["counts"]["research_only"],1)
+        self.assertEqual(out["counts"]["duplicates"],1)
+        self.assertEqual(out["counts"]["invalid_or_denied"],4)
+        self.assertTrue(all(not h["automatic_fetch"] for h in out["ats_board_hints"]))
+        self.assertEqual(out["verified_count"],0)
+        self.assertEqual(out["register_writes"],0)
+        with self.assertRaises(ValueError):
+            data_first_plan(config(),SPECS,today=TODAY,bindings=out["ats_board_hints"][:1])
+
+    def test_real_directory_board_shape_and_global_csv_deduplication(self):
+        teamtailor = "https://fictional.teamtailor.com"
+        urls = [teamtailor + "/jobs"] + [
+            "https://jobs.lever.co/company" + str(i) for i in range(4999)
+        ] + [teamtailor, "https://fictional.bamboohr.com/careers"]
+        with tempfile.TemporaryDirectory() as tmp:
+            src, dst = Path(tmp)/"boards.csv", Path(tmp)/"hints.json"
+            with src.open("w", encoding="utf-8", newline="") as f:
+                w = csv.writer(f)
+                w.writerow(["ats", "board_url", "api_url"])
+                for url in urls:
+                    w.writerow(["untrusted provider", url, "https://127.0.0.1/private"])
+            result = prepare_ats_catalog_csv(src)
+            self.assertEqual(result["counts"], {"raw_urls":5002,"invalid_or_denied":0,
+                "duplicates":1,"reviewable":5000,"research_only":1})
+            self.assertEqual(result["batches"], 2)
+            hint = result["ats_board_hints"][0]
+            self.assertEqual(hint["careers_url"], teamtailor)
+            self.assertEqual(hint["catalog_board_url"], teamtailor + "/jobs")
+            self.assertFalse(any(h["automatic_fetch"] for h in result["ats_board_hints"]))
+            self.assertEqual(discovery_main(["catalog","--input",str(src),"--out",str(dst)]),0)
+            self.assertEqual(json.loads(dst.read_text()),result)
+            denied=prepare_ats_catalog_csv(src,blocked_route_prefixes=[teamtailor])
+            self.assertEqual(denied["counts"]["invalid_or_denied"],2)
+            self.assertEqual(denied["counts"]["reviewable"],4999)
+            with self.assertRaises(ValueError):
+                src.write_text("ats,api_url\nfixture,https://127.0.0.1/private\n")
+                prepare_ats_catalog_csv(src)
+
+    def test_smartrecruiters_exact_page_and_duplicate_guard(self):
+        p = data_first_plan(config(), SPECS, today=TODAY,
+                            bindings=[binding("https://jobs.smartrecruiters.com/Fictional")])
+        t = next(t for t in p["tasks"] if t["kind"] == "smartrecruiters")
+        state = {"page": 1, "cursor": None, "page_keys": []}
+        row = {"id": "123", "name": "WordPress Developer",
+               "company": {"identifier": "Fictional", "name": "Fictional Employer"},
+               "ref": "https://api.smartrecruiters.com/v1/companies/Fictional/postings/123"}
+        data = {"limit": 100, "offset": 0, "totalFound": 2, "content": [row]}
+        obs = parse_page(t, task_url(t,state), json.dumps(data).encode(), {"status":200}, state)
+        self.assertFalse(obs["complete"])
+        self.assertEqual(obs["next"], 1)
+        self.assertEqual(obs["candidates"][0]["verification_status"], "discovery_only")
+        self.assertEqual(job_key(obs["candidates"][0]), job_key({
+            "url":"https://jobs.smartrecruiters.com/Fictional/123-wordpress-developer",
+            "title":"WordPress Developer"}))
+        nxt = {"page":2,"cursor":1,"page_keys":[obs["page_key"]],
+               "smartrecruiters_total":2,"smartrecruiters_ids":["123"]}
+        with self.assertRaises(ValueError):
+            parse_page(t,task_url(t,nxt),json.dumps(dict(data,offset=1)).encode(),{"status":200},nxt)
+        bad = dict(row,ref="https://api.smartrecruiters.com/v1/companies/other/postings/123")
+        with self.assertRaises(ValueError):
+            parse_page(t,task_url(t,state),json.dumps(dict(data,content=[bad])).encode(),{"status":200},state)
+
+    def test_pinpoint_preserves_exact_posting_and_not_hidden_salary(self):
+        p = data_first_plan(config(), SPECS, today=TODAY,
+                            bindings=[binding("https://fictional.pinpointhq.com")])
+        t = next(t for t in p["tasks"] if t["kind"] == "pinpoint")
+        role = "https://fictional.pinpointhq.com/en/postings/01234567-89ab-cdef-0123-456789abcdef"
+        row = {"id":"123", "title":"WordPress Developer","url":role,
+               "description":"Maintain websites", "key_responsibilities":"Develop WooCommerce plugins",
+               "compensation_visible":False,"compensation":"EUR 6000 / month"}
+        state = {"page":1,"cursor":None,"page_keys":[]}
+        obs = parse_page(t,task_url(t,state),json.dumps({"data":[row]}).encode(),{"status":200},state)
+        self.assertTrue(obs["complete"])
+        self.assertEqual(obs["candidates"][0]["salary_hint"], "")
+        self.assertIn("WooCommerce", obs["candidates"][0]["listing_evidence"]["text"])
+        self.assertEqual(obs["candidates"][0]["url"], role)
+        self.assertEqual(obs["candidates"][0]["verification_status"], "discovery_only")
+        salary = {"compensation_minimum": 50000, "compensation_maximum": 65000,
+                  "compensation_currency": "EUR", "compensation_frequency": "annual"}
+        foreign = {key: "https://other.example/jobs/foreign" for key in
+                   ("detail_url", "absolute_url", "hostedUrl", "jobUrl", "link", "redirect_url",
+                    "guid", "applicationLink", "apply_url", "applyUrl")}
+        for visible in (True, False, "true"):
+            mixed = {**row, **salary, **foreign, "compensation_visible": visible}
+            mixed.pop("compensation", None)
+            if visible is not True:
+                mixed.update({"salary_text": "secret", "baseSalary": 999999,
+                              "salary_min": 888888, "_job": {"salary": "hidden"}})
+            c, = parse_page(t,task_url(t,state),json.dumps({"data":[mixed]}).encode(),
+                            {"status":200},state)["candidates"]
+            self.assertEqual(c["url"], role)
+            self.assertIsNone(c["apply_url_hint"])
+            self.assertEqual(c["verification_status"], "discovery_only")
+            fields = c["listing_evidence"]["provider_fields"]
+            review = _listing_review_needs(c, set(c["source_ids"]))
+            if visible is True:
+                self.assertEqual({k: fields[k] for k in salary}, salary)
+                self.assertIn("50000", c["salary_hint"])
+                self.assertIn("EUR", c["salary_hint"])
+                self.assertEqual(review["fields"]["salary"]["availability"], "provider_fields_present")
+            else:
+                self.assertFalse(set(fields) & (set(salary) | {"salary_text", "baseSalary", "salary_min"}))
+                self.assertEqual(c["salary_hint"], "")
+                self.assertEqual(review["fields"]["salary"]["availability"], "not_found_in_import")
+            self.assertFalse(review["final_score_authorized"])
+        with self.assertRaises(ValueError):
+            parse_page(t,task_url(t,state),json.dumps({"data":[dict(row,url=role.replace("fictional.","other."))]}).encode(),{"status":200},state)
+
+    def test_recognized_nonimplemented_board_is_research_only(self):
+        out = prepare_external_hits([{"url":"https://fictional.bamboohr.com/careers/123",
+                                     "title":"WordPress Developer"}],
+                    registered_role_urls=[],prior_role_urls=[],seen_external_urls=[])
+        hint, = out["ats_board_hints"]
+        self.assertFalse(hint["automatic_fetch"])
+        self.assertEqual(hint["status"], "research_only_provider_not_implemented")
+        with self.assertRaises(ValueError):
+            data_first_plan(config(),SPECS,today=TODAY,bindings=[binding(hint["careers_url"])])
+
+    def test_reviewed_dotted_ashby_lever_boards(self):
+        boards = ["https://jobs.ashbyhq.com/fictional.example",
+                  "https://jobs.lever.co/fictional.example",
+                  "https://jobs.eu.lever.co/fictional.example"]
+        hints = prepare_ats_catalog_hints(boards)
+        self.assertEqual(hints["counts"]["reviewable"], 3)
+        self.assertEqual(hints["verified_count"], 0)
+        p = data_first_plan(config(), SPECS, today=TODAY, bindings=[binding(b) for b in boards])
+        self.assertEqual(len(p["tasks"]), 44)
+        uuid = "01234567-89ab-cdef-0123-456789abcdef"
+        state = {"page": 1, "cursor": None, "page_keys": []}
+        for b, endpoint, kind in zip(boards, [
+            "https://api.ashbyhq.com/posting-api/job-board/fictional.example",
+            "https://api.lever.co/v0/postings/fictional.example",
+            "https://api.eu.lever.co/v0/postings/fictional.example"], ["ashby", "lever", "lever"]):
+            task, = [t for t in p["tasks"] if t["base_url"] == endpoint]
+            self.assertEqual(task["kind"], kind)
+            role = b + "/" + uuid
+            apply = role + ("/application" if kind == "ashby" else "/apply")
+            self.assertEqual(job_key({"url": role, "title": "WordPress Engineer"}),
+                             job_key({"url": apply, "title": ""}))
+            if kind == "ashby":
+                record = {"title": "WordPress Engineer", "jobUrl": role, "applyUrl": apply,
+                          "isListed": True, "descriptionPlain": "Build WordPress websites"}
+                payload = {"jobs": [record]}
+                field = "jobUrl"
+            else:
+                record = {"id": uuid, "text": "WordPress Engineer", "hostedUrl": role,
+                          "applyUrl": apply, "descriptionPlain": "Build WordPress websites"}
+                payload = [record]
+                field = "hostedUrl"
+            url = task_url(task, state)
+            obs = parse_page(task, url, json.dumps(payload).encode(), {"status": 200}, state)
+            self.assertEqual(len(obs["candidates"]), 1)
+            self.assertEqual(obs["candidates"][0]["verification_status"], "discovery_only")
+            record.update({key: "https://other.example/jobs/foreign" for key in
+                           ("detail_url", "absolute_url", "url", "link", "redirect_url",
+                            "guid", "applicationLink", "apply_url")})
+            c, = parse_page(task, url, json.dumps(payload).encode(), {"status": 200}, state)["candidates"]
+            self.assertEqual(c["url"], role)
+            self.assertEqual(c["apply_url_hint"], apply)
+            record[field] = role.replace("fictional.example", "other.example")
+            with self.assertRaises(ValueError):
+                parse_page(task, url, json.dumps(payload).encode(), {"status": 200}, state)
+        for board in ["https://jobs.ashbyhq.com/fictional..example",
+                      "https://jobs.lever.co/fictional.",
+                      "https://jobs.lever.co/fictional%2Eexample",
+                      "https://jobs.lever.co/fictional%2Fexample",
+                      "https://apply.workable.com/fictional.example",
+                      "https://job-boards.greenhouse.io/fictional.example"]:
+            with self.subTest(board=board), self.assertRaises(ValueError):
+                data_first_plan(config(), SPECS, today=TODAY, bindings=[binding(board)])
+
+    def test_reviewed_recruitee_uses_public_xml_not_token_api(self):
+        board = "https://fictional.recruitee.com"
+        p = data_first_plan(config(), SPECS, today=TODAY, bindings=[binding(board)])
+        self.assertEqual(len(p["tasks"]), 42)
+        task, = [t for t in p["tasks"] if t["kind"] == "recruitee_official_xml"]
+        url = board + "/api/feeds/offers.xml"
+        self.assertEqual(task["base_url"], url)
+        state = {"page": 1, "cursor": None, "page_keys": []}
+        raw = b"""<offers><offer><id>123</id><title>WordPress Engineer</title>
+            <careers_url>https://fictional.recruitee.com/o/wordpress-engineer</careers_url>
+            <slug>wordpress-engineer</slug><description>Build WordPress websites</description>
+            <published_at>2026-12-01T00:00:00Z</published_at>
+            <country_code>NL</country_code><remote>true</remote><hybrid>false</hybrid>
+            <on_site>false</on_site></offer></offers>"""
+        meta = {"status": 200, "content_type": "application/xml"}
+        out = parse_page(task, task_url(task, state), raw, meta, state)
+        self.assertTrue(out["complete"])
+        self.assertEqual(len(out["candidates"]), 1)
+        self.assertEqual(out["candidates"][0]["verification_status"], "discovery_only")
+        self.assertEqual(out["candidates"][0]["url"], board + "/o/wordpress-engineer")
+        with self.assertRaises(ValueError):
+            parse_page(task, url, raw.replace(b"fictional.recruitee.com", b"other.recruitee.com"), meta, state)
+        with self.assertRaises(ValueError):
+            parse_page(task, url, b"<!DOCTYPE offers><offers/>", meta, state)
+        empty = parse_page(task, url, b"<offers/>", meta, state)
+        self.assertNotIn("official_no_hiring_statement", empty)
+        for bad in ("https://www.recruitee.com", board + "/api/offers", board + "?token=x"):
+            with self.assertRaises(ValueError):
+                data_first_plan(config(), SPECS, today=TODAY, bindings=[binding(bad)])
 
     def test_untrusted_or_unsupported_dynamic_bindings_fail_closed(self):
         bad = [
