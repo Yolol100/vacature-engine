@@ -1,0 +1,352 @@
+package sources
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"golang.org/x/time/rate"
+)
+
+// freework adapts Free-Work (www.free-work.com), France's largest IT-only job board: freelance
+// missions beside permanent and fixed-term roles, posted mostly by IT consultancies and staffing
+// agencies. It is boardless and an aggregator — the employer is read per posting. See the
+// "Free-Work traps" section of AGENTS.md.
+//
+// The listing is the site's own public API (API Platform, asked for plain JSON), walked
+// with a property filter that keeps pages small; with every field a page renders too slowly
+// for the whole board to fit in a run. The body comes from
+// the posting's own resource, bought only for postings the catalogue lacks, within a per-run
+// budget; the rest are refreshed by identity.
+type freework struct {
+	get            JSONGetter
+	maxNewPerRun   int
+	maxPages       int
+	deadlineMargin time.Duration
+}
+
+const (
+	freeworkAPI = "https://api.free-work.com"
+	// freeworkListURL selects only what the gate and a body-less Job need. A nested property
+	// filter works for the embedded company but not for the job (it is an IRI there), which is
+	// why the page URL is completed from the posting resource.
+	freeworkListURL = freeworkAPI + "/job_postings?page=%d&itemsPerPage=%d" +
+		"&properties%%5B%%5D=id&properties%%5B%%5D=slug&properties%%5B%%5D=title" +
+		"&properties%%5B%%5D=publishedAt&properties%%5B%%5D=remoteMode" +
+		"&properties%%5Bcompany%%5D%%5B%%5D=name" +
+		"&properties%%5Blocation%%5D%%5B%%5D=label&properties%%5Blocation%%5D%%5B%%5D=countryCode"
+	freeworkDetailURL = freeworkAPI + "/job_postings/%s"
+	freeworkSite      = "https://www.free-work.com/fr/tech-it/job-mission/"
+	freeworkPageSize  = 300
+
+	// freeworkRequestInterval paces every request of a run at one a second — a courtesy ceiling,
+	// not a known limit.
+	freeworkRequestInterval = time.Second
+	freeworkDetailWorkers   = 2
+	// freeworkMaxPages is a safety ceiling well above the board's size.
+	freeworkMaxPages = 200
+	// freeworkMaxNewPerRun bounds the posting requests of one run so the listing, the posting
+	// requests at one a second and the writes fit the scheduler's default 2,400 s crawl budget.
+	freeworkMaxNewPerRun   = 1500
+	freeworkDeadlineMargin = 5 * time.Minute
+)
+
+// NewFreeWork builds the adapter over the given client.
+func NewFreeWork(c HTTPClient) Source {
+	return freework{
+		get:            rateLimitedJSONGetter{inner: c, limiter: rate.NewLimiter(rate.Every(freeworkRequestInterval), 1)},
+		maxNewPerRun:   freeworkMaxNewPerRun,
+		maxPages:       freeworkMaxPages,
+		deadlineMargin: freeworkDeadlineMargin,
+	}
+}
+
+func (freework) Provider() string { return "freework" }
+
+// One national board, no per-tenant id.
+func (freework) Boardless() {}
+
+// Hundreds of consultancies and agencies post here, each named per posting.
+func (freework) Aggregator() {}
+
+type freeworkLocation struct {
+	Label       string `json:"label"`
+	CountryCode string `json:"countryCode"`
+}
+
+// freeworkCard is one listing row: what the gate and a body-less Job need.
+type freeworkCard struct {
+	ID          int64            `json:"id"`
+	Slug        string           `json:"slug"`
+	Title       string           `json:"title"`
+	PublishedAt string           `json:"publishedAt"`
+	RemoteMode  *string          `json:"remoteMode"`
+	Location    freeworkLocation `json:"location"`
+	Company     struct {
+		Name string `json:"name"`
+	} `json:"company"`
+}
+
+// freeworkDetail is the part of the posting resource the adapter reads.
+type freeworkDetail struct {
+	freeworkCard
+	Description      string   `json:"description"`
+	CandidateProfile string   `json:"candidateProfile"`
+	ExperienceLevel  *string  `json:"experienceLevel"`
+	MinAnnualSalary  *int     `json:"minAnnualSalary"`
+	MaxAnnualSalary  *int     `json:"maxAnnualSalary"`
+	MinDailySalary   *int     `json:"minDailySalary"`
+	MaxDailySalary   *int     `json:"maxDailySalary"`
+	Currency         *string  `json:"currency"`
+	Contracts        []string `json:"contracts"`
+	Status           string   `json:"status"`
+	Job              *struct {
+		Slug string `json:"slug"`
+	} `json:"job"`
+}
+
+// Fetch is the list-only fallback HydratingSource specifies: everything is unseen.
+func (s freework) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
+	return s.FetchNew(ctx, e, func(string) bool { return false })
+}
+
+func (s freework) FetchNew(ctx context.Context, e CompanyEntry, seen func(externalID string) bool) ([]Job, error) {
+	return s.FetchNewGated(ctx, e, seen, DetailGate{})
+}
+
+// FetchNewGated walks the whole listing, refreshes the postings already stored, and reads up to
+// maxNewPerRun of the rest, newest first. A posting the pipeline will discard anyway is judged on
+// its listing row and yielded body-less without a request. A posting whose body cannot be read is
+// not yielded; a later run tries again.
+func (s freework) FetchNewGated(ctx context.Context, _ CompanyEntry, seen func(externalID string) bool, gate DetailGate) ([]Job, error) {
+	cards, err := s.list(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return hydrateNew(ctx, hydration{Provider: "freework", Noun: "posting", Plural: "postings", Unit: "postings",
+		MaxNewPerRun: s.maxNewPerRun, Workers: freeworkDetailWorkers, Deadline: s.deadlineMargin}, cards, seen, gate,
+		nil,
+		freeworkBaseJob,
+		func(c freeworkCard) any { return c.ID },
+		s.detail)
+}
+
+// list walks the listing page by page and returns every posting with a title and an employer,
+// newest first. The client asks for application/json, and in that format the API answers a bare
+// list with no total and no "next" link, and answers any page past the end with the LAST page
+// again. So the walk ends at a short page, or at a page that names no posting it had not already
+// read. The API refuses every ordering parameter, and its default order is the publication
+// date, which a republished posting moves to the top mid-walk: a walk sees a few postings
+// twice (deduplicated here) and misses as many, which the 48 h unseen sweep absorbs. Any page failing fails the crawl — a partial listing would let the
+// company-scoped sweep close the postings of the employers it did see on the pages it did not.
+func (s freework) list(ctx context.Context) ([]freeworkCard, error) {
+	listed := make(map[int64]bool) // every id a page named, for the end-of-list test
+	kept := make(map[int64]bool)   // the ids yielded, each once
+	var out []freeworkCard
+	for page := 1; page <= s.maxPages; page++ {
+		var cards []freeworkCard
+		if err := s.get.GetJSON(ctx, fmt.Sprintf(freeworkListURL, page, freeworkPageSize), &cards); err != nil {
+			return nil, fmt.Errorf("freework: listing page %d: %w", page, err)
+		}
+		if page == 1 && len(cards) == 0 {
+			return nil, fmt.Errorf("freework: listing carries no posting")
+		}
+		fresh := 0
+		for _, c := range cards {
+			if c.ID <= 0 {
+				continue
+			}
+			if !listed[c.ID] {
+				listed[c.ID] = true
+				fresh++
+			}
+			if kept[c.ID] || strings.TrimSpace(c.Slug) == "" || collapseSpace(c.Title) == "" || collapseSpace(c.Company.Name) == "" {
+				continue
+			}
+			kept[c.ID] = true
+			out = append(out, c)
+		}
+		if len(cards) < freeworkPageSize || fresh == 0 {
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("freework: listing still not exhausted after %d pages", s.maxPages)
+}
+
+// freeworkPostingURL is the posting's public page. The page is addressed by the posting slug
+// under its job family's slug; the listing does not carry the family, and the site redirects any
+// family segment to the right one, so a listing-only Job uses a placeholder the detail replaces.
+func freeworkPostingURL(family, slug string) string {
+	if family == "" {
+		family = "emploi"
+	}
+	return freeworkSite + family + "/" + slug
+}
+
+// freeworkBaseJob is the body-less Job a listing row alone supports: the identity, and the facts
+// the gate judges on.
+func freeworkBaseJob(c freeworkCard) Job {
+	j := Job{
+		ExternalID: strconv.FormatInt(c.ID, 10),
+		URL:        freeworkPostingURL("", c.Slug),
+		Title:      collapseSpace(c.Title),
+		Company:    collapseSpace(c.Company.Name),
+		Location:   collapseSpace(c.Location.Label),
+	}
+	if code := strings.ToLower(strings.TrimSpace(c.Location.CountryCode)); len(code) == 2 {
+		j.Countries = []string{code}
+	}
+	if c.RemoteMode != nil {
+		j.WorkMode = freeworkWorkMode(*c.RemoteMode)
+		j.Remote = j.WorkMode == "remote"
+	}
+	j.PostedAt = parseRFC3339(strings.TrimSpace(c.PublishedAt))
+	return j
+}
+
+// detail reads one posting. ok=false with a nil error is the site's answer that the posting is
+// gone (404/410, or a status other than "published") or carries no usable body; an error is the
+// absence of an answer.
+func (s freework) detail(ctx context.Context, c freeworkCard) (Job, bool, error) {
+	var d freeworkDetail
+	if err := s.get.GetJSON(ctx, fmt.Sprintf(freeworkDetailURL, c.Slug), &d); err != nil {
+		if isGone(err) {
+			return Job{}, false, nil
+		}
+		return Job{}, false, err
+	}
+	if !strings.EqualFold(strings.TrimSpace(d.Status), "published") {
+		return Job{}, false, nil
+	}
+	job, ok := freeworkJob(d, c)
+	return job, ok, nil
+}
+
+// freeworkJob maps a posting resource and its listing row to a Job. ok is false for one with no
+// title, employer or body.
+func freeworkJob(d freeworkDetail, c freeworkCard) (Job, bool) {
+	j := freeworkBaseJob(c)
+	if t := collapseSpace(d.Title); t != "" {
+		j.Title = t
+	}
+	if co := collapseSpace(d.Company.Name); co != "" {
+		j.Company = co
+	}
+	body := strings.TrimSpace(d.Description)
+	// Some posters paste the profile into the description too; it is appended only when the
+	// description does not already carry it.
+	if p := strings.TrimSpace(d.CandidateProfile); p != "" && !strings.Contains(body, p) {
+		body += "\n<h2>Profil recherché</h2>\n" + p
+	}
+	j.Description = sanitizeHTML(body)
+	if j.Title == "" || j.Company == "" || strings.TrimSpace(j.Description) == "" {
+		return Job{}, false
+	}
+	family := ""
+	if d.Job != nil {
+		family = strings.TrimSpace(d.Job.Slug)
+	}
+	j.URL = freeworkPostingURL(family, c.Slug)
+	if l := collapseSpace(d.Location.Label); l != "" {
+		j.Location = l
+	}
+	if code := strings.ToLower(strings.TrimSpace(d.Location.CountryCode)); len(code) == 2 {
+		j.Countries = []string{code}
+	}
+	if d.RemoteMode != nil {
+		j.WorkMode = freeworkWorkMode(*d.RemoteMode)
+		j.Remote = j.WorkMode == "remote"
+	}
+	if d.ExperienceLevel != nil {
+		j.Seniority = freeworkSeniority(*d.ExperienceLevel)
+	}
+	j.EmploymentType = freeworkEmploymentType(d.Contracts)
+	if lo, hi, cur, period, ok := freeworkSalary(d); ok {
+		j.SalaryMin, j.SalaryMax, j.SalaryCurrency, j.SalaryPeriod = &lo, &hi, cur, period
+	}
+	return j, true
+}
+
+// freeworkWorkMode reads the posting's structured remote mode: "full" is remote, "partial"
+// hybrid, "none" on-site. A null mode states nothing.
+func freeworkWorkMode(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "full":
+		return "remote"
+	case "partial":
+		return "hybrid"
+	case "none":
+		return "onsite"
+	}
+	return ""
+}
+
+// freeworkSeniority maps the poster's experience band. "expert" is the band past senior, not a
+// management level, so it reads as senior; "intermediate" is our middle.
+func freeworkSeniority(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "junior":
+		return "junior"
+	case "intermediate":
+		return "middle"
+	case "senior", "expert":
+		return "senior"
+	}
+	return ""
+}
+
+// freeworkEmploymentType maps the posting's contracts. A posting may offer several (a mission
+// "contractor" or "fixed-term"); only a single unambiguous arrangement is mapped.
+func freeworkEmploymentType(contracts []string) string {
+	kinds := map[string]bool{}
+	for _, c := range contracts {
+		switch strings.ToLower(strings.TrimSpace(c)) {
+		case "permanent":
+			kinds["full_time"] = true
+		case "contractor", "fixed-term":
+			kinds["contract"] = true
+		case "internship", "apprenticeship":
+			kinds["internship"] = true
+		}
+	}
+	if len(kinds) != 1 {
+		return ""
+	}
+	for k := range kinds {
+		return k
+	}
+	return ""
+}
+
+// freeworkSalary reads the structured pay: an annual range for employment, a day rate for a
+// mission, each in the posting's stated currency. A posting stating both is read as the annual
+// one; a missing bound takes the other one's value; a range that runs backwards is not a figure.
+func freeworkSalary(d freeworkDetail) (lo, hi int, currency, period string, ok bool) {
+	if d.Currency == nil {
+		return 0, 0, "", "", false
+	}
+	currency = strings.ToUpper(strings.TrimSpace(*d.Currency))
+	if len(currency) != 3 {
+		return 0, 0, "", "", false
+	}
+	pick := func(min, max *int) (int, int, bool) {
+		switch {
+		case min != nil && max != nil:
+			return *min, *max, *min > 0 && *max >= *min
+		case min != nil:
+			return *min, *min, *min > 0
+		case max != nil:
+			return *max, *max, *max > 0
+		}
+		return 0, 0, false
+	}
+	if lo, hi, ok := pick(d.MinAnnualSalary, d.MaxAnnualSalary); ok {
+		return lo, hi, currency, "year", true
+	}
+	if lo, hi, ok := pick(d.MinDailySalary, d.MaxDailySalary); ok {
+		return lo, hi, currency, "day", true
+	}
+	return 0, 0, "", "", false
+}

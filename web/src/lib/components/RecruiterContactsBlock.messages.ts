@@ -1,0 +1,42 @@
+import { defineMessages } from '#lib/i18n/t.js';
+
+export const messages = defineMessages(
+  {
+    heading: 'Who recruits here',
+    pitch: 'Up to three recruiters at {company} with their work email, so you can write to a person.',
+    find: 'Show recruiter contacts',
+    finding: 'Looking…',
+    paidOnly: 'Part of Pro.',
+    learnMore: 'How it works',
+    viewPlans: 'View plans',
+    empty: "We couldn't find recruiter contacts at {company}.",
+    unavailable: "Couldn't load contacts right now. Try again in a few minutes.",
+    high: 'Verified',
+    medium: 'Likely',
+    copy: 'Copy {email}',
+    draft: 'Draft an email to {name}',
+    copied: 'Copied',
+    copyFailed: "Couldn't copy to the clipboard.",
+    note: 'Found from public sources. Write personally, do not mass-mail.',
+  },
+  {
+    ru: {
+      heading: 'Кто здесь нанимает',
+      pitch: 'До трёх рекрутеров {company} с рабочей почтой, чтобы написать живому человеку.',
+      find: 'Показать контакты рекрутеров',
+      finding: 'Ищем…',
+      paidOnly: 'Входит в Pro.',
+      learnMore: 'Как это работает',
+      viewPlans: 'Посмотреть тарифы',
+      empty: 'Не нашли контакты рекрутеров {company}.',
+      unavailable: 'Не удалось загрузить контакты. Попробуйте через пару минут.',
+      high: 'Проверен',
+      medium: 'Вероятный',
+      copy: 'Скопировать {email}',
+      draft: 'Написать письмо: {name}',
+      copied: 'Скопировано',
+      copyFailed: 'Не удалось скопировать в буфер обмена.',
+      note: 'Найдено в открытых источниках. Пишите лично, без массовых рассылок.',
+    },
+  },
+);

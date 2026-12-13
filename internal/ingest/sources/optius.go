@@ -1,0 +1,432 @@
+package sources
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/strelov1/freehire/internal/platform/regexp"
+	"golang.org/x/net/html"
+)
+
+// optius adapts Optius (www.optius.com), a Slovenian general job board. It is boardless and an
+// aggregator: the employer is read per posting. See the "Optius traps" section of AGENTS.md.
+//
+// The listing is server-rendered HTML, twenty cards a page, newest first; a card carries title,
+// employer, place and deadline, never the body. The body is fetched from the posting page for
+// postings the catalogue lacks, within a per-run budget, one request at a time: the site answers
+// 429 to as few as two concurrent requests. The site's "abroad" region listing (Tujina) is walked
+// too, so the Slovenian fallback country is never attached to a posting abroad whose place the
+// location dictionary cannot read.
+type optius struct {
+	http           HTMLGetter
+	maxNewPerRun   int
+	maxPages       int
+	deadlineMargin time.Duration
+}
+
+const (
+	optiusBaseURL = "https://www.optius.com"
+	optiusListing = "/iskalci/prosta-delovna-mesta/"
+	// optiusAbroadListing is the region filter's "Tujina" (abroad) slice.
+	optiusAbroadListing = optiusListing + "regija/tujina/"
+	// optiusPageSize is the cards a listing page carries; the pager's s= is a card offset.
+	optiusPageSize = 20
+	// optiusMaxPages is a safety ceiling on one listing walk; reaching it fails the crawl.
+	optiusMaxPages = 300
+	// optiusRequestInterval paces every request of a run, listing and posting page alike. One
+	// request at a time is not enough: a walk paced at one a second still drew a 429.
+	optiusRequestInterval = 3 * time.Second
+	// optiusMaxNewPerRun bounds the posting pages one run reads, sized so the walk, the pages and
+	// the writes after them fit the scheduler's crawl budget. A cold catalogue takes a few runs.
+	optiusMaxNewPerRun   = 400
+	optiusDeadlineMargin = 5 * time.Minute
+)
+
+// NewOptius builds the adapter over the given client.
+func NewOptius(c HTMLGetter) Source {
+	return optius{
+		http:           pacedHTMLGetter(c, optiusRequestInterval, 1),
+		maxNewPerRun:   optiusMaxNewPerRun,
+		maxPages:       optiusMaxPages,
+		deadlineMargin: optiusDeadlineMargin,
+	}
+}
+
+func (optius) Provider() string { return "optius" }
+
+// One national board, no per-tenant id.
+func (optius) Boardless() {}
+
+// Hundreds of employers and agencies post here, each named per posting.
+func (optius) Aggregator() {}
+
+// The search walk reads every page the listing's total implies and fails short of it, so a
+// stored posting no finished run names is gone. Without this the company-scoped sweep never
+// reaches the postings of an employer that left the listing entirely (freehire#4412).
+func (optius) FullCatalog() {}
+
+// One country's market (see nationalMarket).
+func (optius) marketCountries(CompanyEntry) []string { return []string{"si"} }
+
+// optiusCard is one listing card: what the gate and the job need before the page is bought.
+type optiusCard struct {
+	id       string
+	url      string
+	title    string
+	company  string
+	place    string
+	abroad   bool
+	deadline *time.Time
+}
+
+// optiusIDPath is a posting path: a slug ending in the posting id, written twice.
+var optiusIDPath = regexp.MustCompile(`^/iskalci/prosta-delovna-mesta/[a-z0-9-]+-(\d+)-(\d+)/$`)
+
+// Fetch is the list-only fallback HydratingSource specifies: everything is unseen.
+func (s optius) Fetch(ctx context.Context, e CompanyEntry) ([]Job, error) {
+	return s.FetchNew(ctx, e, func(string) bool { return false })
+}
+
+func (s optius) FetchNew(ctx context.Context, e CompanyEntry, seen func(externalID string) bool) ([]Job, error) {
+	return s.FetchNewGated(ctx, e, seen, DetailGate{})
+}
+
+// FetchNewGated walks the listing, refreshes the postings already stored, and reads up to
+// maxNewPerRun of the rest, newest first. A posting the pipeline will discard anyway is judged
+// on its card and yielded body-less without a request. A posting whose page cannot be read is
+// not yielded; a later run tries again.
+func (s optius) FetchNewGated(ctx context.Context, _ CompanyEntry, seen func(externalID string) bool, gate DetailGate) ([]Job, error) {
+	cards, err := s.list(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return hydrateNew(ctx, hydration{Provider: "optius", Noun: "posting", Plural: "postings", Unit: "posting pages",
+		MaxNewPerRun: s.maxNewPerRun, Workers: 1, Deadline: s.deadlineMargin}, cards, seen, gate,
+		nil,
+		optiusBaseJob,
+		func(c optiusCard) any { return c.id },
+		s.detail)
+}
+
+// list walks the abroad slice, then the whole listing, returning its postings in listing order
+// (newest first) with the abroad ones marked. Any page failing fails the crawl: a partial
+// listing would let the company-scoped sweep close the postings of the employers it did see on
+// the pages it did not.
+func (s optius) list(ctx context.Context) ([]optiusCard, error) {
+	abroad, err := s.walk(ctx, optiusAbroadListing)
+	if err != nil {
+		return nil, err
+	}
+	abroadIDs := make(map[string]bool, len(abroad))
+	for _, c := range abroad {
+		abroadIDs[c.id] = true
+	}
+	cards, err := s.walk(ctx, optiusListing)
+	if err != nil {
+		return nil, err
+	}
+	if len(cards) == 0 {
+		return nil, fmt.Errorf("optius: the listing named no posting")
+	}
+	for i := range cards {
+		cards[i].abroad = abroadIDs[cards[i].id]
+	}
+	return cards, nil
+}
+
+// walk reads one listing to its end: the first cardless page at an offset past the total that
+// page states. A cardless page without the result counter (a challenge or error page answered
+// 200), or short of the stated total, fails the walk. The total is the cardless page's own, so
+// postings that expired mid-walk do not fail it.
+func (s optius) walk(ctx context.Context, path string) ([]optiusCard, error) {
+	seen := make(map[string]bool)
+	var out []optiusCard
+	for page := 0; ; page++ {
+		if page == s.maxPages {
+			return nil, fmt.Errorf("optius: %s runs past %d pages", path, s.maxPages)
+		}
+		root, err := s.http.GetHTML(ctx, optiusBaseURL+path+"?s="+strconv.Itoa(page*optiusPageSize))
+		if err != nil {
+			return nil, fmt.Errorf("optius: %s page %d: %w", path, page+1, err)
+		}
+		total, ok := optiusTotal(root)
+		if !ok {
+			return nil, fmt.Errorf("optius: %s page %d is not a listing", path, page+1)
+		}
+		cards := optiusCards(root)
+		if len(cards) == 0 {
+			if offset := page * optiusPageSize; offset < total {
+				return nil, fmt.Errorf("optius: %s page %d is empty at offset %d of %d postings", path, page+1, offset, total)
+			}
+			return out, nil
+		}
+		for _, c := range cards {
+			// A posting published mid-walk shifts the pages by one, repeating a card.
+			if !seen[c.id] {
+				seen[c.id] = true
+				out = append(out, c)
+			}
+		}
+	}
+}
+
+// optiusTotal reads the postings count a listing page states in its result counter; ok is
+// false for a page that is not a listing.
+func optiusTotal(root *html.Node) (int, bool) {
+	counter := firstByClass(root, "result-count")
+	if counter == nil {
+		return 0, false
+	}
+	span := firstByTag(counter, "span")
+	if span == nil {
+		return 0, false
+	}
+	n, err := strconv.Atoi(strings.ReplaceAll(collapseSpace(textContent(span)), ".", ""))
+	return n, err == nil
+}
+
+// optiusCards reads the posting cards of one listing page.
+func optiusCards(root *html.Node) []optiusCard {
+	var out []optiusCard
+	walk(root, func(n *html.Node) bool {
+		if n.Type != html.ElementNode || n.Data != "li" || !HasClass(n, "item") || !strings.HasPrefix(Attr(n, "id"), "job") {
+			return true
+		}
+		if c, ok := optiusCardFrom(n); ok {
+			out = append(out, c)
+		}
+		return false
+	})
+	return out
+}
+
+func optiusCardFrom(n *html.Node) (optiusCard, bool) {
+	a := firstByClass(n, "hover-link")
+	if a == nil {
+		return optiusCard{}, false
+	}
+	path := strings.TrimSpace(Attr(a, "href"))
+	m := optiusIDPath.FindStringSubmatch(path)
+	if m == nil {
+		return optiusCard{}, false
+	}
+	c := optiusCard{id: m[2], url: optiusBaseURL + path}
+	if h := firstByTag(n, "h3"); h != nil {
+		c.title = collapseSpace(textContent(h))
+	}
+	if name := firstByClass(n, "company-name"); name != nil {
+		c.company = collapseSpace(textContent(name))
+	}
+	if infos := firstByClass(n, "job-infos"); infos != nil {
+		walk(infos, func(x *html.Node) bool {
+			if x.Type != html.ElementNode || x.Data != "li" {
+				return true
+			}
+			left, right := firstByClass(x, "left"), firstByClass(x, "right")
+			if left != nil && right != nil {
+				switch collapseSpace(textContent(left)) {
+				case "Kraj dela":
+					c.place = optiusPlace(textContent(right))
+				case "Prijave do":
+					if date := firstByClass(right, "date"); date != nil {
+						if d, err := time.Parse("2.1.2006", strings.ReplaceAll(collapseSpace(textContent(date)), " ", "")); err == nil {
+							c.deadline = &d
+						}
+					}
+				}
+			}
+			return false
+		})
+	}
+	if c.title == "" || c.company == "" {
+		return optiusCard{}, false
+	}
+	return c, true
+}
+
+// optiusPlateCode is the vehicle-registration code the site's region names carry ("Podravska -
+// MB"). Read as a geography token it is a foreign state or country (MB is Manitoba, KR Korea).
+var optiusPlateCode = regexp.MustCompile(`\s+-\s+[A-Z]{2}\s*(,|$)`)
+
+// optiusPlace cleans a card's "Kraj dela" (place of work): the region's plate code is dropped,
+// and the space the site leaves before a comma with it.
+func optiusPlace(s string) string {
+	s = optiusPlateCode.ReplaceAllString(collapseSpace(s), "$1")
+	return strings.ReplaceAll(s, " ,", ",")
+}
+
+// optiusBaseJob is the body-less Job a card alone supports: the identity, and the facts the gate
+// judges on. Slovenia is the fallback country of every posting outside the abroad slice; it
+// applies only when the place, the title and the body name no country of their own.
+func optiusBaseJob(c optiusCard) Job {
+	j := Job{
+		ExternalID:          c.id,
+		URL:                 c.url,
+		Title:               c.title,
+		Company:             c.company,
+		Location:            c.place,
+		ApplicationDeadline: c.deadline,
+	}
+	if !c.abroad {
+		j.FallbackCountries = []string{"si"}
+	}
+	return j
+}
+
+// optiusLD is the part of the posting page's schema.org JobPosting the adapter reads. Its strings
+// carry raw newlines, which ldJobPosting repairs. The text fields are the body of a posting
+// whose page shows only an image or an embedded third-party page.
+type optiusLD struct {
+	DatePosted             string `json:"datePosted"`
+	ValidThrough           string `json:"validThrough"`
+	Description            string `json:"description"`
+	Responsibilities       string `json:"responsibilities"`
+	JobBenefits            string `json:"jobBenefits"`
+	ExperienceRequirements string `json:"experienceRequirements"`
+	WorkHours              string `json:"workHours"`
+}
+
+// detail reads one posting page. ok=false with a nil error is the site's answer that the posting
+// is gone (404/410, or a listing in place of the posting); an error is the absence of an answer.
+func (s optius) detail(ctx context.Context, c optiusCard) (Job, bool, error) {
+	root, err := s.http.GetHTML(ctx, c.url)
+	if err != nil {
+		if isGone(err) {
+			return Job{}, false, nil
+		}
+		return Job{}, false, err
+	}
+	var ld optiusLD
+	hasLD := optiusJobPosting(root, &ld)
+	section := firstByClass(root, "job-detail-col") // the page's main column
+	if section == nil && !hasLD {
+		if firstByClass(root, "result-count") != nil {
+			return Job{}, false, nil
+		}
+		return Job{}, false, fmt.Errorf("posting page carries no posting")
+	}
+	j := optiusBaseJob(c)
+	if section != nil {
+		j.Description = sanitizeHTML(optiusBody(section))
+	}
+	if strings.TrimSpace(j.Description) == "" && hasLD {
+		j.Description = sanitizeHTML(optiusLDBody(ld))
+	}
+	if strings.TrimSpace(j.Description) == "" {
+		return Job{}, false, fmt.Errorf("posting page carries no body")
+	}
+	if hasLD {
+		j.PostedAt = parseDate(strings.TrimSpace(ld.DatePosted))
+		// validThrough is the source's last application day, a bare UTC date. It may legitimately
+		// be today or tomorrow, so it skips NotFuture.
+		if t, err := time.Parse("2006-01-02", strings.TrimSpace(ld.ValidThrough)); err == nil {
+			j.ApplicationDeadline = &t
+		}
+		j.EmploymentType = optiusEmploymentType(ld.WorkHours)
+		if years, ok := optiusYears(ld.ExperienceRequirements); ok {
+			j.ExperienceYearsMin = &years
+		}
+	}
+	return j, true, nil
+}
+
+// optiusBody renders the posting from the page's main column: the employer's introduction, then
+// each section heading and labelled fact in page order. Employers with their own template keep
+// the same headings and rows. A posting that is an image or an embedded page yields nothing.
+func optiusBody(section *html.Node) string {
+	var b strings.Builder
+	heading := ""
+	writeHeading := func(n *html.Node) {
+		heading = collapseSpace(textContent(n))
+		if heading != "" {
+			b.WriteString("<h3>" + html.EscapeString(heading) + "</h3>")
+		}
+	}
+	walk(section, func(n *html.Node) bool {
+		if n.Type != html.ElementNode {
+			return true
+		}
+		switch {
+		case HasClass(n, "company-header-wrapper"):
+			for p := n.FirstChild; p != nil; p = p.NextSibling {
+				if p.Type == html.ElementNode && p.Data == "p" {
+					b.WriteString("<p>" + innerHTML(p) + "</p>")
+				}
+			}
+			return false
+		case n.Data == "h3" && HasClass(n, "section-title"):
+			writeHeading(n)
+			return false
+		case n.Data == "div" && HasClass(n, "info-cols"):
+			left, right := firstByClass(n, "col-left"), firstByClass(n, "col-right")
+			if left == nil || right == nil {
+				return false
+			}
+			if h := firstByClass(left, "section-title"); h != nil {
+				writeHeading(h)
+			} else if label := strings.TrimSuffix(collapseSpace(textContent(left)), ":"); label != "" && label != heading {
+				b.WriteString("<p><strong>" + html.EscapeString(label) + "</strong></p>")
+			}
+			b.WriteString("<div>" + innerHTML(right) + "</div>")
+			return false
+		}
+		return true
+	})
+	return b.String()
+}
+
+// optiusLDBody renders the JobPosting's text fields, for a posting whose page shows no text of
+// its own. The list fields put one item a line.
+func optiusLDBody(ld optiusLD) string {
+	var b strings.Builder
+	if d := strings.TrimSpace(ld.Description); d != "" {
+		b.WriteString("<p>" + html.EscapeString(d) + "</p>")
+	}
+	for _, f := range []struct{ heading, text string }{
+		{"Opis delovnega mesta", ld.Responsibilities},
+		{"Ponujamo", ld.JobBenefits},
+	} {
+		var items []string
+		for _, line := range strings.Split(f.text, "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				items = append(items, "<li>"+html.EscapeString(line)+"</li>")
+			}
+		}
+		if len(items) > 0 {
+			b.WriteString("<h3>" + f.heading + "</h3><ul>" + strings.Join(items, "") + "</ul>")
+		}
+	}
+	return b.String()
+}
+
+// optiusEmploymentType reads the JobPosting's working-time picklist. Its employmentType is the
+// contract's term (fixed or open-ended), which freehire's vocabulary does not carry.
+func optiusEmploymentType(workHours string) string {
+	switch strings.ToLower(strings.TrimSpace(workHours)) {
+	case "polni delovni čas":
+		return "full_time"
+	case "skrajšani delovni čas":
+		return "part_time"
+	}
+	return ""
+}
+
+// optiusYearsRe reads the experience picklist: "0 - 1 leto", "1 - 3 let", "6 - 9 let".
+var optiusYearsRe = regexp.MustCompile(`^(\d+)\s*-\s*\d+\s+let`)
+
+// optiusYears returns the experience band's lower bound; "0 - 1 leto" (none required) is not a
+// minimum worth stating.
+func optiusYears(s string) (int, bool) {
+	m := optiusYearsRe.FindStringSubmatch(strings.TrimSpace(s))
+	if m == nil {
+		return 0, false
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil || n == 0 {
+		return 0, false
+	}
+	return n, true
+}

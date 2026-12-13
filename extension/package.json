@@ -1,0 +1,55 @@
+{
+  "name": "freehire-extension",
+  "description": "Browser extension: a job-application agent side panel, on any page.",
+  "private": true,
+  "version": "0.1.15",
+  "type": "module",
+  "scripts": {
+    "dev": "wxt",
+    "dev:firefox": "wxt -b firefox",
+    "build": "wxt build",
+    "build:firefox": "wxt build -b firefox",
+    "zip": "WXT_RELEASE=1 wxt zip",
+    "zip:firefox": "WXT_RELEASE=1 wxt zip -b firefox",
+    "test": "vitest run",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "lint": "oxlint --deny-warnings && eslint .",
+    "lint:fix": "oxlint --fix && eslint . --fix",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "postinstall": "wxt prepare"
+  },
+  "dependencies": {
+    "@lucide/svelte": "^1.78.0",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/exporter-logs-otlp-proto": "^0.301.2",
+    "@opentelemetry/resources": "^3.1.1",
+    "@opentelemetry/sdk-logs": "^3.1.1",
+    "flag-icons": "^7.6.0",
+    "freehire-design-system": "file:../design-system",
+    "svelte": "^5.59.1"
+  },
+  "overrides": {
+    "minimatch@>=7.0.0 <11.0.10": "11.0.10"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@wxt-dev/module-svelte": "^2.0.5",
+    "eslint": "^10.16.0",
+    "eslint-plugin-oxlint": "^1.96.0",
+    "eslint-plugin-svelte": "^3.24.1",
+    "globals": "^17.14.0",
+    "happy-dom": "^21.0.4",
+    "oxfmt": "0.81.0",
+    "oxlint": "^1.96.0",
+    "svelte-check": "^4.7.9",
+    "svelte-eslint-parser": "^1.13.0",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^5.1.2",
+    "wxt": "^0.21.5"
+  },
+  "packageManager": "pnpm@11.7.0"
+}

@@ -1,0 +1,367 @@
+package reminder
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/strelov1/freehire/internal/engage/batchnotify"
+	"github.com/strelov1/freehire/internal/engage/deliverywindow"
+	"github.com/strelov1/freehire/internal/engage/notify"
+	"github.com/strelov1/freehire/internal/job/job"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/platform/pgconv"
+)
+
+// ReminderMessage is the display shape of one saved-job reminder, rendered by a
+// Notifier into a channel-specific message. No internal ids leak into it.
+type ReminderMessage struct {
+	JobTitle string
+	Company  string
+	Slug     string
+	// StaysOnSite: the job has no employer destination (direct-apply or private), so its link
+	// stays the freehire page rather than the click redirect.
+	StaysOnSite bool
+	// UserID is whose reminder this is. It rides on the message because changing the Notifier
+	// interface (shared with nudge's and notify's four channels) for a per-batch value would be
+	// invasive; every message in a call carries the same value and the email transport reads it
+	// off the first.
+	UserID int64
+}
+
+// Notifier delivers one account's due reminders over a channel to a destination,
+// as a single message. The engine depends only on this, so a new channel is a new
+// implementation, not a change here. The Router, the sentinels and the channel
+// wrappers are the ones internal/engage/notify shares with the nudge engine.
+//
+// The slice, rather than a second per-reminder method, is deliberate: a per-reminder send
+// path left alive is one some channel keeps using, which is what caused the flood.
+type Notifier = notify.Notifier[[]ReminderMessage]
+
+// Router dispatches a reminder to the notifier registered for its channel, so the
+// engine stays channel-agnostic.
+type Router = notify.Router[[]ReminderMessage]
+
+// Compile-time guarantee that Router is a Notifier.
+var _ Notifier = (Router)(nil)
+
+// ErrChannelNotConfigured is returned by Router.Send for a channel with no
+// registered notifier (e.g. email while SES is unconfigured). The engine treats it
+// as a soft-skip, not a delivery failure.
+var ErrChannelNotConfigured = notify.ErrChannelNotConfigured
+
+// ErrRecipientGone is returned by a Notifier whose channel learned from the send
+// that this recipient is permanently closed to us — the Telegram bot was blocked
+// or removed. Like ErrChannelNotConfigured it is a soft-skip, and additionally the
+// runner forgets the link, so no later reminder, digest or nudge tries that chat
+// again. The same sentinel as notify.ErrRecipientGone, so one errors.Is covers every engine.
+var ErrRecipientGone = notify.ErrRecipientGone
+
+// Compile-time proof that the generated *db.Queries satisfies the engine's Store.
+var _ Store = (*db.Queries)(nil)
+
+// Store is the persistence the firing engine needs. *db.Queries satisfies it.
+type Store interface {
+	ClaimDueReminders(ctx context.Context, arg db.ClaimDueRemindersParams) ([]int64, error)
+	GetReminderForDelivery(ctx context.Context, id int64) (db.GetReminderForDeliveryRow, error)
+	MarkReminderDelivered(ctx context.Context, id int64) (int64, error)
+	CancelReminderAtFire(ctx context.Context, id int64) (int64, error)
+	RecordReminderDeliveryFailure(ctx context.Context, arg db.RecordReminderDeliveryFailureParams) error
+	ReleaseReminderClaim(ctx context.Context, id int64) error
+	// RecordNotification's id is discarded here: a reminder records after it is
+	// delivered, so nothing needs to link to the row. Only the subscription
+	// digest, which records before sending, uses it.
+	RecordNotification(ctx context.Context, arg db.RecordNotificationParams) (int64, error)
+	// DeleteTelegramLink forgets a user's Telegram chat, called when a send
+	// reports it permanently closed (ErrRecipientGone).
+	DeleteTelegramLink(ctx context.Context, userID int64) (int64, error)
+}
+
+// Config tunes one firing pass. Defaults come from DefaultConfig.
+type Config struct {
+	// LeaseSeconds is the delivery lease: a claimed-but-unfinished reminder is
+	// reclaimable after this, which doubles as the crash reaper.
+	LeaseSeconds int32
+	// ClaimBatch bounds how many due reminders one pass fires.
+	ClaimBatch int32
+	// MaxAttempts dead-letters a reminder after this many failed deliveries.
+	MaxAttempts int32
+	// SnapshotCap bounds how many reminders one message carries, which is how many the in-app
+	// record holds. It is NOT the message listing bound (notify.ListLimit). The excess is
+	// released back to pending, so a later pass delivers it as its own message rather than
+	// stamping it delivered into one it never appeared in.
+	SnapshotCap int
+}
+
+// DefaultConfig is the production tuning, mirroring internal/engage/notify.
+func DefaultConfig() Config {
+	return Config{LeaseSeconds: 600, ClaimBatch: 500, MaxAttempts: 5, SnapshotCap: 200}
+}
+
+// Stats is the per-pass summary logged by the worker. Every counter except Messages
+// counts REMINDERS, not deliveries.
+type Stats struct {
+	Delivered int // reminders sent
+	Messages  int // messages that landed (one per batch PER CHANNEL, not per batch)
+	Cancelled int // reminders cancelled at fire (job closed or no longer actionable)
+	SoftSkips int // reminders with no deliverable channel this pass
+	Deferred  int // reminders held back by quiet hours or by a full message
+	Failed    int // reminders whose delivery errored
+}
+
+// batch is one account's due reminders in a pass that share a channel set.
+// Destinations and quiet hours are properties of the ACCOUNT, so the first
+// member's row answers for the whole batch and only the messages accumulate.
+type batch struct {
+	info db.GetReminderForDeliveryRow
+	ids  []int64
+	msgs []ReminderMessage
+}
+
+// batchKey is what makes two reminders one message: the same account AND the same channel
+// set. job_reminders snapshots channels at schedule time (migration 0034), so an account
+// that changed channels between two saves has two different deliveries due; grouping on the
+// account alone would send one over the other's channels.
+type batchKey struct {
+	userID   int64
+	channels string
+}
+
+// channelKey canonicalizes a channel set for batchKey: sorted and joined, so
+// {email,telegram} and {telegram,email} are one group. Only the KEY is sorted — the
+// send still walks the first member's own slice, preserving its order.
+func channelKey(channels []string) string {
+	sorted := slices.Clone(channels)
+	slices.Sort(sorted)
+	return strings.Join(sorted, "\x00")
+}
+
+// Runner fires due reminders.
+type Runner struct {
+	store    Store
+	notifier Notifier
+	cfg      Config
+	now      func() time.Time
+}
+
+// NewRunner builds a firing Runner.
+//
+// A non-positive SnapshotCap is corrected to the default rather than honoured: it would
+// release every claimed reminder unsent without burning an attempt, so a pass would log no
+// failure and deliver nothing, forever.
+func NewRunner(store Store, notifier Notifier, cfg Config) *Runner {
+	if cfg.SnapshotCap <= 0 {
+		cfg.SnapshotCap = DefaultConfig().SnapshotCap
+	}
+	return &Runner{store: store, notifier: notifier, cfg: cfg, now: time.Now}
+}
+
+// Run executes one firing pass: lease the due reminders and deliver each. Unfinished
+// reminders are retried by the next pass (their lease expires), so a delivery outage
+// loses nothing.
+func (r *Runner) Run(ctx context.Context) (Stats, error) {
+	var stats Stats
+	due, err := r.store.ClaimDueReminders(ctx, db.ClaimDueRemindersParams{
+		LeaseSeconds: r.cfg.LeaseSeconds,
+		BatchSize:    r.cfg.ClaimBatch,
+	})
+	if err != nil {
+		return stats, fmt.Errorf("claim: %w", err)
+	}
+	for _, b := range r.collect(ctx, due, &stats) {
+		r.deliverBatch(ctx, b, &stats)
+	}
+	log.Printf("reminder: delivered=%d messages=%d cancelled=%d soft_skips=%d deferred=%d failed=%d",
+		stats.Delivered, stats.Messages, stats.Cancelled, stats.SoftSkips, stats.Deferred, stats.Failed)
+	return stats, nil
+}
+
+// collect turns the claimed ids into one batch per (account, channel set), dropping the
+// reminders that must not be sent. Each is validated on its own, so a stale reminder is
+// cancelled without taking its neighbours' message with it. Batches keep claim order (fire
+// time), so the longest-waiting account is served first.
+func (r *Runner) collect(ctx context.Context, due []int64, stats *Stats) []*batch {
+	byKey := make(map[batchKey]*batch, len(due))
+	var order []*batch
+	for _, id := range due {
+		info, ok := r.validate(ctx, id, stats)
+		if !ok {
+			continue
+		}
+		key := batchKey{userID: info.UserID, channels: channelKey(info.Channels)}
+		b := byKey[key]
+		if b == nil {
+			b = &batch{info: info}
+			byKey[key] = b
+			order = append(order, b)
+		}
+		if len(b.ids) >= r.cfg.SnapshotCap {
+			// The message is full. Release rather than stamp: a reminder marked
+			// delivered while appearing in no message is gone for good, which is
+			// the trap internal/engage/notify's deferOverflow exists to avoid.
+			r.release(ctx, id)
+			stats.Deferred++
+			continue
+		}
+		b.ids = append(b.ids, id)
+		b.msgs = append(b.msgs, ReminderMessage{
+			JobTitle: info.Title, Company: info.Company, Slug: info.PublicSlug, StaysOnSite: info.IsPrivate || job.IsDirectApply(info.Source, info.ExternalID),
+			UserID: info.UserID,
+		})
+	}
+	return order
+}
+
+// validate re-checks one claimed reminder just before it joins a batch: the account must
+// still want notifications, the job must still be open and saved-but-unapplied, and the
+// account must not be in quiet hours. A reminder that lost its intent is cancelled here,
+// which enforces job-closure cancellation and opt-out without hooking the write paths. It
+// reports whether the reminder is deliverable this pass.
+//
+// The opt-out is read LIVE, unlike the channel set: turning notifications off is about
+// everything pending, while a channel choice describes only what was scheduled under it.
+func (r *Runner) validate(ctx context.Context, id int64, stats *Stats) (db.GetReminderForDeliveryRow, bool) {
+	info, err := r.store.GetReminderForDelivery(ctx, id)
+	if err != nil {
+		log.Printf("reminder: load %d for delivery: %v", id, err)
+		r.release(ctx, id)
+		return info, false
+	}
+	if !info.NotificationsEnabled || !info.JobOpen || !info.StillActionable {
+		if _, err := r.store.CancelReminderAtFire(ctx, id); err != nil {
+			log.Printf("reminder: cancel-at-fire %d: %v", id, err)
+			r.release(ctx, id)
+			return info, false
+		}
+		stats.Cancelled++
+		return info, false
+	}
+	if deliverywindow.InQuietHours(r.now(), info.Timezone.String, pgconv.DurationPtr(info.QuietHoursStart), pgconv.DurationPtr(info.QuietHoursEnd)) {
+		// A transient time-of-day condition, not a lost intent: release (not
+		// cancel) so the reminder fires once quiet hours end.
+		r.release(ctx, id)
+		stats.Deferred++
+		return info, false
+	}
+	return info, true
+}
+
+// deliverBatch sends one account's batch as a single message per channel and finalizes
+// every ledger row in it. The batch is the unit: one send outcome decides all its
+// reminders.
+func (r *Runner) deliverBatch(ctx context.Context, b *batch, stats *Stats) {
+	sent, failedErr := r.deliverChannels(ctx, b.info, b.msgs)
+
+	switch {
+	case sent > 0:
+		if failedErr != nil {
+			// One channel delivered but another errored: the batch is done (a
+			// one-shot nudge needs only one channel), but surface the broken channel
+			// so a persistently-failing one is not invisible.
+			log.Printf("reminder: user %d delivered with a co-channel error: %v", b.info.UserID, failedErr)
+		}
+		for _, id := range b.ids {
+			if _, err := r.store.MarkReminderDelivered(ctx, id); err != nil {
+				// Delivered but not stamped: the lease expiry re-delivers (a rare
+				// duplicate), preferable to losing the reminder.
+				log.Printf("reminder: mark delivered %d: %v", id, err)
+			}
+		}
+		r.recordNotification(ctx, b)
+		stats.Delivered += len(b.ids)
+		stats.Messages += sent
+	case failedErr != nil:
+		log.Printf("reminder: deliver batch for user %d: %v", b.info.UserID, failedErr)
+		for _, id := range b.ids {
+			if err := r.store.RecordReminderDeliveryFailure(ctx, db.RecordReminderDeliveryFailureParams{
+				ID:          id,
+				LastError:   failedErr.Error(),
+				MaxAttempts: r.cfg.MaxAttempts,
+			}); err != nil {
+				log.Printf("reminder: record failure %d: %v", id, err)
+			}
+		}
+		stats.Failed += len(b.ids)
+	default:
+		// No channel had a usable destination (or none is configured): soft-skip,
+		// keep the reminders pending for a later pass, burn no attempt.
+		for _, id := range b.ids {
+			r.release(ctx, id)
+		}
+		stats.SoftSkips += len(b.ids)
+	}
+}
+
+// deliverChannels attempts each of the account's channels that has a usable destination,
+// sending the whole batch as one message per channel. It reports HOW MANY messages landed
+// (an email plus a Telegram is two) and the last hard error; a channel with no destination
+// or notifier is a soft-skip. One successful channel makes the batch delivered.
+func (r *Runner) deliverChannels(ctx context.Context, info db.GetReminderForDeliveryRow, msgs []ReminderMessage) (sent int, failedErr error) {
+	for _, ch := range info.Channels {
+		dest, ok := notify.Recipient(ch, recipientInfo(info))
+		if !ok {
+			continue
+		}
+		err := r.notifier.Send(ctx, ch, dest, msgs)
+		if errors.Is(err, ErrChannelNotConfigured) {
+			continue
+		}
+		// The chat is closed to us for good. Forget it and skip this channel
+		// without recording a failure: retrying cannot reach it, and a reminder
+		// whose OTHER channel worked is still delivered.
+		if errors.Is(err, ErrRecipientGone) {
+			batchnotify.UnlinkTelegram(ctx, r.store, "reminder", info.UserID, err)
+			continue
+		}
+		if err != nil {
+			failedErr = err
+			continue
+		}
+		sent++
+	}
+	return sent, failedErr
+}
+
+// recipientInfo is the account-and-channel state the shared Recipient decides on.
+func recipientInfo(info db.GetReminderForDeliveryRow) notify.RecipientInfo {
+	return notify.RecipientInfo{
+		UserID:         info.UserID,
+		TelegramChatID: info.TelegramChatID,
+		AccountEmail:   info.AccountEmail,
+		HasPushDevice:  info.HasPushDevice,
+	}
+}
+
+// recordNotification writes the one in-app notification-center record for a delivered
+// batch. A batch of one records a public slug the notification links to; a batch of several
+// has no single job, so it carries the job list and the notification center renders its own
+// page, like a multi-job subscription digest. A failure is logged and dropped: the batch
+// was already sent.
+func (r *Runner) recordNotification(ctx context.Context, b *batch) {
+	title, body := renderReminderBatch(b.msgs)
+	arg := db.RecordNotificationParams{
+		UserID: b.info.UserID,
+		Kind:   "reminder",
+		Title:  title,
+		Body:   body,
+	}
+	if len(b.msgs) == 1 {
+		arg.PublicSlug = pgconv.TextValid(b.msgs[0].Slug)
+	} else {
+		arg.Jobs = notify.JobsSnapshotOf(b.msgs, func(m ReminderMessage) notify.SnapshotJob {
+			return notify.SnapshotJob{Title: m.JobTitle, Company: m.Company, Slug: m.Slug}
+		})
+	}
+	if _, err := r.store.RecordNotification(ctx, arg); err != nil {
+		log.Printf("reminder: record notification for user %d: %v", b.info.UserID, err)
+	}
+}
+
+// release drops the lease on a reminder so it is retried promptly on a later pass.
+func (r *Runner) release(ctx context.Context, id int64) {
+	notify.Release(ctx, "reminder", id, r.store.ReleaseReminderClaim)
+}

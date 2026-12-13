@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>freehire — email previews</title>
+<style>
+  :root { color-scheme: light; }
+  body {
+    margin: 0; padding: 40px 32px; background: #fafafa; color: #070707;
+    font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  }
+  h1 { margin: 0 0 6px; font-size: 22px; font-weight: 650; letter-spacing: -0.02em; }
+  .lede { margin: 0 0 36px; font-size: 14px; color: #505050; max-width: 60ch; line-height: 1.6; }
+  .grid { display: grid; gap: 28px; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); }
+  .card { background: #fff; border: 1px solid #e4e4e4; border-radius: 12px; overflow: hidden; }
+  .meta { padding: 14px 16px; border-bottom: 1px solid #e4e4e4; }
+  .name { font-size: 13px; font-weight: 650; }
+  .subject { margin-top: 3px; font-size: 12px; color: #505050; }
+  iframe { display: block; width: 100%; height: 560px; border: 0; background: #f0f0f0; }
+  .text { padding: 12px 16px; border-top: 1px solid #e4e4e4; background: #fafafa; }
+  .text summary { font-size: 12px; color: #505050; cursor: pointer; }
+  .text pre { margin: 10px 0 0; font-size: 12px; line-height: 1.5; white-space: pre-wrap; color: #070707; }
+
+  .toolbar { display: flex; gap: 8px; align-items: center; margin: 0 0 32px; }
+  .toolbar span { font-size: 13px; color: #505050; margin-right: 4px; }
+  .toolbar button {
+    font: inherit; font-size: 13px; padding: 6px 14px; cursor: pointer;
+    background: #fff; color: #070707; border: 1px solid #e4e4e4; border-radius: 8px;
+  }
+  .toolbar button[aria-pressed='true'] { background: #5b6f00; border-color: #5b6f00; color: #f3f6e2; }
+</style>
+</head>
+<body>
+<h1>Email previews</h1>
+<p class="lede">
+  Every mail freehire sends, rendered from the real templates against sample data.
+  Regenerate with <code>make mail-preview</code>.
+</p>
+
+<div class="toolbar">
+  <span>Theme</span>
+  <button type="button" data-scheme="light" aria-pressed="true">Light</button>
+  <button type="button" data-scheme="dark" aria-pressed="false">Dark</button>
+  <button type="button" data-scheme="auto" aria-pressed="false">Your system</button>
+</div>
+
+<div class="grid">
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Inbox / Daily hiring mail</div>
+      <div class="subject">Your daily hiring inbox</div>
+    </div>
+    <iframe data-mail="inbox-digest" src="inbox-digest.light.html" title="Inbox / Daily hiring mail" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>Your hiring inbox
+
+New messages from your job-search inbox, grouped by conversation.
+
+Recruiter outreach
+Backend engineering opportunity — Acme recruiting (screening)
+13 Nov, 09:30 GMT
+Would you be interested in discussing our backend engineering role?
+./my/inbox?message=1
+
+Requests in messages
+Interview availability — Example hiring team (interview invitation)
+13 Nov, 09:30 GMT
+Please share your availability for a technical interview next week.
+./my/inbox?message=2
+
+Application updates
+Thanks for your application — Sample company (acknowledgement)
+13 Nov, 09:30 GMT
+A later reply from you is visible in this conversation.
+./my/inbox?message=3
+
+1 more conversation in your inbox: ./my/inbox
+
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.activity.fEzXcKsHMLIW_dGYja7vwmMnLQ0tej13Vrwi73D4ta8
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Campaigns / Discord invite</div>
+      <div class="subject">Join a community of job seekers</div>
+    </div>
+    <iframe data-mail="campaign-discord-invite" src="campaign-discord-invite.light.html" title="Campaigns / Discord invite" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>Hi — short one. freehire has a Discord, and I&#39;d like you in it.
+
+It is where the questions go now. A filter that misbehaves, a company board we don&#39;t cover
+yet, a posting that smells fake, a feature you wish existed — ask there and I answer myself.
+The whole project is open source, so there is nothing about how it works that is off limits
+to ask.
+
+And it isn&#39;t only me on the other end.
+
+It is a community of job seekers, and what we do there is share how the search is actually
+going: what got a reply and what got silence, a CV rewritten until it started landing
+interviews, what a company&#39;s interview loop really looks like, what the offer came in at.
+I share mine too — I am reading the same market you are.
+
+That half I can&#39;t build. Whether a company is really hiring or just collecting CVs, which
+recruiters answer and which never do — you only get that from other people running the same
+search. Job hunting alone is the worst way to do it, and that is really what the room is for.
+
+Join the Discord: https://discord.gg/79cgB9RRfx
+
+It&#39;s free, it&#39;s small, and lurking is fine. If you&#39;d rather just tell me something, reply to
+this — I read every one.
+
+— Ilya Strelov, building freehire
+https://www.linkedin.com/in/istrelov/
+
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.news.2QPea7f2nPgMFm8JnIjHTAoO3YfA2jsJY2SRDfWRCEY
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Campaigns / Interview buddies</div>
+      <div class="subject">Find people interviewing where you are</div>
+    </div>
+    <iframe data-mail="campaign-interview-buddies" src="campaign-interview-buddies.light.html" title="Campaigns / Interview buddies" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>Hi — something new I&#39;d like you to try.
+
+Job hunting is mostly done alone, and the people who could help most — the ones going
+through the same interview loops at the same companies — have been invisible to you.
+
+Interview buddies changes that. Join under a random handle and you&#39;ll see members looking
+for the same kind of role, in the same place, who applied to the same companies in the last
+90 days — and how far they got: applied, interview, offer.
+
+Then message the one who just had the interview you&#39;re preparing for.
+
+Your name, email and CV stay hidden — others see your handle, your role titles and your
+progress, never a rejection. Block, report or leave at any time. It&#39;s free for everyone.
+
+Find your interview buddies: ./features/interview-buddies
+
+It&#39;s new, so the network is small and grows with every person who joins. If you&#39;d rather
+just tell me what you think, reply — I read every one.
+
+— Ilya Strelov, building freehire
+https://www.linkedin.com/in/istrelov/
+
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.news.2QPea7f2nPgMFm8JnIjHTAoO3YfA2jsJY2SRDfWRCEY
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Onboarding / 1 · Welcome</div>
+      <div class="subject">If something gets in your way, tell me</div>
+    </div>
+    <iframe data-mail="onboarding-welcome" src="onboarding-welcome.light.html" title="Onboarding / 1 · Welcome" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>I built freehire because job boards kept wasting my time — the same posting reposted for months,
+&#34;remote&#34; that turned out to be hybrid, roles that were already filled before I applied.
+
+So I built an aggregator that pulls from hundreds of company boards, merges the duplicates,
+and flags postings that look dead. The whole thing is open source.
+
+If something gets in your way, reply to this email.
+
+A filter you can&#39;t find, a search that comes back empty, a posting that turned out to be dead.
+I read every reply myself, and the more specific it is, the sooner it gets fixed — that is
+usually what I work on next.
+
+Set up a job alert: ./my/notifications
+
+— Ilya Strelov, building freehire
+https://www.linkedin.com/in/istrelov/
+
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.news.2QPea7f2nPgMFm8JnIjHTAoO3YfA2jsJY2SRDfWRCEY
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Onboarding / 2 · Advanced search</div>
+      <div class="subject">20 filters. Most boards give you 5.</div>
+    </div>
+    <iframe data-mail="onboarding-advanced-search" src="onboarding-advanced-search.light.html" title="Onboarding / 2 · Advanced search" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>Most job boards give you a handful of dropdowns. freehire has twenty — role, seniority,
+stack, region, company type, salary currency, even whether a posting looks real.
+
+The one people miss: almost every filter can also mean &#34;not this.&#34; Click a value once to
+require it, again to rule it out — a company you already applied to, a stack you&#39;re done
+with, a source you don&#39;t trust.
+
+Save the search once, and freehire keeps running it for you — Telegram, email or push,
+your choice.
+
+See how the filters work: ./features/advanced-search
+
+One question: which filter did you look for and not find? Or did a search come back emptier
+than it should have? Reply with what you were trying to search for — I read every reply myself.
+
+— Ilya Strelov, building freehire
+https://www.linkedin.com/in/istrelov/
+
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.news.2QPea7f2nPgMFm8JnIjHTAoO3YfA2jsJY2SRDfWRCEY
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Onboarding / 3 · No alert yet</div>
+      <div class="subject">You never set up your search</div>
+    </div>
+    <iframe data-mail="onboarding-no-alert" src="onboarding-no-alert.light.html" title="Onboarding / 3 · No alert yet" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>You signed up a few days ago but haven&#39;t set up a job alert yet. That is the part that does the
+work for you: describe the search once, and new matches come to you instead of you checking.
+
+If something stopped you, reply and tell me what: a filter you needed and couldn&#39;t find, too
+few matches for your search, or it just wasn&#39;t clear how. A one-line reply is plenty — it is
+usually what I fix next.
+
+Set up an alert: ./my/notifications
+
+— Ilya Strelov, building freehire
+https://www.linkedin.com/in/istrelov/
+
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.news.2QPea7f2nPgMFm8JnIjHTAoO3YfA2jsJY2SRDfWRCEY
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Onboarding / 4 · Browser extension</div>
+      <div class="subject">It fills out the application for you</div>
+    </div>
+    <iframe data-mail="onboarding-extension" src="onboarding-extension.light.html" title="Onboarding / 4 · Browser extension" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>One more thing worth knowing about: freehire has a browser extension, and it works on job
+pages that have nothing to do with us.
+
+Open the side panel on a posting — Greenhouse, Lever, Workday, Ashby, or a career page
+nobody has heard of. It reads the page itself, scores the role against your CV, and fills
+the application form out of your profile. You read what it wrote and press Submit.
+
+The point is that it works where you already are.
+
+It fills from your freehire account — your CV, your profile, and your screening answers:
+work authorization, visa sponsorship, notice period, salary expectations, relocation. Fill
+those in once and every form gets them. A question you have answered before is answered the
+same way again, so you stop typing your notice period into the fortieth form.
+
+Add your screening answers: ./my/profile/screening
+
+Add it to Chrome: https://chromewebstore.google.com/detail/freehire/ijfaechijopdlikalojadpojmpilplnj
+On Firefox: https://addons.mozilla.org/firefox/addon/freehire/
+
+What it does, in more detail: ./features/extension
+
+If it stumbled on a form, reply with the link — that is exactly what I fix next.
+
+— Ilya Strelov, building freehire
+https://www.linkedin.com/in/istrelov/
+
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.news.2QPea7f2nPgMFm8JnIjHTAoO3YfA2jsJY2SRDfWRCEY
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Onboarding / 5 · Open source</div>
+      <div class="subject">Every line of freehire is public</div>
+    </div>
+    <iframe data-mail="onboarding-open-source" src="onboarding-open-source.light.html" title="Onboarding / 5 · Open source" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>Some background you might not know: freehire is fully open source. Every parser, every dedup
+rule, the ranking — all of it is public. Nothing is hidden about how a job gets in, or why it
+sits where it sits.
+
+I built it in the open because job search runs on trust, and &#34;trust me&#34; is a poor answer from
+a site that decides what you get to see.
+
+The Discord is where the rest of it happens.
+
+It is the main place to ask anything — a filter that misbehaves, a board we don&#39;t cover yet,
+a posting that smells fake, a feature you want. I read it and answer myself, and it is small
+enough that you will actually be heard.
+
+It is also a community of job seekers sharing how the search actually goes: what got a reply
+and what got silence, a CV rewritten until it started landing interviews, whether a company
+is really hiring or just collecting CVs, what the offer came in at. That half I can&#39;t build —
+it only exists because people show up.
+
+Join the Discord: https://discord.gg/79cgB9RRfx
+
+And if the project has been useful, a star is how most people end up finding it:
+https://github.com/strelov1/freehire
+
+Replying to this mail reaches me too.
+
+— Ilya Strelov, building freehire
+https://www.linkedin.com/in/istrelov/
+
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.news.2QPea7f2nPgMFm8JnIjHTAoO3YfA2jsJY2SRDfWRCEY
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Onboarding / 6 · CV tailoring</div>
+      <div class="subject">One CV for every job is why you don’t hear back</div>
+    </div>
+    <iframe data-mail="onboarding-tailor" src="onboarding-tailor.light.html" title="Onboarding / 6 · CV tailoring" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>A generic CV loses to a specific one. Most people know that and still send the same CV
+everywhere, because rewriting it for every application takes an evening.
+
+freehire does that rewrite with you. Start from a job: run the match analysis, then tailor
+from its result. It copies your CV for that one vacancy — your original is never touched —
+and pulls forward the experience you already have but buried three roles down.
+
+It does not invent anything.
+
+When the job asks for something your history doesn&#39;t support, it asks you instead of writing
+it in. Every change is one edit you can see and undo, and the result is a clean PDF an ATS
+can actually read.
+
+Tailoring is part of Pro.
+
+See how tailoring works: ./features/tailor
+
+What Pro includes: ./pricing
+
+If you tried it and something got in the way, reply — I read every reply myself.
+
+— Ilya Strelov, building freehire
+https://www.linkedin.com/in/istrelov/
+
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.news.2QPea7f2nPgMFm8JnIjHTAoO3YfA2jsJY2SRDfWRCEY
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Onboarding / 7 · Interview buddies</div>
+      <div class="subject">Someone just had the interview you’re preparing for</div>
+    </div>
+    <iframe data-mail="onboarding-buddies" src="onboarding-buddies.light.html" title="Onboarding / 7 · Interview buddies" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>If you&#39;ve applied anywhere lately, chances are someone on freehire applied to the same
+companies — and one of them may have just had the interview you&#39;re preparing for.
+
+Interview buddies lets you find them. Join under a random handle and you&#39;ll see members
+looking for the same kind of role, in the same place, and how far they got: applied,
+interview, offer.
+
+Then ask the one who&#39;s been there.
+
+Send a short first message — how the loop went, what they asked, how long the silence
+lasted. They can reply or decline, and declining is silent.
+
+Why would they help? Usually their interview is already over — whichever way it went, they
+have nothing to lose by telling you. And next week you&#39;ll be the one who&#39;s been somewhere
+they haven&#39;t.
+
+Nobody sees your name, your email or your CV — only your handle, your role titles and your
+progress. Rejections never show up in the feed. It&#39;s free.
+
+Find your interview buddies: ./features/interview-buddies
+
+If something stopped you from joining, reply — I read every reply myself.
+
+— Ilya Strelov, building freehire
+https://www.linkedin.com/in/istrelov/
+
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.news.2QPea7f2nPgMFm8JnIjHTAoO3YfA2jsJY2SRDfWRCEY
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Account / Verify email</div>
+      <div class="subject">Confirm your freehire email</div>
+    </div>
+    <iframe data-mail="verify-email" src="verify-email.light.html" title="Account / Verify email" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>Confirm your email address with this code: 418205
+It expires in 15 minutes. If you did not create an account, ignore this message.</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Account / Password reset</div>
+      <div class="subject">Reset your freehire password</div>
+    </div>
+    <iframe data-mail="password-reset" src="password-reset.light.html" title="Account / Password reset" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>Use this code to set a new password: 730914
+It expires in 15 minutes. If this was not you, ignore this message — your password has not changed.</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Account / Sign-in code</div>
+      <div class="subject">Your freehire sign-in code</div>
+    </div>
+    <iframe data-mail="sign-in" src="sign-in.light.html" title="Account / Sign-in code" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>Use this code to sign in to freehire: 418205
+It expires in 15 minutes. If this was not you, ignore this message.</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Account / Change email</div>
+      <div class="subject">Confirm your new freehire email</div>
+    </div>
+    <iframe data-mail="email-change" src="email-change.light.html" title="Account / Change email" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>Confirm this address for your freehire account with this code: 264083
+It expires in 15 minutes. If this was not you, ignore this message.</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Account / Email changed (old address)</div>
+      <div class="subject">Your freehire email was changed</div>
+    </div>
+    <iframe data-mail="email-changed" src="email-changed.light.html" title="Account / Email changed (old address)" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>The email address on your freehire account was just changed, so we will no longer write to this one.
+If you did not do this, write to hello@freehire.me from this address and we will help you get the account back.</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Employer / New application</div>
+      <div class="subject">New application: Senior Platform Engineer</div>
+    </div>
+    <iframe data-mail="direct-application" src="direct-application.light.html" title="Employer / New application" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>A candidate applied to Senior Platform Engineer.
+./jobs/senior-platform-engineer-acme-9f3c
+
+Do you hold an EU work permit?
+Yes
+
+Preferred stack
+Go
+
+When could you start?
+In a month — my notice period is four weeks.
+
+Note from the candidate:
+I run a Kubernetes platform for 40 teams today and would love to talk about yours.
+
+Their CV is attached. Reply to this email to answer the candidate directly.
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Candidate / Employer&#39;s answer</div>
+      <div class="subject">Your application to Acme</div>
+    </div>
+    <iframe data-mail="application-status" src="application-status.light.html" title="Candidate / Employer&#39;s answer" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>Acme has decided not to move forward with your application for Senior Platform Engineer.
+
+From Acme:
+Thank you for the time you put into this. We chose someone with more on-call experience, and would be glad to hear from you again next year.
+
+The vacancy: ./jobs/senior-platform-engineer-acme-9f3c
+
+Reply to this email to answer Acme directly.
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Employer / Team invitation</div>
+      <div class="subject">Join Acme on freehire</div>
+    </div>
+    <iframe data-mail="team-invite" src="team-invite.light.html" title="Employer / Team invitation" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>hiring@acme.example invited you to hire for Acme on freehire.
+
+Join the team: ./my/employer/join?token=sample
+
+The link works once, until 21 November 2026.
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Alerts / Subscription digest</div>
+      <div class="subject">14 new jobs for &#34;Senior Go, remote in Europe&#34;</div>
+    </div>
+    <iframe data-mail="subscription-digest" src="subscription-digest.light.html" title="Alerts / Subscription digest" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>14 new jobs for &#34;Senior Go, remote in Europe&#34;
+
+- Senior Backend Engineer (Go) — Fingerprint · €120K—€160K / year
+  https://freehire.me/api/v1/go/senior-backend-engineer-go-fingerprint?src=email
+- Staff Engineer, Platform — Speechify
+  https://freehire.me/api/v1/go/staff-engineer-platform-speechify?src=email
+- Go Developer — Payments — Avenga · $90K—$110K / year
+  https://freehire.me/api/v1/go/go-developer-payments-avenga?src=email
+
+&#43; 11 more at ./jobs?q=go&amp;seniority=senior&amp;remote=europe&amp;utm_source=email&amp;utm_medium=email
+
+Manage your alerts: ./my/notifications
+
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.alerts.fBT2ld7E0NNI3KBbzwdKCgNIbaxtIQbq9Q9kEmbcENI
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Alerts / Several alerts in one digest</div>
+      <div class="subject">15 new jobs from 2 job alerts</div>
+    </div>
+    <iframe data-mail="subscription-digest-bundle" src="subscription-digest-bundle.light.html" title="Alerts / Several alerts in one digest" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>15 new jobs from 2 job alerts
+
+14 new jobs for “Senior Go, remote in Europe”
+
+- Senior Backend Engineer (Go) — Fingerprint · €120K—€160K / year
+  https://freehire.me/api/v1/go/senior-backend-engineer-go-fingerprint?src=email
+- Staff Engineer, Platform — Speechify
+  https://freehire.me/api/v1/go/staff-engineer-platform-speechify?src=email
+
+&#43; 12 more at ./jobs?q=go&amp;seniority=senior&amp;remote=europe&amp;utm_source=email&amp;utm_medium=email
+
+1 new job for “My profile”
+
+- Frontend Engineer (React) — Avenga
+  https://freehire.me/api/v1/go/frontend-engineer-react-avenga?src=email
+
+Manage your alerts: ./my/notifications
+
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.alerts.fBT2ld7E0NNI3KBbzwdKCgNIbaxtIQbq9Q9kEmbcENI
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Tracking / Saved-job reminder</div>
+      <div class="subject">Reminder: Senior Backend Engineer (Go) at Fingerprint</div>
+    </div>
+    <iframe data-mail="saved-job-reminder" src="saved-job-reminder.light.html" title="Tracking / Saved-job reminder" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>You saved Senior Backend Engineer (Go) at Fingerprint and haven&#39;t applied yet.
+
+Open the job: https://freehire.me/api/v1/go/senior-backend-engineer-go-fingerprint?src=email
+
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.activity.fEzXcKsHMLIW_dGYja7vwmMnLQ0tej13Vrwi73D4ta8
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Tracking / Saved-job reminders (batch)</div>
+      <div class="subject">Reminder: 3 saved jobs</div>
+    </div>
+    <iframe data-mail="saved-job-reminder-batch" src="saved-job-reminder-batch.light.html" title="Tracking / Saved-job reminders (batch)" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>You saved these jobs and haven’t applied yet.
+
+- Senior Backend Engineer (Go) — Fingerprint
+  https://freehire.me/api/v1/go/senior-backend-engineer-go-fingerprint?src=email
+- Staff Platform Engineer — Vercel
+  https://freehire.me/api/v1/go/staff-platform-engineer-vercel?src=email
+- Site Reliability Engineer — Datadog
+  https://freehire.me/api/v1/go/site-reliability-engineer-datadog?src=email
+
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.activity.fEzXcKsHMLIW_dGYja7vwmMnLQ0tej13Vrwi73D4ta8
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Tracking / Nudge: follow up</div>
+      <div class="subject">Time to follow up: Staff Engineer, Platform at Speechify</div>
+    </div>
+    <iframe data-mail="nudge-follow-up" src="nudge-follow-up.light.html" title="Tracking / Nudge: follow up" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>It&#39;s been 12 days since anything moved on Staff Engineer, Platform at Speechify.
+
+Open your tracking board: ./my/tracking?utm_source=email&amp;utm_medium=email
+
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.activity.fEzXcKsHMLIW_dGYja7vwmMnLQ0tej13Vrwi73D4ta8
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Tracking / Nudge: follow up (batch)</div>
+      <div class="subject">Time to follow up on 3 applications</div>
+    </div>
+    <iframe data-mail="nudge-follow-up-batch" src="nudge-follow-up-batch.light.html" title="Tracking / Nudge: follow up (batch)" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>Nothing has moved on 3 of your applications.
+
+- Staff Engineer, Platform — Speechify
+  ./jobs/staff-engineer-platform-speechify?utm_source=email&amp;utm_medium=email
+- Backend Engineer — Monzo
+  ./jobs/backend-engineer-monzo?utm_source=email&amp;utm_medium=email
+- Infrastructure Engineer — Grafana Labs
+  ./jobs/infrastructure-engineer-grafana-labs?utm_source=email&amp;utm_medium=email
+
+Open your tracking board: ./my/tracking?utm_source=email&amp;utm_medium=email
+
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.activity.fEzXcKsHMLIW_dGYja7vwmMnLQ0tej13Vrwi73D4ta8
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Tracking / Nudge: job closed</div>
+      <div class="subject">Closed: Go Developer — Payments at Avenga</div>
+    </div>
+    <iframe data-mail="nudge-job-closed" src="nudge-job-closed.light.html" title="Tracking / Nudge: job closed" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>Go Developer — Payments at Avenga was closed.
+
+Open the job: ./jobs/go-developer-payments-avenga?utm_source=email&amp;utm_medium=email
+
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.activity.fEzXcKsHMLIW_dGYja7vwmMnLQ0tej13Vrwi73D4ta8
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Referrals / New request</div>
+      <div class="subject">New referral request on freehire</div>
+    </div>
+    <iframe data-mail="referral-request" src="referral-request.light.html" title="Referrals / New request" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>A job seeker asked for a referral. View the request in your inbox: ./my/referrals/incoming
+
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.activity.fEzXcKsHMLIW_dGYja7vwmMnLQ0tej13Vrwi73D4ta8
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Moderation / Report: job removed</div>
+      <div class="subject">We removed the job you reported</div>
+    </div>
+    <iframe data-mail="report-job-removed" src="report-job-removed.light.html" title="Moderation / Report: job removed" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>You reported Go Developer — Payments, and we have removed it from the listings.
+
+What we found:
+Confirmed — the application form is dead and the company stopped hiring in March.
+
+You reported: The posting has been reappearing every week for four months and the form 404s.
+
+Go Developer — Payments: ./jobs/go-developer-payments-avenga
+
+Thanks for flagging it — reports are how the listings stay honest.
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.activity.fEzXcKsHMLIW_dGYja7vwmMnLQ0tej13Vrwi73D4ta8
+</pre></details>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="meta">
+      <div class="name">Moderation / Report: no change</div>
+      <div class="subject">Your report on Staff Engineer, Platform — no change</div>
+    </div>
+    <iframe data-mail="report-dismissed" src="report-dismissed.light.html" title="Moderation / Report: no change" sandbox="allow-same-origin" loading="lazy"></iframe>
+    <div class="text">
+      <details><summary>Plain-text alternative</summary><pre>We looked into your report on Staff Engineer, Platform and left the listing as it is.
+
+Why:
+The two postings are for different teams, so both stay up.
+
+You reported: Looks like a duplicate of another posting.
+
+Staff Engineer, Platform: ./jobs/staff-engineer-platform-speechify
+
+Thanks for flagging it — reports are how the listings stay honest.
+--
+This email is from freehire, the job search service. You get it because you have a freehire account and these notifications are on.
+Unsubscribe: ./unsubscribe?t=1.activity.fEzXcKsHMLIW_dGYja7vwmMnLQ0tej13Vrwi73D4ta8
+</pre></details>
+    </div>
+  </div>
+
+</div>
+
+<script>
+  
+  
+  const suffix = { light: '.light.html', dark: '.dark.html', auto: '.html' };
+  const buttons = document.querySelectorAll('.toolbar button');
+  const frames = document.querySelectorAll('iframe[data-mail]');
+
+  for (const button of buttons) {
+    button.addEventListener('click', () => {
+      const scheme = button.dataset.scheme;
+      for (const other of buttons) other.setAttribute('aria-pressed', String(other === button));
+      for (const frame of frames) frame.src = frame.dataset.mail + suffix[scheme];
+      document.body.style.background = scheme === 'dark' ? '#141414' : '#fafafa';
+      document.body.style.color = scheme === 'dark' ? '#fafafa' : '#070707';
+    });
+  }
+</script>
+</body>
+</html>

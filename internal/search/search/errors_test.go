@@ -1,0 +1,66 @@
+package search
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"testing"
+
+	"github.com/meilisearch/meilisearch-go"
+)
+
+// A 400 from Meilisearch is the engine rejecting a malformed query or filter —
+// the request's fault. isBadRequest must single it out so Search can tag it with
+// ErrBadQuery (which handlers map to 400 and do not report), while transport
+// failures and other status codes stay unexpected faults.
+func TestIsBadRequest(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"meili 400 is a bad request", &meilisearch.Error{StatusCode: http.StatusBadRequest}, true},
+		{"wrapped meili 400 is a bad request", fmt.Errorf("search: query: %w", &meilisearch.Error{StatusCode: http.StatusBadRequest}), true},
+		{"meili 500 is not a bad request", &meilisearch.Error{StatusCode: http.StatusInternalServerError}, false},
+		{"non-meili error is not a bad request", errors.New("context canceled"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isBadRequest(tt.err); got != tt.want {
+				t.Errorf("isBadRequest = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+// A full search queue answers 503 and a query that timed out in it 408: queryErr must tag
+// both ErrBusy (503 + Retry-After, not reported) and leave other engine failures untagged faults.
+func TestQueryErrTagsAFullSearchQueueAsBusy(t *testing.T) {
+	ctx := context.Background()
+	for _, code := range []int{http.StatusServiceUnavailable, http.StatusRequestTimeout} {
+		busy := &meilisearch.Error{StatusCode: code}
+		if err := queryErr(ctx, "search: query", busy); !errors.Is(err, ErrBusy) || errors.Is(err, ErrBadQuery) {
+			t.Errorf("%d: err = %v, want ErrBusy only", code, err)
+		}
+	}
+	if err := queryErr(ctx, "search: query", &meilisearch.Error{StatusCode: http.StatusInternalServerError}); errors.Is(err, ErrBusy) {
+		t.Errorf("500: err = %v, want no ErrBusy", err)
+	}
+}
+
+// A sitemap page read during a search-queue stall is a busy engine, not a fault, but a 400 on
+// the sitemap's own filter stays an untagged fault.
+func TestSitemapErrTagsOnlyABusyEngine(t *testing.T) {
+	for _, code := range []int{http.StatusServiceUnavailable, http.StatusRequestTimeout} {
+		if err := sitemapErr("search: sitemap page", &meilisearch.Error{StatusCode: code}); !errors.Is(err, ErrBusy) {
+			t.Errorf("%d: err = %v, want ErrBusy", code, err)
+		}
+	}
+	for _, code := range []int{http.StatusBadRequest, http.StatusInternalServerError} {
+		err := sitemapErr("search: sitemap page", &meilisearch.Error{StatusCode: code})
+		if errors.Is(err, ErrBusy) || errors.Is(err, ErrBadQuery) {
+			t.Errorf("%d: err = %v, want an untagged fault", code, err)
+		}
+	}
+}

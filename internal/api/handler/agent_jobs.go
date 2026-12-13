@@ -1,0 +1,73 @@
+package handler
+
+import (
+	"context"
+	"net/url"
+
+	"github.com/strelov1/freehire/internal/application/agentview"
+	"github.com/strelov1/freehire/internal/job/jobview"
+	"github.com/strelov1/freehire/internal/job/outboundurl"
+	"github.com/strelov1/freehire/internal/platform/db"
+	"github.com/strelov1/freehire/internal/search/search"
+)
+
+// The two reads every agent surface (ChatGPT app, OJCP, the in-app assistant) makes the same
+// way: run a catalogue search, load one posting. Each keeps its own projection and output shape.
+
+// runAgentSearch runs the query the public search runs and records the hits as served to an
+// agent. The caller supplies the page and projects the result.
+//
+// There is no sort directive or match vector: a text query gets the index's relevance order,
+// an empty one the freshest first (defaultSort).
+func runAgentSearch(ctx context.Context, s searcher, values url.Values, limit, offset int) (search.SearchResult, error) {
+	params := search.SearchParams{
+		Query:  values.Get("q"),
+		Filter: search.FilterFromValues(values),
+		Sort:   defaultSort(values.Get("q")),
+		Limit:  limit,
+		Offset: offset,
+	}
+	res, err := s.Search(ctx, params)
+	if err != nil {
+		return search.SearchResult{}, err
+	}
+	agentview.Record(ctx, agentview.KindSearch, hitIDs(res.Hits))
+	return res, nil
+}
+
+// loadAgentJob loads one posting through load (the surface's own visibility rule), projects it
+// to the wire shape, attaches the liveness signals when attach is set, and records the read.
+// The error is load's untouched: a missing row stays pgx.ErrNoRows.
+func loadAgentJob(ctx context.Context, load func(context.Context, string) (db.Job, error), attach func(context.Context, db.Job, *jobview.Job), slug string) (db.Job, jobview.Job, error) {
+	row, err := load(ctx, slug)
+	if err != nil {
+		return db.Job{}, jobview.Job{}, err
+	}
+	view, err := jobViewFromRow(row)
+	if err != nil {
+		return db.Job{}, jobview.Job{}, err
+	}
+	// Computed on read: the index's reality class is frozen at push time and ghost is never stored.
+	if attach != nil {
+		attach(ctx, row, &view)
+	}
+	agentview.Record(ctx, agentview.KindDetail, []int64{row.ID})
+	return row, view, nil
+}
+
+// markdownJobs renders the hits as the assistant's tools hand them to a model: full
+// descriptions from Postgres, as markdown.
+func (h *searchHandlers) markdownJobs(ctx context.Context, hits []search.JobDocument) ([]jobview.Job, error) {
+	if len(hits) > 0 {
+		if err := h.hydrateDescriptions(ctx, hits); err != nil {
+			return nil, err
+		}
+	}
+	jobs := make([]jobview.Job, len(hits))
+	for i, hit := range hits {
+		hit.Description = formatDescription(hit.Description, "markdown")
+		hit.ApplyURL = hit.ApplyURLFor(outboundurl.SrcAssistant)
+		jobs[i] = jobViewFromHit(hit)
+	}
+	return jobs, nil
+}

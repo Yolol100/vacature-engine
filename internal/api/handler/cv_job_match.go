@@ -1,0 +1,137 @@
+package handler
+
+import (
+	"context"
+	"errors"
+	"log"
+
+	"github.com/gofiber/fiber/v2"
+	"github.com/strelov1/freehire/internal/platform/json"
+
+	"github.com/strelov1/freehire/internal/api/apigen"
+	"github.com/strelov1/freehire/internal/candidate/cv"
+	"github.com/strelov1/freehire/internal/candidate/cvmatch"
+	"github.com/strelov1/freehire/internal/candidate/matchanalysis"
+	"github.com/strelov1/freehire/internal/dict/skilltag"
+)
+
+// cvJobMatchResponse is the wire shape for the tailoring job-match score. Available is false
+// — with a short reason and no Score — when the score could not be produced, so the
+// workspace renders an absence instead of an error. An absent toolchain and an unmatchable vacancy give
+// the same answer, so the client has one falsy case to handle.
+// GetCVJobMatch serves how well a tailored CV matches the vacancy it was written for,
+// measured on the rendered PDF's text layer and against that vacancy alone.
+//
+// Unlike the ATS delta this reads no base CV and renders one document rather than two,
+// which is what makes it cheap enough for the workspace to refresh after every saved edit.
+// Deterministic and free: no model is called, so nothing here is metered.
+//
+// Cookie-only and owner-scoped (a foreign id is the same 404 as a missing one). A CV with
+// no vacancy has nothing to be matched against and is a 409 naming which case it is.
+func (h *cvHandlers) GetCVJobMatch(ctx context.Context, params apigen.GetCVJobMatchParams) (*apigen.GetCVJobMatchOK, error) {
+	userID, err := requireUserIDFromContext(ctx)
+	if err != nil {
+		return nil, err
+	}
+	id, err := cvID(params.ID)
+	if err != nil {
+		return nil, err
+	}
+	tailored, err := h.cvStore.Get(ctx, id, userID)
+	if err != nil {
+		return nil, mapCVError(err)
+	}
+	// Two different reasons a CV has no vacancy, and the caller cannot act on the wrong
+	// one. A pruned vacancy leaves a tailored copy with no job_id, so JobID alone cannot
+	// tell them apart.
+	if !tailored.IsTailored {
+		return nil, fiber.NewError(fiber.StatusConflict, "this is a base CV: it is not bound to a vacancy")
+	}
+	if tailored.JobID == 0 {
+		return nil, fiber.NewError(fiber.StatusConflict, "the vacancy this CV was tailored for no longer exists")
+	}
+	tmpl, err := cv.ResolveTemplate(tailored.TemplateID)
+	if err != nil {
+		return nil, mapCVError(err)
+	}
+	job, err := h.jobReader.GetJob(ctx, tailored.JobID)
+	if err != nil {
+		return nil, err
+	}
+
+	// A missing analysis degrades Requirements Coverage; it does not fail the read. The
+	// workspace opens before any analysis is guaranteed current, and a score of the other
+	// three categories is worth more than a refusal.
+	analysis, hasAnalysis := h.fit.Optional(ctx, userID, tailored.JobID)
+
+	score, err := h.cvJobMatchScore(ctx, tailored.Document, tmpl, cvmatch.Input{
+		JobTitle:     job.Title,
+		JobSkills:    job.Skills,
+		Requirements: cvJobMatchRequirements(analysis),
+		HasAnalysis:  hasAnalysis,
+	})
+	if err != nil {
+		return h.cvJobMatchUnavailable(err)
+	}
+	// Nothing about this vacancy could be evaluated. Reporting a zero would read as a CV
+	// that matched nothing, which is a different and defamatory claim.
+	if len(score.Contributing) == 0 {
+		return &apigen.GetCVJobMatchOK{Data: apigen.CvJobMatch{
+			Available: false,
+			Reason:    apigen.NewOptString("nothing about this vacancy could be matched automatically"),
+		}}, nil
+	}
+	rawScore, err := json.Marshal(score)
+	if err != nil {
+		return nil, err
+	}
+	return &apigen.GetCVJobMatchOK{Data: apigen.CvJobMatch{Available: true, Score: rawScore}}, nil
+}
+
+// cvJobMatchScore fills the document half of a job-match input from the rendered CV and
+// scores it. The caller supplies the vacancy half.
+//
+// The CV's skills are parsed from the rendered text — the same parse, of the same text, the
+// ATS score reads — so the two surfaces can never disagree about what the document says.
+func (h *cvHandlers) cvJobMatchScore(ctx context.Context, doc cv.Document, tmpl cv.Template, in cvmatch.Input) (cvmatch.Score, error) {
+	text, err := h.renderedCVText(ctx, doc, tmpl)
+	if err != nil {
+		return cvmatch.Score{}, err
+	}
+	in.CVText = text
+	in.CVSkills = skilltag.Parse(text, skilltag.WithResumeAcronyms())
+	return cvmatch.Compute(in), nil
+}
+
+// cvJobMatchRequirements projects the cached ledger onto the scorer's input, carrying a
+// requirement's text and priority — which describe the vacancy and hold for any CV — plus
+// the cached status, which is used only where the text names nothing checkable. The
+// evidence is deliberately dropped: it cites the base profile, not this document.
+func cvJobMatchRequirements(analysis *matchanalysis.Analysis) []cvmatch.Requirement {
+	if analysis == nil {
+		return nil
+	}
+	out := make([]cvmatch.Requirement, 0, len(analysis.RequirementMatch))
+	for _, r := range analysis.RequirementMatch {
+		out = append(out, cvmatch.Requirement{
+			Text:         r.Text,
+			Priority:     string(r.Priority),
+			CachedStatus: string(r.Status),
+		})
+	}
+	return out
+}
+
+// cvJobMatchUnavailable answers a scoring failure as an absent score rather than an error:
+// the workspace this read serves must keep loading and editing when the renderer is missing
+// or a compile fails. The reason is a stable short string — the underlying error is logged,
+// not served, so a toolchain detail never reaches the client.
+func (h *cvHandlers) cvJobMatchUnavailable(err error) (*apigen.GetCVJobMatchOK, error) {
+	reason := "could not read the rendered CV"
+	if errors.Is(err, errNoRenderer) {
+		reason = "CV rendering is not available"
+	} else {
+		log.Printf("cv job-match: %v", err)
+	}
+	return &apigen.GetCVJobMatchOK{Data: apigen.CvJobMatch{Available: false, Reason: apigen.NewOptString(reason)}}, nil
+}

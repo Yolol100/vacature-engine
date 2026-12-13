@@ -1,0 +1,102 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { UserProfile } from '#lib/types.js';
+import { FACET_ALIASES } from '#lib/generated/contracts.js';
+import { CATEGORY_OPTIONS, SENIORITY_OPTIONS } from '#lib/facets.js';
+import { format } from '#lib/i18n/t.js';
+import { MAX_SPECIALIZATIONS } from '#lib/profileLimits.js';
+import { messages } from '../ProfileForm.messages';
+import RoleCard from './RoleCard.svelte';
+
+vi.mock('$app/state', () => ({ page: { data: { locale: 'en' } } }));
+const mock = vi.hoisted(() => ({
+  updateSeniorities: vi.fn(),
+  updateSpecializations: vi.fn(),
+}));
+vi.mock('#lib/profile.svelte.js', () => ({ profileStore: mock }));
+
+beforeEach(() => {
+  mock.updateSeniorities.mockReset().mockResolvedValue({});
+  mock.updateSpecializations.mockReset().mockResolvedValue({});
+});
+afterEach(cleanup);
+
+const profile: UserProfile = {
+  specializations: ['network_engineering', 'it_support'],
+  skills: [],
+  seniorities: [],
+  job_languages: [],
+  excluded_skills: [],
+  excluded_sources: [],
+  excluded_companies: [],
+  location_preferences: null,
+  derived_location: null,
+  cv: null,
+  created_at: null,
+  updated_at: null,
+};
+
+describe('profile specialization discovery', () => {
+  it.each([
+    ['SOC Analyst', 'Security'],
+    ['Cybersecurity SOC Analyst', 'Security'],
+    ['Computer Networking', 'Network Engineering'],
+    ['Network Support', 'IT Support / Help Desk'],
+    ['Cloud Computing', 'DevOps'],
+    [
+      'Systems Administrator',
+      CATEGORY_OPTIONS.find((o) =>
+        Object.entries(FACET_ALIASES).some(
+          ([key, aliases]) => key === o.value && aliases.some((alias) => alias === 'systems administrator'),
+        ),
+      )?.label ?? 'System Administration',
+    ],
+    ['Cloud Engineer', 'DevOps'],
+    ['Helpdesk', 'IT Support / Help Desk'],
+  ])('finds the specialization for %s', async (query, label) => {
+    render(RoleCard, { profile });
+    await fireEvent.input(screen.getByRole('textbox'), { target: { value: query } });
+    expect(screen.getByRole('button', { name: label })).toBeTruthy();
+  });
+
+  it('links to jobs with all selected specializations', () => {
+    render(RoleCard, { profile });
+    const href = screen.getByRole('link', { name: 'Find jobs in these specializations' }).getAttribute('href');
+    const url = new URL(href ?? '', 'https://freehire.me');
+    expect(url.pathname).toBe('/jobs');
+    expect(url.searchParams.get('category')).toBe('network_engineering,it_support');
+    expect(url.searchParams.has('q')).toBe(false);
+  });
+
+  it('does not offer an unfiltered job link when no specialization is selected', () => {
+    render(RoleCard, { profile: { ...profile, specializations: [] } });
+    expect(screen.queryByRole('link', { name: 'Find jobs in these specializations' })).toBeNull();
+  });
+});
+
+describe('profile role autosave guards', () => {
+  it('makes no second write while a level save is pending', async () => {
+    let finish: (value: unknown) => void = () => {};
+    mock.updateSeniorities.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    render(RoleCard, { profile });
+    const label = (value: string) => SENIORITY_OPTIONS.find((o) => o.value === value)?.label ?? value;
+    await fireEvent.click(screen.getByRole('button', { name: label('senior') }));
+    await fireEvent.click(screen.getByRole('button', { name: label('lead') }));
+    expect(mock.updateSeniorities).toHaveBeenCalledOnce();
+    expect(mock.updateSeniorities).toHaveBeenCalledWith(['senior']);
+    finish({});
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: label('lead') })).toBeTruthy());
+    expect(mock.updateSeniorities).toHaveBeenCalledOnce();
+  });
+
+  it('refuses a specialization past the cap without writing and says why', async () => {
+    const full = CATEGORY_OPTIONS.slice(0, MAX_SPECIALIZATIONS);
+    const extra = CATEGORY_OPTIONS[MAX_SPECIALIZATIONS];
+    if (!extra) throw new Error('need more categories than the specialization cap');
+    render(RoleCard, { profile: { ...profile, specializations: full.map((o) => o.value) } });
+    await fireEvent.input(screen.getByRole('textbox'), { target: { value: extra.label } });
+    await fireEvent.click(screen.getByRole('button', { name: extra.label }));
+    expect(mock.updateSpecializations).not.toHaveBeenCalled();
+    expect(screen.getByText(format(messages.en.rolesLimit, { max: String(MAX_SPECIALIZATIONS) }))).toBeTruthy();
+  });
+});

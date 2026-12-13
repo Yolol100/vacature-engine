@@ -1,0 +1,233 @@
+name: extension
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: extension-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      backend_tasks: ${{ steps.scope.outputs.backend_tasks }}
+      web: ${{ steps.scope.outputs.web }}
+      backend: ${{ steps.scope.outputs.backend }}
+      scrapling_fetch: ${{ steps.scope.outputs.scrapling_fetch }}
+      extension: ${{ steps.scope.outputs.extension }}
+      docs: ${{ steps.scope.outputs.docs }}
+      migrations: ${{ steps.scope.outputs.migrations }}
+      contracts: ${{ steps.scope.outputs.contracts }}
+      sqlc: ${{ steps.scope.outputs.sqlc }}
+      design_system: ${{ steps.scope.outputs.design_system }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Test CI scripts
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+
+      - name: Select required checks
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: python3 .github/scripts/ci_changes.py --base "$BASE_SHA" --head "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: changes
+    if: needs.changes.outputs.extension == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: extension/pnpm-lock.yaml
+
+      # extension/'s "freehire-design-system" is an npm `file:../design-system`
+      # dependency — a symlink, same as web's pnpm `link:`. Neither package
+      # manager installs a linked/`file:` package's own dependencies, so
+      # tailwind-variants, clsx, tailwind-merge and @lucide/svelte have to be
+      # installed inside design-system/ before anything imports a primitive, or
+      # the build fails loudly with MODULE_NOT_FOUND.
+      - name: Install design-system dependencies
+        working-directory: design-system
+        run: pnpm install --frozen-lockfile
+
+      # `pnpm install --frozen-lockfile` runs `wxt prepare` (postinstall), which generates .wxt/.
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm run lint
+
+      - name: Check formatting
+        run: pnpm run format:check
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Type check
+        run: pnpm run check
+
+      # The other half of the check in ci.yml's web-work job: lib/assistant holds verbatim
+      # ports of web/src/lib/assistant, and an extension-only change selects this job alone.
+      - name: Check the assistant ports against the web
+        # A step's working-directory is resolved against the checkout root, not the job's
+        # default, so this is the root and not `..` (one level above it).
+        working-directory: .
+        run: node scripts/check-assistant-ports.mjs
+
+      # Production build (.env.production -> freehire.me),
+      # zipped exactly as it is uploaded to the Chrome Web Store.
+      - name: Build and zip
+        run: pnpm run zip
+
+      # The same source as a Firefox build, plus the sources ZIP addons.mozilla.org
+      # reviews a bundled build against (wxt.config.ts `zip` says what is in it).
+      - name: Build and zip for Firefox
+        run: pnpm run zip:firefox
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: extension
+          path: extension/.output/*.zip
+          # .output is a dotted directory, and upload-artifact skips hidden
+          # paths unless told otherwise.
+          include-hidden-files: true
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download build artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: extension
+          path: extension/.output
+      # A workflow-artifact download expires after 90 days — fine for reviewing
+      # a PR's build, wrong for "give me the build we shipped in June." A push to
+      # main additionally publishes a GitHub Release tagged by the version in
+      # package.json, which does not expire. Skipped on `pull_request` (a PR
+      # build isn't a release) and made idempotent (a re-run of the same commit,
+      # or two commits that don't bump the version, must not fail on a
+      # already-exists tag).
+      - name: Read extension version
+        if: github.event_name == 'push'
+        id: version
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push'
+        id: gh_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: extension-v${{ steps.version.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, skipping."
+            echo "created=false" >> "$GITHUB_OUTPUT"
+          else
+            gh release create "$TAG" .output/*.zip \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "extension v${VERSION}" \
+              --notes "Automated build from commit $GITHUB_SHA."
+            echo "created=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Uploads the same zip the GitHub Release just published to the Chrome Web
+      # Store and submits it for review. Gated on the version actually being new
+      # (the store rejects a re-upload of a version it already has, same rule as
+      # extension/docs/chrome-web-store.md's manual checklist) and on the
+      # publish-time secrets existing at all, so this step is a no-op until
+      # someone wires up a Google Cloud OAuth client for the Chrome Web Store API
+      # (see extension/docs/chrome-web-store.md for how to obtain them) and adds
+      # CHROME_WEBSTORE_CLIENT_ID / CHROME_WEBSTORE_CLIENT_SECRET /
+      # CHROME_WEBSTORE_REFRESH_TOKEN as repo secrets. Submitting still queues for
+      # Google's manual review — <all_urls> guarantees that regardless of who
+      # uploads the build.
+      - name: Publish to Chrome Web Store
+        if: github.event_name == 'push' && steps.gh_release.outputs.created == 'true' && env.CHROME_WEBSTORE_CLIENT_ID != ''
+        env:
+          CHROME_WEBSTORE_CLIENT_ID: ${{ secrets.CHROME_WEBSTORE_CLIENT_ID }}
+          CHROME_WEBSTORE_CLIENT_SECRET: ${{ secrets.CHROME_WEBSTORE_CLIENT_SECRET }}
+          CHROME_WEBSTORE_REFRESH_TOKEN: ${{ secrets.CHROME_WEBSTORE_REFRESH_TOKEN }}
+          # The published item's id (chrome.google.com/webstore/devconsole/.../<id>/edit),
+          # not the pinned dev key's id in wxt.config.ts — those are different ids by design.
+          CHROME_WEBSTORE_EXTENSION_ID: ijfaechijopdlikalojadpojmpilplnj
+        run: |
+          zip_path=$(find .output -maxdepth 1 -name '*-chrome.zip')
+          npx --yes chrome-webstore-upload-cli@3.5.0 upload \
+            --source "$zip_path" \
+            --extension-id "$CHROME_WEBSTORE_EXTENSION_ID" \
+            --client-id "$CHROME_WEBSTORE_CLIENT_ID" \
+            --client-secret "$CHROME_WEBSTORE_CLIENT_SECRET" \
+            --refresh-token "$CHROME_WEBSTORE_REFRESH_TOKEN"
+          npx --yes chrome-webstore-upload-cli@3.5.0 publish \
+            --extension-id "$CHROME_WEBSTORE_EXTENSION_ID" \
+            --client-id "$CHROME_WEBSTORE_CLIENT_ID" \
+            --client-secret "$CHROME_WEBSTORE_CLIENT_SECRET" \
+            --refresh-token "$CHROME_WEBSTORE_REFRESH_TOKEN"
+
+      # Submits the Firefox build to addons.mozilla.org as a new version of the
+      # listed add-on, with the sources ZIP its review requires. Same gates as the
+      # Chrome step: a new version, and the secrets existing at all — so it is a
+      # no-op until AMO_JWT_ISSUER / AMO_JWT_SECRET (addons.mozilla.org → Developer
+      # Hub → Manage API Keys) are repo secrets. It only ADDS versions: the first
+      # listing is created by hand, see extension/docs/firefox-addons.md.
+      # `--approval-timeout 0` returns once the upload is accepted; review takes
+      # days and a CI job must not wait on it.
+      - name: Publish to addons.mozilla.org
+        if: github.event_name == 'push' && steps.gh_release.outputs.created == 'true' && env.AMO_JWT_ISSUER != ''
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          sources_path=$(find .output -maxdepth 1 -name '*-sources.zip')
+          mkdir -p .output/firefox-mv2
+          unzip -q .output/*-firefox.zip -d .output/firefox-mv2
+          npx --yes web-ext@8.10.0 sign \
+            --source-dir .output/firefox-mv2 \
+            --channel listed \
+            --upload-source-code "$sources_path" \
+            --approval-timeout 0 \
+            --api-key "$AMO_JWT_ISSUER" \
+            --api-secret "$AMO_JWT_SECRET"
