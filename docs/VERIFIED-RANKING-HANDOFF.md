@@ -8,13 +8,15 @@ policy database, scheduler, application workflow or scoring model.
 
 ## Workflow
 
-1. Read live Config, active Bronnen and all required history/evidence tabs.
-2. Run the existing bounded discovery and official-page checks. Missing or
+1. Read live Config and the required history/evidence tabs. Bronnen is optional
+   research only after a closed zero-result primary data-first phase.
+2. Run the existing API/ATS/feed-first discovery and exact official-page checks. Missing or
    failed sources are not zero-vacancy proof. Keep incomplete roles separate.
 3. Review the exact public employer role, independent employer-to-ATS ownership,
    original publication date, NL execution, remote status, application and work
-   languages. Verify every used CandidateEvidence source. A broken source
-   cannot be marked verified; do not silently substitute a different CV.
+   languages. Verify every used CandidateEvidence source or reuse an unchanged
+   active user confirmation under the existing date-bound rule. A broken
+   source cannot be marked verified; do not silently substitute a different CV.
 4. Review all mandatory and optional requirements, including responsibilities,
    projects, experience years, language levels and work style. Missing proof
    is `unknown`, including when a named skill is absent from the CV. The
@@ -56,16 +58,29 @@ candidate claims, evidence IDs and private rationales stay in memory.
 | `canonical_url` | Exact normalized role URL used by screening |
 | `policy_sha256`, `candidate_evidence_sha256`, `observation_sha256`, `official_page_sha256` | Unmodified values from `assessment_context` |
 | `employer_verification` | `status=verified`, current `checked_on`, independent public `employer_url`, exact `official_role_url`, and specific `ownership_evidence` |
-| `facts` | Five employer facts described below, with literal visible-page quotes |
+| `facts` | Five employer facts below, using literal visible quotes or the exact structured original-date route |
 | `requirements_complete` | `true` only after a complete semantic review |
 | `reviewed_dimensions` | Exactly `skills`, `experience`, `languages`, `projects`, `responsibilities`, `workstyle` |
 | `requirements` | Between 1 and 100 individual reviewed requirements |
 | `role_families` | Material target families supported by the official role and current policy |
 | `anchors` | The three existing anchor values with rationale and requirement references |
 
-Each `facts` entry has `value` and `quote`. Quotes must occur in the inspected
+Each `facts` entry has `value` and `quote`, except the explicitly supported
+structured publication-date route below. Quotes must occur in the inspected
 visible official job text. Application-language proof may also occur in the
 inspected application text. HTML interface language is not authorization.
+
+If the exact HTTP 200 role page contains one matching first-party JobPosting
+whose valid original `datePosted` is not displayed in prose, use
+`original_publication: {"value":"YYYY-MM-DD","source":"official_jobposting_datePosted","visible_date_review":"consistent_or_not_displayed"}`.
+Do not invent a visible quote. The specialist must inspect the full official
+role for reposts and date conflicts, and affirm the original date is consistent
+or not displayed. Recognizable conflicting/ambiguous visible publication labels
+block this structured-only route. Board/feed/index/updated timestamps never
+qualify. The existing exact-role, open role, age, current-page digest and all
+other eligibility gates remain mandatory. The visible-only direct-employer
+route still needs its exact visible publication quote. This is a proof
+representation change, not a change to the 14-day window.
 
 | Fact | Value |
 | --- | --- |
