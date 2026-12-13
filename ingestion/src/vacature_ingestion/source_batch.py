@@ -313,6 +313,19 @@ def routes_for(rows, specs, policy):
             region = spec.get("options",{}).get("api_region")
             host = "api.eu.lever.co" if region == "eu" else "api.lever.co"
             add(ids,f"https://{host}/v0/postings/{account}","lever",{"mode":"json","limit":100},"tenant_listing")
+        elif adapter in {"gem", "polymer"} and spec.get("options", {}).get("reviewed_board_url"):
+            opts = spec["options"]
+            if (policy.get("data_only") is not True or spec.get("endpoint")
+                    or not str(opts.get("registry_source_id", "")).startswith("data-tenant-")):
+                continue
+            if opts["reviewed_board_url"] != f"https://jobs.{adapter}.com/{account}" and adapter == "gem":
+                continue
+            if adapter == "gem":
+                add(ids, f"https://api.gem.com/job_board/v0/{account}/job_posts/",
+                    "gem", scope="tenant_listing")
+            elif opts["reviewed_board_url"] == f"https://jobs.polymer.co/{account}":
+                add(ids, f"https://api.polymer.co/v1/hire/organizations/{account}/jobs",
+                    "polymer", scope="tenant_listing")
         elif adapter in {"smartrecruiters", "pinpoint", "teamtailor"} and spec.get("options", {}).get("reviewed_board_url"):
             # Dynamic bindings are generated only by data_first_plan after the
             # controller's independent employer/tenant check. No arbitrary endpoints.
@@ -324,7 +337,7 @@ def routes_for(rows, specs, policy):
                 if board not in {f"https://jobs.smartrecruiters.com/{account}", f"https://careers.smartrecruiters.com/{account}"}:
                     continue
                 add(ids, f"https://api.smartrecruiters.com/v1/companies/{account}/postings",
-                    "smartrecruiters", {"limit": 100}, "tenant_listing")
+                    "smartrecruiters", {"limit": 100, "destination": "PUBLIC"}, "tenant_listing")
             else:
                 if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", account):
                     continue
@@ -689,7 +702,7 @@ def _listing_evidence(record, task, rid):
             fields.append(field)
         return bool(text)
 
-    primary = ("descriptionPlain", "full_description", "descriptionHtml", "jobDescription",
+    primary = ("descriptionPlain", "content_plain", "full_description", "descriptionHtml", "jobDescription",
                "description", "content_text", "content_html", "encoded", "content", "summary")
     if task.get("base_url") == "https://wpmudev.com/careers/feed/":
         # Publisher content:encoded can be richer than the description excerpt.
@@ -775,8 +788,8 @@ def candidate(record,task):
                          and task.get("base_url") == AYBI_FEED and AYBI_DESIGN.search(title))
     # SmartRecruiters public list rows may omit descriptions. Keep plausible
     # technical titles for scope review, never infer a WordPress match.
-    incomplete_smartrecruiters = kind == "smartrecruiters" and not body and ROLE.search(title)
-    if not title or not (exact_aybi_design or incomplete_smartrecruiters or MATCH.search(title+" "+body+" "+textval(record.get("tags"),1000))):
+    incomplete_list = kind in {"smartrecruiters", "polymer"} and not body and ROLE.search(title)
+    if not title or not (exact_aybi_design or incomplete_list or MATCH.search(title+" "+body+" "+textval(record.get("tags"),1000))):
         return None
     # A provider hint is never first-party publication or compensation proof.
     company=textval(record.get("companyName") or record.get("company_name") or record.get("company") or record.get("employer") or record.get("hiringOrganization") or ext.get("company"),180)
@@ -1035,7 +1048,31 @@ def parse_page(task,url,raw,meta,state):
         data=json.loads(raw)
         if isinstance(data,dict) and (data.get("success") is False or data.get("error")):
             raise StopScan("provider_error")
-        if kind in ("lever","remoteok","workingnomads","wpjson"):
+        if kind == "gem":
+            if not isinstance(data, list):
+                raise ValueError("gem_expected_array")
+            account = safe_url(task["base_url"]).path.rstrip("/").split("/")[-2]
+            seen = set()
+            for r in data:
+                if not isinstance(r, dict):
+                    raise ValueError("gem_record_shape")
+                rid = r.get("id")
+                role = r.get("absolute_url")
+                if (not isinstance(rid, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,180}", rid)
+                        or rid in seen or not textval(r.get("title")) or not isinstance(role, str)):
+                    raise ValueError("gem_role_identity")
+                u = safe_url(role)
+                # Gem's published schema example has different ID lengths
+                # in the absolute URL and id fields; require exact consistency
+                # in real payloads, not guessed or truncated URLs.
+                if (u.hostname != "jobs.gem.com" or u.query
+                        or u.path.rstrip("/") != f"/{account}/{rid}"):
+                    raise ValueError("gem_tenant_or_role_identity")
+                seen.add(rid)
+                records.append({**r, "published_at": r.get("first_published_at"),
+                                "work_arrangement": r.get("location_type")})
+            complete = True
+        elif kind in ("lever","remoteok","workingnomads","wpjson"):
             if not isinstance(data,list):
                 raise ValueError("expected_array")
             records=data
@@ -1063,7 +1100,7 @@ def parse_page(task,url,raw,meta,state):
         else:
             if not isinstance(data,dict):
                 raise ValueError("expected_object")
-            key={"smartrecruiters":"content","pinpoint":"data","workable":"jobs","greenhouse":"jobs","ashby":"jobs","himalayas":"jobs","jobicy":"jobs","remotive":"jobs","remoshift":"jobs","jsonfeed":"items","arbeitnow":"data","remotejobs":"data","remotelanders":"jobs"}.get(kind)
+            key={"polymer":"items","smartrecruiters":"content","pinpoint":"data","workable":"jobs","greenhouse":"jobs","ashby":"jobs","himalayas":"jobs","jobicy":"jobs","remotive":"jobs","remoshift":"jobs","jsonfeed":"items","arbeitnow":"data","remotejobs":"data","remotelanders":"jobs"}.get(kind)
             if kind=="remoshift" and not isinstance(data.get("jobs"),list) and isinstance(data.get("data"),list):
                 key="data"
             records=data.get(key)
@@ -1150,6 +1187,37 @@ def parse_page(task,url,raw,meta,state):
                     if nxt!=expected:
                         raise ValueError("unexpected_arbeitnow_next")
                     next_cursor=state["page"]+1
+            elif kind=="polymer":
+                account = safe_url(task["base_url"]).path.rstrip("/").split("/")[-2]
+                pg = data.get("meta")
+                if (not isinstance(pg, dict) or type(pg.get("is_first")) is not bool
+                        or pg["is_first"] is not True or type(pg.get("is_last")) is not bool
+                        or type(pg.get("page")) is not int or pg["page"] != 1
+                        or type(pg.get("total")) is not int or pg["total"] < len(records)
+                        or (pg["is_last"] and pg["total"] != len(records))):
+                    raise ValueError("polymer_listing_contract")
+                normalized, seen = [], set()
+                for r in records:
+                    if not isinstance(r, dict) or not textval(r.get("title")):
+                        raise ValueError("polymer_record_shape")
+                    rid = r.get("id")
+                    role = r.get("job_post_url")
+                    if (type(rid) is not int or rid <= 0 or rid in seen
+                            or r.get("job_id", rid) != rid or not isinstance(role, str)):
+                        raise ValueError("polymer_role_identity")
+                    u = safe_url(role)
+                    if (u.hostname != "jobs.polymer.co" or u.query
+                            or u.path.rstrip("/") != f"/{account}/{rid}"):
+                        raise ValueError("polymer_tenant_or_role_identity")
+                    seen.add(rid)
+                    normalized.append({**r, "id": str(rid), "url": role,
+                        "company": r.get("organization_name"),
+                        "location": r.get("display_location"),
+                        "employment_type": r.get("kind_pretty"),
+                        "work_arrangement": r.get("remoteness_pretty"),
+                        "locationRestrictions": r.get("remote_restriction_country_list")})
+                records = normalized
+                complete = pg["is_last"]
             elif kind=="smartrecruiters":
                 requested = task.get("params", {}).get("limit")
                 offset = state.get("cursor") or 0
