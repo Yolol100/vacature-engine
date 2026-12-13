@@ -40,6 +40,12 @@ CASES = [
     ("Web Developer", "We do not develop WordPress sites.", "held_scope_review"),
     ("Web Developer", "Preferred: experience with WordPress.\nResponsibilities:\nBuild WordPress sites.", "detail_candidate"),
     ("Web Developer", "We build Shopify stores. WordPress migration experience is optional.", "held_scope_review"),
+    ("Business Developer", "Build a partner channel with WordPress agencies.", "excluded_import_scope"),
+    ("Business Developer & WordPress Engineer", "Develop WordPress themes.", "detail_candidate"),
+    ("Web Engineer", "About us:\nWe build apps.\nWhat you will do:\nMaintain WordPress websites.", "detail_candidate"),
+    ("Web Engineer", "About us:\nWe build apps.\nWhat you'll do:\nMaintain WordPress websites.", "detail_candidate"),
+    ("Web Engineer", "About us:\nWe build WordPress websites.\nWhat you will do:\nMaintain Java services.", "held_scope_review"),
+    ("Webontwikkelaar", "Over ons:\nWij maken apps.\nWat ga je doen:\nOnderhouden WordPress websites.", "detail_candidate"),
 ]
 
 class PreDetailScopeTests(unittest.TestCase):
