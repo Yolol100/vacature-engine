@@ -194,7 +194,84 @@ _DYNAMIC_PROVIDERS = {
     "teamtailor": "https://www.teamtailor.com/",
     "smartrecruiters": "https://jobs.smartrecruiters.com/",
     "pinpoint": "https://www.pinpointhq.com/",
+    "gem": "https://jobs.gem.com/",
+    "polymer": "https://jobs.polymer.co/",
 }
+
+
+def prepare_ats_catalog_hints(board_urls, *, blocked_route_prefixes=()):
+    """Classify public directory links offline; never activate or fetch a URL.
+
+    Feed independently sourced public board URLs in batches. An unknown
+    platform stays manual research, not an invented adapter or a source grant.
+    Output contains no candidate data and no claim of employer ownership.
+    """
+    if not isinstance(board_urls, list) or len(board_urls) > 5000:
+        raise ValueError("Bounded public board URL batch required")
+    if (not isinstance(blocked_route_prefixes, (list, tuple))
+            or any(_public_url(x) is None for x in blocked_route_prefixes)):
+        raise ValueError("Invalid blocked route scope")
+    denied = [urlsplit(_public_url(u)) for u in blocked_route_prefixes]
+
+    def blocked(url):
+        u = urlsplit(url)
+        return any(u.hostname == d.hostname and
+                   (not d.path.rstrip("/") or u.path.rstrip("/") == d.path.rstrip("/")
+                    or u.path.startswith(d.path.rstrip("/") + "/"))
+                   for d in denied)
+
+    hints = {}
+    counts = {"raw_urls": len(board_urls), "invalid_or_denied": 0,
+              "duplicates": 0, "reviewable": 0, "research_only": 0}
+    for raw in board_urls:
+        url = _public_url(raw)
+        try:
+            if not url or is_marketplace(url):
+                raise ValueError("Not a permitted public board hint")
+            parts = safe_url(url)
+            if parts.query or blocked(url) or parts.hostname in {
+                    "google.com", "www.google.com", "serpapi.com", "www.serpapi.com"}:
+                raise ValueError("Unsafe or denied board hint")
+        except (StopScan, ValueError):
+            counts["invalid_or_denied"] += 1
+            continue
+        hint = resolve_ats_url(url)
+        if hint and hint["provider"] != "jobylon-ats":
+            board = hint["careers_url"]
+            # No guessed account, generic navigation or URL with unreviewed
+            # path suffix can turn an unsupported provider into an API call.
+            supported = (hint["provider"] in _DYNAMIC_PROVIDERS
+                         and not (hint["provider"] == "greenhouse" and
+                                  ".eu." in urlsplit(board).hostname)
+                         and url.rstrip("/") == board
+                         and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", hint["account"])
+                         and hint["account"].casefold() not in {
+                             "j", "job", "jobs", "careers", "api", "login", "search", "apply"})
+            if blocked(board):
+                counts["invalid_or_denied"] += 1
+                continue
+            key = board
+            item = {**hint, "status": "independent_employer_binding_required" if supported
+                    else "research_only_provider_or_noncanonical_board", "automatic_fetch": False}
+        else:
+            key = url.rstrip("/")
+            supported = False
+            item = {"provider": hint["provider"] if hint else "unknown",
+                    "careers_url": key, "status": "research_only_provider_or_noncanonical_board",
+                    "automatic_fetch": False}
+        if key in hints:
+            counts["duplicates"] += 1
+            # A canonical board seen later can improve a research hint, but
+            # neither entry authorizes a network request.
+            if supported and hints[key]["status"] != "independent_employer_binding_required":
+                hints[key] = item
+            continue
+        hints[key] = item
+    counts["reviewable"] = sum(x["status"] == "independent_employer_binding_required"
+                              for x in hints.values())
+    counts["research_only"] = len(hints) - counts["reviewable"]
+    return {"schema": "private-ats-catalog-hints.v1", "counts": counts,
+            "ats_board_hints": list(hints.values()), "verified_count": 0, "register_writes": 0}
 
 
 def data_first_plan(config, specs, *, bindings=None, today=None):
@@ -247,7 +324,7 @@ def data_first_plan(config, specs, *, bindings=None, today=None):
                 or resolve_ats_url(owner_url) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", resolved["account"])):
             raise ValueError("Exact employer-owned public board required")
         provider, account = resolved["provider"], resolved["account"]
-        if provider in {"workable", "smartrecruiters"} and account.casefold() in {
+        if provider in {"workable", "smartrecruiters", "gem", "polymer"} and account.casefold() in {
                 "j", "jobs", "job", "careers", "api", "login", "search", "apply"}:
             raise ValueError("Generic provider navigation is not a tenant")
         if provider in {"personio", "teamtailor", "pinpoint"} and not re.fullmatch(
@@ -271,7 +348,7 @@ def data_first_plan(config, specs, *, bindings=None, today=None):
         options = {"registry_source_id": sid}
         if provider == "lever":
             options["api_region"] = region
-        if provider in {"personio", "teamtailor", "pinpoint", "smartrecruiters", "workable"}:
+        if provider in {"personio", "teamtailor", "pinpoint", "smartrecruiters", "workable", "gem", "polymer"}:
             options["reviewed_board_url"] = board_url.rstrip("/")
         if provider == "personio":
             options["personio_tld"] = board.hostname.rsplit(".", 1)[-1]
