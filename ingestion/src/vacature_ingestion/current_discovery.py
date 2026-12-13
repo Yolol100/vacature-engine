@@ -34,23 +34,25 @@ from .source_batch import (
     routes_for, run_batch, textval, safe_url, RETIRED_SOURCE_IDS, is_marketplace,
 )
 
+# Discovery queries, not eligibility conditions. Vary language and geography
+# here; verify NL remote, original date and pay only against the exact role.
 QUERY_ROUNDS = (
-    ("WordPress developer PHP custom themes plugins",
-     "WooCommerce developer integrations ecommerce",
-     "WordPress web designer Elementor Figma",
-     "Gutenberg ACF WordPress engineer"),
-    ("WordPress developer Canada United States worldwide",
-     "WordPress developer Europe Netherlands EU remote",
-     "WooCommerce WordPress Australia New Zealand international remote",
-     "WordPress engineer Japan Singapore South Korea international remote"),
-    ("WordPress developer remote agency careers",
-     "WordPress developer PHP JavaScript CMS remote careers",
-     "WooCommerce developer remote contract freelance jobs",
-     "Elementor Gutenberg ACF WordPress remote careers"),
-    ("WordPress developer international employer careers new role",
-     "WordPress engineer remote high-income employer careers",
-     "WordPress web developer worldwide remote full time or part time",
-     "WordPress WooCommerce developer remote from Netherlands"),
+    ("WordPress ontwikkelaar webdesigner vacature remote thuiswerken salaris",
+     "WooCommerce developer jobs remote Europe salary",
+     "WordPress plugin engineer Gutenberg ACF careers worldwide remote",
+     "WordPress technical support website engineer remote EMEA careers"),
+    ("WordPress developer Canada United States international remote careers",
+     "WordPress web developer Netherlands EU remote careers",
+     "WooCommerce WordPress Australia New Zealand international remote jobs",
+     "WordPress developer Japan Singapore South Korea international remote"),
+    ("WordPress development agency remote careers PHP themes",
+     "WordPress hosting support migration performance QA remote jobs",
+     "WordPress WooCommerce remote contract freelance developer careers",
+     "Elementor Gutenberg ACF vacature webontwikkelaar op afstand"),
+    ("WordPress custom block developer international remote",
+     "WordPress web design CMS accessibility remote careers",
+     "WordPress developer worldwide remote full time part time",
+     "WooCommerce WordPress onderhoud support vacature Nederland thuiswerken"),
 )
 MAX_QUERY_ROUNDS = len(QUERY_ROUNDS)
 MAX_HITS = 400
@@ -742,7 +744,7 @@ def external_query_plan(report, *, reviewed_role_urls, registered_phase_closed,
             if len(research) == 20:
                 break
     queries = [
-        {"query": term + " job opening fully remote from Netherlands",
+        {"query": term,
          "startPublishedDate": (today - timedelta(days=max_age)).isoformat() + "T00:00:00Z",
          "endPublishedDate": today.isoformat() + "T23:59:59Z",
          "numResults": 10}
@@ -766,7 +768,7 @@ def external_query_plan(report, *, reviewed_role_urls, registered_phase_closed,
                    else "target_met_finish_registered_coverage"),
         "round_index": round_index,
         "queries": queries,
-        "provider_preference": ["exa_free_verified", "chatgpt_web_browser"],
+        "provider_preference": ["chatgpt_web_browser"],
         "provider_dates_are_discovery_hints": True,
         "paid_api_allowed": False,
         "automatic_provider_account_setup": False,

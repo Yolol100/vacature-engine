@@ -123,8 +123,10 @@ positive anchor or a separate exclusion. Allowed values remain:
 - `evidence_fit`: 0, 10, 18, 25.
 - `workstyle_fit`: 0, 5, 10, 15.
 
-Recency points, score thresholds, tie breaks and the existing 30-case ranking
-benchmark are unchanged. Salary is unknown until the specialist supplies the current-policy
+Recency points, score anchors, tie breaks and the existing 30-case ranking
+benchmark are retained. Live Config is authoritative for thresholds: the current
+minimum total score is 0; minimum core-fit 40 and evidence-fit 10 remain in force.
+Do not restore the previous 75-point total threshold from historical notes. Salary is unknown until the specialist supplies the current-policy
 source-backed actual-contract normalization; it never invents salary or
 currency/unit conversions. Missing original dates cannot reach the ranker, even when a
 malformed input sets `date_posted_valid=true`.
@@ -233,7 +235,8 @@ handoff cannot override failed automatic page, date, remote, NL or form checks.
 
 - [Google JobPosting documentation](https://developers.google.com/search/docs/appearance/structured-data/job-posting): original date, visible content consistency, and expiry signals.
 - [Ashby public job posting API](https://developers.ashbyhq.com/docs/public-job-posting-api): `publishedAt` is the last publication, not guaranteed original publication.
-- [SerpApi account API](https://serpapi.com/account-api): inspect free account/quota before any search; missing or insufficient quota keeps the existing free source route available.
+The former SerpApi/Google search route is retired. The current supplemental
+search provider is ChatGPT web/browser, subject to the active skill and live Config.
 
 
 ## Imported-text review before any supplemental read (2026-12-13)
@@ -347,3 +350,26 @@ session), preserving the future-evidence rejection. Both A/B arms used the
 same report date; zero in-process network attempts or verified matches.
 No private claims, evidence identifiers, source locators, history, or raw
 listing payloads in the public repository. No Register/production changes.
+
+### Bounded query and scope quality correction
+
+The supplemental query planner now varies NL/EN terminology, Europe/EMEA and
+worldwide/other high-income hiring regions without appending an identical
+Netherlands phrase. This changes discovery hints only; provider dates and
+search hits are not official facts. The planner returns ChatGPT web/browser
+as the sole preference. Query budgets and the 14-day final gate are unchanged.
+
+The existing scope matcher excludes the exact nontechnical title Business
+Developer and recognizes common explicit responsibility headings following
+company introductions or optional sections. An offline comparison of the
+actual unchanged stored 52-record discovery snapshot reproduced all baseline
+classifications (17 detail candidates, 34 held, 1 excluded). The proposed
+matcher produced 16 detail candidates, 34 held, 2 excluded; the sole change
+was the pure business development role. All 21 existing scope cases and 6
+new synthetic cases passed in isolated Python. The saved public discovery
+snapshot was not modified. This is a precision correction and a synthetic
+heading regression check, not a measured increase in verified matches.
+No final eligibility or ranking gate is changed. Deployment of any changed
+shared acquisition code is outside the private-controller release and must
+follow the existing worker release procedure. Do not infer a live change from
+this branch or from green CI.

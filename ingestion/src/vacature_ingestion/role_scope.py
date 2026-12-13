@@ -7,7 +7,7 @@ from typing import Any
 # A product name (e.g. "WordPress VIP") is not proof of a technical job.
 # Exclude clear sales, recruiting and nontechnical management titles only.
 _NON_TECH_BUSINESS_TITLE = re.compile(
-    r"\b(?:account executive|sales development|business development|"
+    r"^business developer$|\b(?:account executive|sales development|business development|"
     r"director of professional services|customer success manager|"
     r"marketing manager|talent acquisition|recruiter|"
     r"finance manager|sales support specialist)\b", re.I,
@@ -65,7 +65,8 @@ def _scope_clauses(description, *, imported=False):
     for clause in re.split(r"[\n;•●▪]+|(?<=[.!?])\s+|(?:^|\s)[-–]\s+", description):
         clause = " ".join(clause.split()).strip(" *#:")
         if re.match(r"^(?:requirements?|qualifications?|responsibilities|duties|"
-                    r"required skills|what (?:we|you) (?:need|bring|do)|"
+                    r"required skills|what (?:we|you) (?:need|bring|do|will do)|what you[’\x27]ll do|"
+                    r"your (?:tasks|responsibilities)|wat ga je doen|jouw taken|"
                     r"vereisten|functie-eisen|taken|verantwoordelijkheden)\b", clause, re.I):
             optional_section = False
             unrelated_section = False
