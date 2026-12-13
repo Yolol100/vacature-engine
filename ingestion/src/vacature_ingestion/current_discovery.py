@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+import csv
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
@@ -243,7 +244,8 @@ def prepare_ats_catalog_hints(board_urls, *, blocked_route_prefixes=()):
             supported = (hint["provider"] in _DYNAMIC_PROVIDERS
                          and not (hint["provider"] == "greenhouse" and
                                   ".eu." in urlsplit(board).hostname)
-                         and url.rstrip("/") == board
+                         and (url.rstrip("/") == board or (hint["provider"] == "teamtailor"
+                              and url.rstrip("/") == board + "/jobs"))
                          and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", hint["account"])
                          and hint["account"].casefold() not in {
                              "j", "job", "jobs", "careers", "api", "login", "search", "apply"})
@@ -251,7 +253,7 @@ def prepare_ats_catalog_hints(board_urls, *, blocked_route_prefixes=()):
                 counts["invalid_or_denied"] += 1
                 continue
             key = board
-            item = {**hint, "status": "independent_employer_binding_required" if supported
+            item = {**hint, "catalog_board_url": url, "status": "independent_employer_binding_required" if supported
                     else "research_only_provider_or_noncanonical_board", "automatic_fetch": False}
         else:
             key = url.rstrip("/")
@@ -272,6 +274,58 @@ def prepare_ats_catalog_hints(board_urls, *, blocked_route_prefixes=()):
     counts["research_only"] = len(hints) - counts["reviewable"]
     return {"schema": "private-ats-catalog-hints.v1", "counts": counts,
             "ats_board_hints": list(hints.values()), "verified_count": 0, "register_writes": 0}
+
+
+def prepare_ats_catalog_csv(csv_path, *, blocked_route_prefixes=()):
+    """Read a local public board directory, never a network/activation plan."""
+    path = Path(csv_path)
+    if not path.is_file() or path.stat().st_size > 16 * 1024 * 1024:
+        raise ValueError("Bounded local CSV required")
+    totals = {"raw_urls": 0, "invalid_or_denied": 0, "duplicates": 0,
+              "reviewable": 0, "research_only": 0}
+    hints = {}
+    batches = 0
+
+    def consume(urls):
+        nonlocal batches
+        if not urls:
+            return
+        result = prepare_ats_catalog_hints(urls, blocked_route_prefixes=blocked_route_prefixes)
+        batches += 1
+        for key in ("raw_urls", "invalid_or_denied", "duplicates"):
+            totals[key] += result["counts"][key]
+        for item in result["ats_board_hints"]:
+            key = item["careers_url"]
+            if key in hints:
+                totals["duplicates"] += 1
+                if (item["status"] == "independent_employer_binding_required"
+                        and hints[key]["status"] != item["status"]):
+                    hints[key] = item
+            else:
+                hints[key] = item
+
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        reader = csv.DictReader(f, strict=True)
+        if (not reader.fieldnames or "board_url" not in reader.fieldnames
+                or len(reader.fieldnames) != len(set(reader.fieldnames))):
+            raise ValueError("Unique CSV header with board_url required")
+        pending = []
+        for row in reader:
+            if None in row or any(v is None for v in row.values()):
+                raise ValueError("Malformed public directory row")
+            pending.append(row["board_url"])
+            if totals["raw_urls"] + len(pending) > 100000:
+                raise ValueError("Public directory exceeds 100,000 rows")
+            if len(pending) == 5000:
+                consume(pending)
+                pending = []
+        consume(pending)
+    totals["reviewable"] = sum(x["status"] == "independent_employer_binding_required"
+                               for x in hints.values())
+    totals["research_only"] = len(hints) - totals["reviewable"]
+    return {"schema": "private-ats-catalog-hints.v1", "counts": totals,
+            "batches": batches, "ats_board_hints": list(hints.values()),
+            "verified_count": 0, "register_writes": 0}
 
 
 def data_first_plan(config, specs, *, bindings=None, today=None):
@@ -1033,11 +1087,17 @@ def _load(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Private on-demand external discovery worklist")
-    parser.add_argument("phase", choices=["data-plan", "plan", "prepare", "hydrate", "review"])
+    parser.add_argument("phase", choices=["data-plan", "catalog", "plan", "prepare", "hydrate", "review"])
     parser.add_argument("--input", type=Path, required=True,
-                        help="Trusted controller input JSON in private runtime")
+                        help="Trusted private input JSON, or local public CSV for catalog phase")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
+    if args.phase == "catalog":
+        result = prepare_ats_catalog_csv(args.input)
+        atomic_json(args.out, result)
+        print(json.dumps({"schema": result["schema"], "batches": result["batches"],
+                          "counts": result["counts"], "verified_count": 0, "register_writes": 0}))
+        return 0
     data = _load(args.input)
     if not isinstance(data, dict):
         parser.error("Input must be an object")
