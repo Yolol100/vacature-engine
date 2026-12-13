@@ -43,8 +43,8 @@ ATS board, the trusted controller may supply a binding with exactly employer,
 employer_url, board_url, checked_on (Amsterdam date), ownership_evidence.
 The candidate planner derives documented Greenhouse global, Lever global/EU,
 Ashby, Workable public account, Personio XML, Teamtailor RSS, SmartRecruiters
-public Posting API and Pinpoint public posting JSON routes for independently
-reviewed bindings. Existing egress authorization is still required; the
+public Posting API, Pinpoint public posting JSON, Gem Job Board API and
+Polymer Public API routes for independently reviewed bindings. Existing egress authorization is still required; the
 candidate code is not deployment or host approval. It rejects missing evidence fields, stale dates,
 duplicate tenants, generic/private/malformed URLs, raw hit objects and
 unsupported routes. The caller remains responsible for actual ownership and
@@ -83,6 +83,8 @@ Official docs for additional routes:
 - https://support.teamtailor.com/en/articles/11171756-rss-feed-how-to-guide
 - https://developers.smartrecruiters.com/docs/endpoints
 - https://developers.pinpointhq.com/docs/jobs-json-endpoint
+- https://api.gem.com/job_board/v0/reference
+- https://developer.polymer.co/
 
 Research-only (not active adapters or egress approval): Recruitee, BambooHR,
 Breezy, Rippling, Workday, Oracle HCM, iCIMS, SAP SuccessFactors, ADP,
@@ -90,8 +92,17 @@ UKG, Paylocity, Taleo, Jobvite, Zoho Recruit, JazzHR, JOIN, Jobylon,
 TalentLyft, Factorial, Manatal, Homerun, Eightfold, Phenom, PageUp,
 ApplicantPro, ApplicantStack, CareerPlug, Hireology, HRMDirect,
 Hirebridge, Workstream, Apploi, Cornerstone, Softgarden, Coveto,
-Hireserve, Bullhorn, Avature, Freshteam, Comeet, Gem, Deel, HiBob and
-all other providers in the upstream catalogs. Use public exact role pages
+Hireserve, Bullhorn, Avature, Freshteam, Comeet, Deel, HiBob and
+all other providers in the upstream catalogs. Recruitee requires a customer
+Careers Site token from 2027-02-10 (https://docs.recruitee.com/reference/authentication-1);
+no new short-lived unauthenticated adapter is added. Jobylon feeds require
+customer setup (https://developer.jobylon.com/feed-api); do not guess feed hashes.
+For offline catalog triage, prepare_ats_catalog_hints(board_urls,
+blocked_route_prefixes=...) accepts up to 5,000 public URLs per batch. It
+recognizes supported exact board links, deduplicates them, and preserves
+unrecognized provider URLs for manual research. It makes no network requests
+or writes and never supplies an authorized binding. Only separately reviewed
+bindings may enter the existing 50-binding plan. Use public exact role pages
 for permitted manual research until a provider's public contract, terms,
 pagination, ownership and egress are proven. No authenticated endpoints,
 hidden APIs, bypasses or automatic source promotions.
@@ -112,9 +123,10 @@ api_ats_feed_first is the replacement mode. The old direct
 scripts/one_pass_vacancies.py live CLI fails closed; its private history and
 ranking helpers remain importable. Older parser/receipt and explicit technical
 adapter fixtures remain for compatibility, not automatic primary acquisition.
-The existing live NovaCloud discovery worker remains pinned to the
-verified data-first release d1642dd835b24e96c69a782b2a33b97aad0726f1
-(PR #427). Its contract is connector-data-first-v1 with run_id, issued_at,
+The existing live NovaCloud discovery worker is pinned to the verified
+acquisition release e3f0a9c0a370a7439d540e6b613f55930dd296c1 (PR #432,
+deployed 2026-12-13). PR #427 is historical/rollback only; the candidate
+extensions in this branch are not deployed. Its contract is connector-data-first-v1 with run_id, issued_at,
 config and bindings, no sources field. Keep the existing five owner-gated
 MCP methods, snapshot hash, private socket, network pins and bounded
 next_offset pagination. Use separate fresh run IDs for offline planning
@@ -135,7 +147,7 @@ This is one existing workflow, not a second live worker or scoring system.
 PRs #428 and #430 change private assessment rules and their tests/docs
 only. PR #430 leaves the acquisition planner, source_batch, deploy
 manifest, policy, role matcher, official-page and ranking modules unchanged.
-The approved acquisition worker remains at the PR #427 pin above.
+The approved acquisition worker remains at the PR #432 live pin above.
 The private evidence-index function imported by current_discovery retains
 its behavior; the updated source-check, optional scoring and original-date
 proof rules are used in private assessment, not registered_scan.
