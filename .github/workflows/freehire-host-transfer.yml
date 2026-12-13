@@ -1,0 +1,82 @@
+name: Transfer Freehire package to NovaCloud staging
+on:
+  push:
+    branches: [qa/freehire-host-transfer-20261214]
+    paths: [.github/workflows/freehire-host-transfer.yml]
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: freehire-host-transfer-71711a2
+  cancel-in-progress: false
+jobs:
+  transfer:
+    runs-on: novacloud-ci
+    timeout-minutes: 10
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 71711a2aea75dc3e79a610aee3649c5c7141791c
+          persist-credentials: false
+      - name: Download verified build artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: freehire-linux-amd64-71711a2
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 49172674241
+          path: ${{ runner.temp }}/freehire-artifact
+      - name: Stage package in private NovaCloud runner home
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -un)" = novacloud-runner
+          test "$HOME" = /home/novacloud-runner
+          test "$(git rev-parse HEAD)" = 71711a2aea75dc3e79a610aee3649c5c7141791c
+          test "$(git rev-parse HEAD^{tree})" = dd112c5669e1c72c8e08683f2a261834b9412a7a
+          target="$HOME/.cache/webactueel-freehire-71711a2"
+          test ! -e "$target"
+          artifact="$RUNNER_TEMP/freehire-artifact"
+          test -f "$artifact/freehire-linux-amd64-71711a2.tar.gz"
+          (cd "$artifact" && sha256sum -c SHA256SUMS)
+          release="$RUNNER_TEMP/freehire-release"
+          mkdir -m 0700 "$release"
+          tar -xzf "$artifact/freehire-linux-amd64-71711a2.tar.gz" -C "$release"
+          test "$(cat "$release/SOURCE-COMMIT")" = 71711a2aea75dc3e79a610aee3649c5c7141791c
+          test "$(cat "$release/SOURCE-TREE")" = dd112c5669e1c72c8e08683f2a261834b9412a7a
+          (cd "$release" && sha256sum -c SHA256SUMS)
+          mkdir -p "$release/migrations" "$release/webactueel/controller"
+          cp -a migrations/. "$release/migrations/"
+          cp -a webactueel/controller/src "$release/webactueel/controller/"
+          cp -a webactueel/controller/tests "$release/webactueel/controller/"
+          cp -a webactueel/UPSTREAM.md "$release/webactueel/"
+          cp -a openapi/api.openapi.json "$release/"
+          cp -a LICENSE README.md "$release/"
+          cat > "$release/NOVACLOUD-STAGE-MANIFEST.txt" <<'EOF'
+          source_commit=71711a2aea75dc3e79a610aee3649c5c7141791c
+          source_tree=dd112c5669e1c72c8e08683f2a261834b9412a7a
+          github_artifact_id=16701310040
+          github_build_run=49172674241
+          target=NovaCloud private staging only
+          services=not started
+          production=unchanged
+          scheduled_scans=disabled
+          automatic_applications=disabled
+          EOF
+          mkdir -m 0700 -p "$target"
+          tar -czf "$target/freehire-novacloud-stage-71711a2.tar.gz" -C "$release" .
+          chmod 0600 "$target/freehire-novacloud-stage-71711a2.tar.gz"
+          (cd "$target" && sha256sum freehire-novacloud-stage-71711a2.tar.gz > SHA256SUMS)
+          chmod 0600 "$target/SHA256SUMS"
+          printf 'TARGET=%s\n' "$target"
+          stat -c 'FILE=%n BYTES=%s MODE=%a' "$target/freehire-novacloud-stage-71711a2.tar.gz"
+          cat "$target/SHA256SUMS"
+          rm -rf "$artifact" "$release"
+          echo NOVACLOUD_PRIVATE_TRANSFER_STAGED
+      - name: Verify retained transfer file
+        if: always()
+        run: |
+          set -euo pipefail
+          target="$HOME/.cache/webactueel-freehire-71711a2"
+          if test -f "$target/freehire-novacloud-stage-71711a2.tar.gz"; then (cd "$target" && sha256sum -c SHA256SUMS); fi
