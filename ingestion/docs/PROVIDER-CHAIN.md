@@ -101,8 +101,16 @@ For offline catalog triage, prepare_ats_catalog_hints(board_urls,
 blocked_route_prefixes=...) accepts up to 5,000 public URLs per batch. It
 recognizes supported exact board links, deduplicates them, and preserves
 unrecognized provider URLs for manual research. It makes no network requests
-or writes and never supplies an authorized binding. Only separately reviewed
-bindings may enter the existing 50-binding plan. Use public exact role pages
+or writes and never supplies an authorized binding. Exact Teamtailor /jobs
+listing URLs normalize to the recognized tenant root for research only; this
+is not employer verification. The same classifier supports a full local CSV:
+python -m vacature_ingestion.current_discovery catalog --input boards.csv
+--out PRIVATE-HINTS.json (100,000 rows / 16 MiB maximum, global deduplication,
+board_url column required, provider API URLs ignored). Source attribution:
+StoreSignal ATS job boards directory, CC BY 4.0,
+https://github.com/storesignalhq/ats-job-boards . Store the output in private
+research workspace only; no second source administration. Only separately
+reviewed bindings may enter the existing 50-binding plan. Use public exact role pages
 for permitted manual research until a provider's public contract, terms,
 pagination, ownership and egress are proven. No authenticated endpoints,
 hidden APIs, bypasses or automatic source promotions.
