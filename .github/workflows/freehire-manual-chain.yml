@@ -1,0 +1,29 @@
+name: Freehire manual chain
+on:
+  push:
+    branches: [qa/freehire-manual-chain-20261214]
+    paths: [.github/workflows/freehire-manual-chain.yml]
+permissions:
+  contents: read
+jobs:
+  isolated-chain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Real database and index to native HTTP to controller
+        env:
+          TESTCONTAINERS_RYUK_DISABLED: 'true'
+          MEILI_NO_ANALYTICS: 'true'
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 6ddcf58c5cf282e42728c929c279e356287d5701
+          go test -mod=readonly -tags=integration ./internal/api/handler -run '^TestWebactueelManualSearchChain$' -count=1 -v -timeout=5m
+      - name: Retained controller regression
+        run: PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=webactueel/controller/src python3 -B -m unittest discover -s webactueel/controller/tests
