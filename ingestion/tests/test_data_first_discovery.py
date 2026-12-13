@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from vacature_ingestion.current_discovery import (
-    data_first_plan, registered_scan, external_query_plan, prepare_external_hits,
+    data_first_plan, registered_scan, external_query_plan, prepare_external_hits, prepare_ats_catalog_hints,
 )
 from vacature_ingestion.source_batch import StopScan, main as batch_main, parse_page, task_url, job_key
 from vacature_ingestion.registry_filter import RegistrySourceError
@@ -78,6 +78,60 @@ class DataFirstTests(unittest.TestCase):
         self.assertEqual(len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]), 41)
         with self.assertRaises(ValueError):
             data_first_plan(config(), SPECS, today=TODAY, bindings=[binding("https://apply.workable.com/j")])
+
+    def test_gem_polymer_official_dynamic_routes(self):
+        p = data_first_plan(config(), SPECS, today=TODAY, bindings=[
+            binding("https://jobs.gem.com/fictional"),
+            binding("https://jobs.polymer.co/fictional"),
+        ])
+        self.assertEqual(len(p["tasks"]), 43)
+        tasks = {t["kind"]:t for t in p["tasks"]}
+        self.assertEqual(tasks["gem"]["base_url"], "https://api.gem.com/job_board/v0/fictional/job_posts/")
+        self.assertEqual(tasks["polymer"]["base_url"], "https://api.polymer.co/v1/hire/organizations/fictional/jobs")
+        state = {"page":1,"cursor":None,"page_keys":[]}
+        gem = {"id":"aBc123", "title":"WordPress Engineer",
+               "absolute_url":"https://jobs.gem.com/fictional/aBc123",
+               "content_plain":"Maintain WordPress plugins", "first_published_at":"2026-12-01"}
+        polymer = {"id":15394,"job_id":15394,"title":"Web Designer",
+                   "job_post_url":"https://jobs.polymer.co/fictional/15394",
+                   "remoteness_pretty":"Remote","remote_restriction_country_list":["NL"]}
+        for kind,payload in (("gem",[gem]),("polymer",{"items":[polymer],
+                "meta":{"is_first":True,"is_last":True,"page":1,"total":1}})):
+            with self.subTest(kind=kind):
+                task=tasks[kind]
+                obs=parse_page(task,task_url(task,state),json.dumps(payload).encode(),{"status":200},state)
+                self.assertTrue(obs["complete"])
+                self.assertEqual(len(obs["candidates"]),1)
+                self.assertEqual(obs["candidates"][0]["verification_status"],"discovery_only")
+        bad = dict(gem, absolute_url="https://jobs.gem.com/other/aBc123")
+        with self.assertRaises(ValueError):
+            parse_page(tasks["gem"],task_url(tasks["gem"],state),json.dumps([bad]).encode(),{"status":200},state)
+        partial={"items":[polymer],"meta":{"is_first":True,"is_last":False,"page":1,"total":2}}
+        obs=parse_page(tasks["polymer"],task_url(tasks["polymer"],state),json.dumps(partial).encode(),{"status":200},state)
+        self.assertFalse(obs["complete"])
+        self.assertIsNone(obs["next"])  # no undocumented public continuation
+
+    def test_catalog_hints_never_activate_or_guess(self):
+        out=prepare_ats_catalog_hints([
+            "https://jobs.gem.com/fictional",
+            "https://jobs.gem.com/fictional/",
+            "https://jobs.polymer.co/fictional",
+            "https://fictional.recruitee.com",
+            "https://fictional.wd5.myworkdayjobs.com/Careers",
+            "https://jobs.lever.co/blocked",
+            "https://jobs.gem.com/fictional?token=secret",
+            "https://127.0.0.1/jobs",
+            "https://upwork.com/jobs",
+        ],blocked_route_prefixes=["https://jobs.lever.co/blocked"])
+        self.assertEqual(out["counts"]["reviewable"],2)
+        self.assertEqual(out["counts"]["research_only"],2)
+        self.assertEqual(out["counts"]["duplicates"],1)
+        self.assertEqual(out["counts"]["invalid_or_denied"],4)
+        self.assertTrue(all(not h["automatic_fetch"] for h in out["ats_board_hints"]))
+        self.assertEqual(out["verified_count"],0)
+        self.assertEqual(out["register_writes"],0)
+        with self.assertRaises(ValueError):
+            data_first_plan(config(),SPECS,today=TODAY,bindings=out["ats_board_hints"][:1])
 
     def test_smartrecruiters_exact_page_and_duplicate_guard(self):
         p = data_first_plan(config(), SPECS, today=TODAY,
