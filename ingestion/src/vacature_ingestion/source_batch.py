@@ -313,6 +313,28 @@ def routes_for(rows, specs, policy):
             region = spec.get("options",{}).get("api_region")
             host = "api.eu.lever.co" if region == "eu" else "api.lever.co"
             add(ids,f"https://{host}/v0/postings/{account}","lever",{"mode":"json","limit":100},"tenant_listing")
+        elif adapter in {"smartrecruiters", "pinpoint", "teamtailor"} and spec.get("options", {}).get("reviewed_board_url"):
+            # Dynamic bindings are generated only by data_first_plan after the
+            # controller's independent employer/tenant check. No arbitrary endpoints.
+            opts = spec["options"]
+            if policy.get("data_only") is not True or spec.get("endpoint") or not str(opts.get("registry_source_id", "")).startswith("data-tenant-"):
+                continue
+            board = opts["reviewed_board_url"]
+            if adapter == "smartrecruiters":
+                if board not in {f"https://jobs.smartrecruiters.com/{account}", f"https://careers.smartrecruiters.com/{account}"}:
+                    continue
+                add(ids, f"https://api.smartrecruiters.com/v1/companies/{account}/postings",
+                    "smartrecruiters", {"limit": 100}, "tenant_listing")
+            else:
+                if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", account):
+                    continue
+                host = f"{account}.teamtailor.com" if adapter == "teamtailor" else f"{account}.pinpointhq.com"
+                if board != f"https://{host}":
+                    continue
+                if adapter == "teamtailor":
+                    add(ids, f"https://{host}/jobs.rss", "rss", scope="bounded_employer_feed")
+                else:
+                    add(ids, f"https://{host}/postings.json", "pinpoint", scope="tenant_language_listing")
         elif adapter == "workable":
             # Use only already reviewed, active Register-bound public tenants.
             endpoint = spec.get("endpoint")
@@ -345,8 +367,21 @@ def routes_for(rows, specs, policy):
             if language not in {"en","nl"} or spec.get("endpoint"):
                 continue
             # One enabled language does not prove all possible language variants.
-            add(ids, f"https://{account}.jobs.personio.com/xml", "personio",
-                {"language":language}, "tenant_language_listing")
+            tld = "com"
+            if spec.get("options", {}).get("reviewed_board_url"):
+                opts = spec["options"]
+                tld = opts.get("personio_tld")
+                if (policy.get("data_only") is not True or tld not in {"com", "de"}
+                        or opts["reviewed_board_url"] != f"https://{account}.jobs.personio.{tld}"
+                        or not str(opts.get("registry_source_id", "")).startswith("data-tenant-")):
+                    continue
+                # Both allowed listing languages; never claim all translations.
+                for lang in ("en", "nl"):
+                    add(ids, f"https://{account}.jobs.personio.{tld}/xml", "personio",
+                        {"language":lang}, "tenant_language_listing")
+            else:
+                add(ids, f"https://{account}.jobs.personio.{tld}/xml", "personio",
+                    {"language":language}, "tenant_language_listing")
         elif adapter in {"wordpressjobs","weworkremotely","teamtailor"}:
             # Exact static documented RSS endpoints already in the repository.
             endpoint = spec.get("endpoint")
@@ -662,6 +697,9 @@ def _listing_evidence(record, task, rid):
     for field in primary:
         if append(record.get(field), field):
             break
+    if task["kind"] == "pinpoint":
+        append(record.get("key_responsibilities"), "key_responsibilities")
+        append(record.get("skills_knowledge_expertise"), "skills_knowledge_expertise")
     if task["kind"] == "lever":
         extra = record.get("lists")
         if isinstance(extra, list):
@@ -735,7 +773,10 @@ def candidate(record,task):
     body = listing["text"]
     exact_aybi_design = (kind == AYBI_KIND and task.get("source_ids") == [AYBI_SOURCE]
                          and task.get("base_url") == AYBI_FEED and AYBI_DESIGN.search(title))
-    if not title or not (exact_aybi_design or MATCH.search(title+" "+body+" "+textval(record.get("tags"),1000))):
+    # SmartRecruiters public list rows may omit descriptions. Keep plausible
+    # technical titles for scope review, never infer a WordPress match.
+    incomplete_smartrecruiters = kind == "smartrecruiters" and not body and ROLE.search(title)
+    if not title or not (exact_aybi_design or incomplete_smartrecruiters or MATCH.search(title+" "+body+" "+textval(record.get("tags"),1000))):
         return None
     # A provider hint is never first-party publication or compensation proof.
     company=textval(record.get("companyName") or record.get("company_name") or record.get("company") or record.get("employer") or record.get("hiringOrganization") or ext.get("company"),180)
@@ -804,6 +845,8 @@ def parse_page(task,url,raw,meta,state):
     kind=task["kind"]
     records=[]
     remotejobs_ids=[]
+    smartrecruiters_ids=[]
+    smartrecruiters_total=None
     next_cursor=None
     complete=False
     listing=True
@@ -912,6 +955,12 @@ def parse_page(task,url,raw,meta,state):
                 if body_field and len(value)>cap:
                     row["_description_truncated"]=True
                 row[name]=value[:cap]
+            if (task.get("scope") == "bounded_employer_feed"
+                    and safe_url(task["base_url"]).hostname.endswith(".teamtailor.com")):
+                link = linkval(row.get("link"))
+                if (not link or safe_url(link).hostname != safe_url(task["base_url"]).hostname
+                        or not re.fullmatch(r"/jobs/[1-9][0-9]*(?:-[A-Za-z0-9_-]+)?/?", safe_url(link).path)):
+                    raise ValueError("teamtailor_tenant_role_identity")
             if task["base_url"] in {"https://wpmudev.com/careers/feed/",
                                     "https://authenticjobs.com/job-feed.xml"}:
                 employer_feed = task["base_url"] == "https://wpmudev.com/careers/feed/"
@@ -1014,7 +1063,7 @@ def parse_page(task,url,raw,meta,state):
         else:
             if not isinstance(data,dict):
                 raise ValueError("expected_object")
-            key={"workable":"jobs","greenhouse":"jobs","ashby":"jobs","himalayas":"jobs","jobicy":"jobs","remotive":"jobs","remoshift":"jobs","jsonfeed":"items","arbeitnow":"data","remotejobs":"data","remotelanders":"jobs"}.get(kind)
+            key={"smartrecruiters":"content","pinpoint":"data","workable":"jobs","greenhouse":"jobs","ashby":"jobs","himalayas":"jobs","jobicy":"jobs","remotive":"jobs","remoshift":"jobs","jsonfeed":"items","arbeitnow":"data","remotejobs":"data","remotelanders":"jobs"}.get(kind)
             if kind=="remoshift" and not isinstance(data.get("jobs"),list) and isinstance(data.get("data"),list):
                 key="data"
             records=data.get(key)
@@ -1101,6 +1150,75 @@ def parse_page(task,url,raw,meta,state):
                     if nxt!=expected:
                         raise ValueError("unexpected_arbeitnow_next")
                     next_cursor=state["page"]+1
+            elif kind=="smartrecruiters":
+                requested = task.get("params", {}).get("limit")
+                offset = state.get("cursor") or 0
+                total = data.get("totalFound")
+                prior = state.get("smartrecruiters_ids", [])
+                if (type(requested) is not int or not 1 <= requested <= 100
+                        or type(offset) is not int or offset < 0
+                        or type(data.get("offset")) is not int or data["offset"] != offset
+                        or type(data.get("limit")) is not int or data["limit"] != requested
+                        or type(total) is not int or total < 0
+                        or len(records) > requested or offset + len(records) > total
+                        or (offset + len(records) < total and not records)
+                        or state.get("smartrecruiters_total", total) != total
+                        or not isinstance(prior, list) or len(prior) != offset
+                        or any(not isinstance(x, str) for x in prior) or len(set(prior)) != len(prior)):
+                    raise ValueError("smartrecruiters_pagination_contract")
+                account = safe_url(task["base_url"]).path.split("/")[-2]
+                seen = set(prior)
+                normalized = []
+                for r in records:
+                    if not isinstance(r, dict):
+                        raise ValueError("smartrecruiters_record_shape")
+                    rid, company, ref = r.get("id"), r.get("company"), r.get("ref")
+                    if (not isinstance(rid, str) or not re.fullmatch(r"[1-9][0-9]{0,19}", rid)
+                            or rid in seen or not textval(r.get("name"))
+                            or not isinstance(company, dict)
+                            or str(company.get("identifier", "")).casefold() != account.casefold()
+                            or not isinstance(ref, str)):
+                        raise ValueError("smartrecruiters_tenant_or_role_identity")
+                    u = safe_url(ref)
+                    if (u.hostname != "api.smartrecruiters.com" or u.query
+                            or u.path.casefold() not in {
+                                f"/v1/companies/{account}/postings/{rid}".casefold(),
+                                f"/api-v1/companies/{account}/postings/{rid}".casefold()}):
+                        raise ValueError("smartrecruiters_detail_ref")
+                    seen.add(rid)
+                    smartrecruiters_ids.append(rid)
+                    # Exact public API detail reference only, not an invented apply URL.
+                    normalized.append({"id": rid, "title": r["name"], "url": ref,
+                        "company": company.get("name"), "location": r.get("location"),
+                        "published_at": r.get("releasedDate"), "employment_type": r.get("typeOfEmployment")})
+                records = normalized
+                smartrecruiters_total = total
+                complete = offset + len(records) == total
+                next_cursor = None if complete else offset + len(records)
+            elif kind=="pinpoint":
+                host = safe_url(task["base_url"]).hostname
+                seen = set()
+                normalized = []
+                for r in records:
+                    if not isinstance(r, dict) or not textval(r.get("title")):
+                        raise ValueError("pinpoint_record_shape")
+                    role = r.get("url")
+                    if not isinstance(role, str):
+                        raise ValueError("pinpoint_role_identity")
+                    u = safe_url(role)
+                    match = re.fullmatch(r"/(?:[a-z]{2}(?:-[A-Z]{2})?/)?postings/([a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})/?", u.path)
+                    if u.hostname != host or u.query or not match or match.group(1).casefold() in seen:
+                        raise ValueError("pinpoint_tenant_or_role_identity")
+                    posting_id = match.group(1).casefold()
+                    seen.add(posting_id)
+                    item = {**r, "id": posting_id}
+                    if r.get("compensation_visible") is not True:
+                        for field in ("compensation", "compensation_minimum", "compensation_maximum",
+                                      "compensation_currency", "compensation_frequency", "salary", "salaryRange"):
+                            item.pop(field, None)
+                    normalized.append(item)
+                records = normalized
+                complete = not any(data.get(k) for k in ("next", "next_page", "cursor", "pagination", "has_more"))
             elif kind=="workable":
                 rocket=task["base_url"]=="https://apply.workable.com/api/v1/widget/accounts/587418"
                 human=task["base_url"]=="https://apply.workable.com/api/v1/widget/accounts/humanmade"
@@ -1173,7 +1291,9 @@ def parse_page(task,url,raw,meta,state):
             "records":len(records),"listing":listing,"complete":complete,"next":next_cursor,
             "page_key":page_key,"candidates":found,
             "remotejobs_total": (data["pagination"]["total"] if kind=="remotejobs" else None),
-            "remotejobs_ids": remotejobs_ids}
+            "remotejobs_ids": remotejobs_ids,
+            **({"smartrecruiters_total": smartrecruiters_total,
+                "smartrecruiters_ids": smartrecruiters_ids} if kind == "smartrecruiters" else {})}
 
 
 def task_url(task,state):
@@ -1184,7 +1304,7 @@ def task_url(task,state):
         params["page"]=state["page"]
     elif kind=="jobicy" and cursor:
         params["cursor"]=cursor
-    elif kind=="remotejobs":
+    elif kind in {"remotejobs", "smartrecruiters"}:
         params["offset"]=cursor or 0
     elif kind=="lever":
         params["skip"]=cursor or 0
@@ -1363,6 +1483,9 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                         raise ValueError("pagination_total_mismatch")
                     s["remotejobs_total"]=current
                     s["remotejobs_ids"].extend(obs["remotejobs_ids"])
+                if task["kind"]=="smartrecruiters":
+                    s["smartrecruiters_total"]=obs["smartrecruiters_total"]
+                    s.setdefault("smartrecruiters_ids", []).extend(obs["smartrecruiters_ids"])
                 if obs["next"] is not None:
                     ck=digest(obs["next"])
                     if ck in s.setdefault("cursor_keys",[]):
@@ -1461,6 +1584,18 @@ def job_key(c):
             continue
         u=safe_url(candidate_url)
         path,host=u.path.rstrip("/"),u.hostname
+        if host == "api.smartrecruiters.com":
+            match = re.fullmatch(r"/(?:v1|api-v1)/companies/([A-Za-z0-9_-]+)/postings/([1-9][0-9]{0,19})", path)
+            if match:
+                return ("smartrecruiters", match.group(1).casefold(), match.group(2))
+        if host in {"jobs.smartrecruiters.com", "careers.smartrecruiters.com"}:
+            match = re.fullmatch(r"/([A-Za-z0-9_-]+)/([1-9][0-9]{0,19})(?:-[A-Za-z0-9_-]+)?", path)
+            if match:
+                return ("smartrecruiters", match.group(1).casefold(), match.group(2))
+        if host.endswith(".pinpointhq.com"):
+            match = re.fullmatch(r"/(?:[a-z]{2}(?:-[A-Z]{2})?/)?postings/([a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12})", path)
+            if match:
+                return ("pinpoint", host, match.group(1).casefold())
         for hosts,pattern,name in patterns:
             match=re.fullmatch(pattern,path) if host in hosts else None
             if match:
