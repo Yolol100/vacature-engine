@@ -1,0 +1,49 @@
+name: Freehire Unified acceptance
+on:
+  push:
+    branches: [qa/freehire-unified-20261214]
+    paths: [.github/workflows/freehire-unified-acceptance.yml]
+permissions:
+  contents: read
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: d0d7877434bc5934addb792ba85b2691da1301ae
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Native build
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = d0d7877434bc5934addb792ba85b2691da1301ae
+          test "$(git rev-parse HEAD^{tree})" = 8fc2bf2ecdb142d209722f41e5831eedb35e8b07
+          mkdir "$RUNNER_TEMP/bin"
+          CGO_ENABLED=0 go build -mod=readonly -trimpath -o "$RUNNER_TEMP/bin/" ./cmd/server ./cmd/migrate ./cmd/reindex ./cmd/ingest
+          for bin in server migrate reindex ingest; do test -x "$RUNNER_TEMP/bin/$bin"; stat -c '%n %s' "$RUNNER_TEMP/bin/$bin"; done
+          echo NATIVE_INTEGRATED_BUILD_PASS
+      - name: Native API contract and controller
+        run: |
+          set -euo pipefail
+          CGO_ENABLED=0 go test -mod=readonly ./internal/api/handler -run '^(TestSearchJobs_ExactAnswer|TestSearchJobs_PassesParamsAndShapesResponse|TestSearchJobs_UnavailableIs503|TestSearchJobs_DeepPaginationRejected|TestSearchJobs_PaginationAtWindowBoundaryAllowed|TestSearchJobs_BoundsBackendWorkAndReportsTimeout|TestHideOriginsKeepsTheLinksOnlyForDataRequests|TestDataPlanGateAdmitsThePaidAPIPlans)$' -count=1 -v
+          PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=webactueel/controller/src python3 -B -m unittest discover -s webactueel/controller/tests -p 'test_*.py'
+          echo NATIVE_HTTP_AND_CONTROLLER_TESTS_PASS
+      - name: Synthetic database and native search integration
+        env:
+          TESTCONTAINERS_RYUK_DISABLED: 'true'
+          MEILI_NO_ANALYTICS: 'true'
+        run: |
+          set -euo pipefail
+          go test -mod=readonly -tags=integration ./internal/api/handler -run '^TestListJobsReportsIgnoredParams$' -count=1 -v
+          go test -mod=readonly -tags=integration ./internal/search/search -run '^TestIntegration_EnsureIndexIndexAndSearch$' -count=1 -v
+          echo SYNTHETIC_DB_AND_SEARCH_PASS
+      - name: Clean temporary binaries and test containers
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/bin"
+          echo Runner is ephemeral. No deployment or live acquisition.
