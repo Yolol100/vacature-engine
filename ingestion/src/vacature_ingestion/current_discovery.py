@@ -22,7 +22,7 @@ from urllib.parse import urlsplit
 
 from vacature_engine.observations import is_role_specific_vacancy_url, normalize_canonical_url
 from .official_page import extract_ats_page_signals
-from .ats_resolver import resolve_ats_url
+from .ats_resolver import resolve_ats_url, valid_board_account
 from .provider_chain import _public_url
 from .normalize import LISTING_TEXT_BYTES
 from .requirement_match import compare_imported_requirements
@@ -247,7 +247,7 @@ def prepare_ats_catalog_hints(board_urls, *, blocked_route_prefixes=()):
                                   ".eu." in urlsplit(board).hostname)
                          and (url.rstrip("/") == board or (hint["provider"] == "teamtailor"
                               and url.rstrip("/") == board + "/jobs"))
-                         and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", hint["account"])
+                         and valid_board_account(hint["provider"], hint["account"])
                          and hint["account"].casefold() not in {
                              "j", "job", "jobs", "careers", "api", "login", "search", "apply"})
             if hint["provider"] == "recruitee":
@@ -380,7 +380,7 @@ def data_first_plan(config, specs, *, bindings=None, today=None):
         if (not resolved or resolved["provider"] not in _DYNAMIC_PROVIDERS
                 or board_url.rstrip("/") != resolved["careers_url"]
                 or board.query or board.fragment or owner.hostname == board.hostname
-                or resolve_ats_url(owner_url) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", resolved["account"])):
+                or resolve_ats_url(owner_url) or not valid_board_account(resolved["provider"], resolved["account"])):
             raise ValueError("Exact employer-owned public board required")
         provider, account = resolved["provider"], resolved["account"]
         if provider in {"workable", "smartrecruiters", "gem", "polymer"} and account.casefold() in {

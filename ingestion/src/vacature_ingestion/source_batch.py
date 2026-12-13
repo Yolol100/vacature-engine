@@ -31,6 +31,7 @@ from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree as ET
 
 from .registry_filter import required_registry_ids
+from .ats_resolver import valid_board_account
 from .normalize import listing_text, LISTING_TEXT_BYTES, LISTING_INPUT_CHARS
 from .career_state import official_no_hiring_statement
 from .career_listing import official_role_cards, exact_role_url, official_inline_card_records
@@ -303,8 +304,14 @@ def routes_for(rows, specs, policy):
         if not ids or not ids.issubset(active) or ids & RETIRED_SOURCE_IDS:
             continue
         adapter, account = spec.get("adapter"), spec.get("account")
-        if not isinstance(account,str) or not ACCOUNT.fullmatch(account):
+        if not isinstance(account, str):
             continue
+        if not ACCOUNT.fullmatch(account):
+            opts = spec.get("options", {})
+            if (policy.get("data_only") is not True
+                    or not valid_board_account(adapter, account)
+                    or not re.fullmatch(r"data-tenant-[a-f0-9]{24}", str(opts.get("registry_source_id", "")))):
+                continue
         if adapter == "greenhouse":
             add(ids, f"https://boards-api.greenhouse.io/v1/boards/{account}/jobs","greenhouse",{"content":"true"},"tenant_listing")
         elif adapter == "ashby":
@@ -1352,6 +1359,30 @@ def parse_page(task,url,raw,meta,state):
                     complete=False
     if len(records)>20000 or any(not isinstance(x,dict) for x in records):
         raise ValueError("invalid_record_shape")
+    if kind in {"ashby", "lever"}:
+        account = safe_url(task["base_url"]).path.rstrip("/").rsplit("/", 1)[-1]
+        if "." in account:
+            if not valid_board_account(kind, account):
+                raise ValueError("invalid_dotted_board_account")
+            board_host = "jobs.ashbyhq.com" if kind == "ashby" else (
+                "jobs.eu.lever.co" if safe_url(task["base_url"]).hostname == "api.eu.lever.co" else "jobs.lever.co")
+            role_field = "jobUrl" if kind == "ashby" else "hostedUrl"
+            apply_field = "applyUrl"
+            role_pattern = re.compile(r"/" + re.escape(account) +
+                r"/[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}/?")
+            for record in records:
+                if kind == "ashby" and record.get("isListed") is False:
+                    continue
+                role = safe_url(record.get(role_field))
+                if role.hostname != board_host or role.query or not role_pattern.fullmatch(role.path):
+                    raise ValueError("dotted_board_role_identity")
+                apply_url = record.get(apply_field)
+                if apply_url:
+                    apply = safe_url(apply_url)
+                    if (apply.hostname != board_host or apply.query
+                            or apply.path.rstrip("/") != role.path.rstrip("/") +
+                            ("/application" if kind == "ashby" else "/apply")):
+                        raise ValueError("dotted_board_apply_identity")
     page_ids=[digest([textval(r.get("guid") or r.get("id") or r.get("slug") or r.get("url") or r.get("absolute_url") or r.get("title"),1000),textval(r.get("title") or r.get("jobTitle") or r.get("text"),300)]) for r in records]
     page_key=digest(page_ids)
     if next_cursor is not None and next_cursor==state.get("cursor"):
@@ -1652,9 +1683,9 @@ def job_key(c):
     url=c["url"]
     patterns=[
         ({"boards.greenhouse.io","job-boards.greenhouse.io","boards.eu.greenhouse.io","job-boards.eu.greenhouse.io"},r"^/([A-Za-z0-9_-]+)/jobs/([0-9]+)(?:/apply)?$","greenhouse"),
-        ({"jobs.lever.co","jobs.eu.lever.co"},r"^/([A-Za-z0-9_-]+)/([a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})(?:/apply)?$","lever"),
+        ({"jobs.lever.co","jobs.eu.lever.co"},r"^/([A-Za-z0-9_.-]+)/([a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})(?:/apply)?$","lever"),
         ({"apply.workable.com"},r"^/(?:[A-Za-z0-9_-]+/)?j/([A-Za-z0-9_-]+)(?:/apply)?$","workable"),
-        ({"jobs.ashbyhq.com"},r"^/([A-Za-z0-9_-]+)/([a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})(?:/application)?$","ashby"),
+        ({"jobs.ashbyhq.com"},r"^/([A-Za-z0-9_.-]+)/([a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})(?:/application)?$","ashby"),
         ({"join.com"},r"^/companies/([A-Za-z0-9_-]+)/([0-9]+)-[A-Za-z0-9-]+$","join"),
     ]
     for candidate_url in (url,c.get("apply_url_hint")):
@@ -1677,6 +1708,8 @@ def job_key(c):
         for hosts,pattern,name in patterns:
             match=re.fullmatch(pattern,path) if host in hosts else None
             if match:
+                if name in {"ashby", "lever"} and "." in match.group(1) and not valid_board_account(name, match.group(1)):
+                    continue
                 region="eu" if ".eu." in host else "global"
                 return (name,region,*match.groups())
     return ("url_title",url,re.sub(r"\s+"," ",c["title"]).strip().casefold())

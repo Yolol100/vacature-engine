@@ -32,6 +32,16 @@ _SUBDOMAIN_HOSTS = {
 _TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 
 
+def valid_board_account(provider: str, account: str) -> bool:
+    """Bound exact path tenant names; dots are supported only for Ashby/Lever."""
+    if not isinstance(account, str) or not 1 <= len(account) <= 81:
+        return False
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", account):
+        return True
+    return provider in {"ashby", "lever"} and bool(re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9][A-Za-z0-9_-]*)+", account))
+
+
 def resolve_ats_url(url: str) -> dict[str, str] | None:
     """Return a provider hint. A matched hostname is NOT employer verification."""
     if not isinstance(url, str):

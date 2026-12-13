@@ -216,6 +216,53 @@ class DataFirstTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             data_first_plan(config(),SPECS,today=TODAY,bindings=[binding(hint["careers_url"])])
 
+    def test_reviewed_dotted_ashby_lever_boards(self):
+        boards = ["https://jobs.ashbyhq.com/fictional.example",
+                  "https://jobs.lever.co/fictional.example",
+                  "https://jobs.eu.lever.co/fictional.example"]
+        hints = prepare_ats_catalog_hints(boards)
+        self.assertEqual(hints["counts"]["reviewable"], 3)
+        self.assertEqual(hints["verified_count"], 0)
+        p = data_first_plan(config(), SPECS, today=TODAY, bindings=[binding(b) for b in boards])
+        self.assertEqual(len(p["tasks"]), 44)
+        uuid = "01234567-89ab-cdef-0123-456789abcdef"
+        state = {"page": 1, "cursor": None, "page_keys": []}
+        for b, endpoint, kind in zip(boards, [
+            "https://api.ashbyhq.com/posting-api/job-board/fictional.example",
+            "https://api.lever.co/v0/postings/fictional.example",
+            "https://api.eu.lever.co/v0/postings/fictional.example"], ["ashby", "lever", "lever"]):
+            task, = [t for t in p["tasks"] if t["base_url"] == endpoint]
+            self.assertEqual(task["kind"], kind)
+            role = b + "/" + uuid
+            apply = role + ("/application" if kind == "ashby" else "/apply")
+            self.assertEqual(job_key({"url": role, "title": "WordPress Engineer"}),
+                             job_key({"url": apply, "title": ""}))
+            if kind == "ashby":
+                record = {"title": "WordPress Engineer", "jobUrl": role, "applyUrl": apply,
+                          "isListed": True, "descriptionPlain": "Build WordPress websites"}
+                payload = {"jobs": [record]}
+                field = "jobUrl"
+            else:
+                record = {"id": uuid, "text": "WordPress Engineer", "hostedUrl": role,
+                          "applyUrl": apply, "descriptionPlain": "Build WordPress websites"}
+                payload = [record]
+                field = "hostedUrl"
+            url = task_url(task, state)
+            obs = parse_page(task, url, json.dumps(payload).encode(), {"status": 200}, state)
+            self.assertEqual(len(obs["candidates"]), 1)
+            self.assertEqual(obs["candidates"][0]["verification_status"], "discovery_only")
+            record[field] = role.replace("fictional.example", "other.example")
+            with self.assertRaises(ValueError):
+                parse_page(task, url, json.dumps(payload).encode(), {"status": 200}, state)
+        for board in ["https://jobs.ashbyhq.com/fictional..example",
+                      "https://jobs.lever.co/fictional.",
+                      "https://jobs.lever.co/fictional%2Eexample",
+                      "https://jobs.lever.co/fictional%2Fexample",
+                      "https://apply.workable.com/fictional.example",
+                      "https://job-boards.greenhouse.io/fictional.example"]:
+            with self.subTest(board=board), self.assertRaises(ValueError):
+                data_first_plan(config(), SPECS, today=TODAY, bindings=[binding(board)])
+
     def test_reviewed_recruitee_uses_public_xml_not_token_api(self):
         board = "https://fictional.recruitee.com"
         p = data_first_plan(config(), SPECS, today=TODAY, bindings=[binding(board)])

@@ -108,7 +108,17 @@ Breezy requires authorized API access
 (https://help.breezy.hr/en/articles/15948850-can-i-generate-a-breezy-api-access-token).
 Rippling's official REST API requires an authorized token
 (https://developer.rippling.com/documentation/rest-api/essentials/api-tokens).
-Undocumented public UI endpoints remain research-only, not automatic acquisition. Jobylon feeds require
+Undocumented public UI endpoints remain research-only, not automatic acquisition.
+Rippling's developer program prohibits scraping/reverse engineering outside
+approved methods (https://developer.rippling.com/documentation/rippling-platform/developer-program/guidelines).
+Breezy provides its own supported widget/API, not a documented third-party
+JSON collection contract (https://breezy.hr/attract). Do not treat a third-party
+scraper's availability as source permission.
+Ashby and Lever public posting APIs accept the exact reviewed path tenant name
+(https://developers.ashbyhq.com/docs/public-job-posting-api and
+https://github.com/lever/postings-api). Dotted account names are supported
+only for these two providers, with bounded segments, same-tenant role checks,
+and unchanged employer ownership and egress gates. Jobylon feeds require
 customer setup (https://developer.jobylon.com/feed-api); do not guess feed hashes.
 For offline catalog triage, prepare_ats_catalog_hints(board_urls,
 blocked_route_prefixes=...) accepts up to 5,000 public URLs per batch. It
