@@ -78,6 +78,64 @@ class HighIncomePolicyTests(unittest.TestCase):
         self.assertEqual(role["employer_country_code"], "CA")
         self.assertEqual(role["salary_floor_monthly_eur"], 3250)
 
+    def test_exact_official_structured_original_date_without_redundant_visible_quote(self):
+        # Existing fully eligible synthetic high-income role. The date is
+        # taken from its exact, already matched first-party JobPosting.
+        t, row, page, a = strict_fixture()
+        page["visible_text"] = page["visible_text"].replace("Originally posted on 2026-10-19.", "")
+        a["facts"]["original_publication"] = {
+            "value": "2026-10-19", "source": "official_jobposting_datePosted",
+            "visible_date_review": "consistent_or_not_displayed",
+        }
+        result = run(t, row, page, a)
+        self.assertEqual(len(result["final_recommendations"]), 1, result["review_candidates"])
+        self.assertEqual(result["final_recommendations"][0]["salary_floor_monthly_eur"], 3250)
+
+    def test_structured_date_proof_preserves_all_negative_gates(self):
+        cases = ("missing_review", "wrong_source", "fabricated_quote", "mismatch",
+                 "unknown_date", "malformed_date", "old_date", "future_date",
+                 "not_exact_role", "wrong_http_status", "not_jobposting",
+                 "visible_conflict", "ambiguous_visible_date", "unknown_salary",
+                 "wrong_geo", "mandatory_unknown", "changed_page")
+        for case in cases:
+            with self.subTest(case=case):
+                t, row, page, a = strict_fixture()
+                page["visible_text"] = page["visible_text"].replace(
+                    "Originally posted on 2026-10-19.", "")
+                fact = {"value": "2026-10-19", "source": "official_jobposting_datePosted",
+                        "visible_date_review": "consistent_or_not_displayed"}
+                a["facts"]["original_publication"] = fact
+                if case == "missing_review": fact.pop("visible_date_review")
+                if case == "wrong_source": fact["source"] = "feed_updated_at"
+                if case == "fabricated_quote": fact["quote"] = "Invented publication statement"
+                if case == "mismatch": fact["value"] = "2026-10-18"
+                if case == "unknown_date": page["structured"]["date_posted_valid"] = False
+                if case in ("malformed_date", "old_date", "future_date"):
+                    value = {"malformed_date": "2026-99-99", "old_date": "2026-09-01",
+                             "future_date": "2026-10-21"}[case]
+                    page["structured"]["date_posted"] = fact["value"] = value
+                if case == "not_exact_role": page["status"] = "no_unique_matching_first_party_jobposting"
+                if case == "wrong_http_status": page["job_http_status"] = 404
+                if case == "not_jobposting": page["structured"]["is_job_posting"] = False
+                if case == "visible_conflict":
+                    page["visible_text"] += " Originally posted on 2026-09-01."
+                if case == "ambiguous_visible_date":
+                    page["visible_text"] += " Posted on October 19, 2026."
+                if case == "unknown_salary":
+                    a["search_policy_evidence"].pop("salary_evidence")
+                if case == "wrong_geo":
+                    a["search_policy_evidence"]["hiring_market"] = "usa_only"
+                if case == "mandatory_unknown":
+                    a["requirements"][0].update(outcome="unknown", candidate_evidence=[])
+                if case == "changed_page":
+                    cfg = {r["key"]: r["value"] for r in t["Config"]}
+                    a.update(assessment_context(row, page, cfg, t["CandidateEvidence"]))
+                    page["visible_text"] += " Changed after review."
+                    result = evaluate(t, row, page, a)
+                else:
+                    result = run(t, row, page, a)
+                self.assertEqual(result["final_recommendations"], [], case)
+
     def test_geo_and_offshore_cannot_be_relaxed(self):
         for key, value in (
             ("employer_country_code", "PH"), ("employer_country_code", "VN"),
