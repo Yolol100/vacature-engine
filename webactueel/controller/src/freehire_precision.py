@@ -18,10 +18,21 @@ LEGACY_TERMS = ("WordPress", "WooCommerce", "Elementor", "Gutenberg", "ACF", "Ad
 TITLE_QUERY = 'title:WordPress OR title:WooCommerce OR title:Elementor OR title:Gutenberg OR title:"Advanced Custom Fields"'
 TITLE_ALIASES = 'title:"WP Developer" OR title:"WP Engineer" OR title:"WP Webmaster" OR title:"Woo Commerce" OR title:"Word Press"'
 MATERIAL_QUERY = '"WordPress plugin" OR "WordPress theme" OR "WordPress support" OR "WordPress hosting" OR "WordPress website"'
+# Freehire quotes are order-independent AND-of-tokens, not literal phrases.
+# import_pages enforces the exact phrase on visible title/description text.
 EXACT_ACF_QUERY = '"Advanced Custom Fields"'
 TARGETED_TERMS = (TITLE_QUERY, TITLE_ALIASES, EXACT_ACF_QUERY, MATERIAL_QUERY, *LEGACY_TERMS[:-1])
 ALLOWED_TERMS = tuple(dict.fromkeys((*LEGACY_TERMS, *TARGETED_TERMS)))
 TARGETED_MAX_RECORDS = 100
+
+_ACF_PHRASE = re.compile(r"\badvanced\s+custom\s+fields\b", re.I)
+
+
+def exact_acf_phrase_match(title, description):
+    """Require the contiguous ACF phrase in visible title or description text."""
+    title_text, _ = listing_text(title)
+    body_text, _ = listing_text(description)
+    return bool(_ACF_PHRASE.search(title_text) or _ACF_PHRASE.search(body_text))
 
 _DOMAIN = re.compile(r"\b(?:word\s?press|woo\s?commerce|elementor|gutenberg|advanced custom fields|wp[- ](?:developer|engineer|webmaster))\b", re.I)
 _TECH = re.compile(r"\b(?:developers?|engineers?|programmers?|ontwikkelaars?|entwickler|web\s*designers?|webmasters?|technical support|support|qa|testers?|maintenance|architects?|consultants?|specialists?)\b", re.I)

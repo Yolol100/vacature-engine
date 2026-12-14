@@ -16,6 +16,7 @@ from urllib.parse import urlencode, urlsplit
 from vacature_engine.current_search_policy import current_scope
 from vacature_ingestion.safe_url import _safe_candidate_url
 from freehire_precision import (LEGACY_TERMS, TARGETED_TERMS, ALLOWED_TERMS, TARGETED_MAX_RECORDS,
+                                EXACT_ACF_QUERY, exact_acf_phrase_match,
                                 strong_url_keys, role_url_keys, clusters, triage, review_queue)
 
 TERMS = LEGACY_TERMS
@@ -132,6 +133,7 @@ def import_pages(pages, config, *, excluded_history_urls=()):
     history_matches=0
     duplicate_matches=0
     invalid_records=0
+    exact_phrase_rejected=0
     receipts=[]
     for page in pages:
         if not isinstance(page,dict) or page.get("query") not in ALLOWED_TERMS:
@@ -156,6 +158,9 @@ def import_pages(pages, config, *, excluded_history_urls=()):
             except ValueError:
                 invalid_records+=1
                 continue
+            if page["query"] == EXACT_ACF_QUERY and not exact_acf_phrase_match(item["title"], item["description"]):
+                exact_phrase_rejected+=1
+                continue
             item["discovery_query"]=page["query"]
             observations.append(item)
     keysets=[set(item["identity_keys"]) | strong_url_keys(item["exact_role_url_hints"]) for item in observations]
@@ -178,7 +183,8 @@ def import_pages(pages, config, *, excluded_history_urls=()):
         items.append(item)
     return {"status":"discovery_only","coverage_claim":"partial","verified_count":0,
             "candidates":items,"page_receipts":receipts,"duplicate_observations":duplicate_matches,
-            "excluded_history_observations":history_matches,"invalid_records":invalid_records}
+            "excluded_history_observations":history_matches,"invalid_records":invalid_records,
+            "exact_phrase_rejected":exact_phrase_rejected}
 
 def combine_discovery(pages, config, *, registered_report_json, registered_report_sha256,
                       excluded_history_urls=()):

@@ -48,6 +48,22 @@ class PrecisionTests(unittest.TestCase):
             self.assertEqual(import_pages([page([JOB],query=q)],CONFIG)["verified_count"],0)
         with self.assertRaises(ValueError):
             import_pages([page([JOB],query="title:anything")],CONFIG)
+    def test_acf_quoted_query_is_locally_enforced_as_exact_phrase(self):
+        title_match=dict(JOB,public_slug="acf-title",url="https://example.org/jobs/acf-title",
+                         title="Advanced Custom Fields Developer",description="Build custom plugins.")
+        body_match=dict(JOB,public_slug="acf-body",url="https://example.org/jobs/acf-body",
+                        title="WordPress Engineer",description="<p>Maintain Advanced&nbsp;Custom Fields plugins.</p>")
+        non_adjacent=dict(JOB,public_slug="acf-non-adjacent",url="https://example.org/jobs/acf-non-adjacent",
+                          title="Advanced WordPress Custom Fields Engineer",description="Build websites.")
+        split_fields=dict(JOB,public_slug="acf-split",url="https://example.org/jobs/acf-split",
+                          title="Advanced",description="Custom Fields support.")
+        exact=import_pages([page([title_match,body_match,non_adjacent,split_fields],query=EXACT_ACF_QUERY)],CONFIG)
+        self.assertEqual({x["identity"] for x in exact["candidates"]},{"freehire:acf-title","freehire:acf-body"})
+        self.assertEqual(exact["exact_phrase_rejected"],2)
+        self.assertEqual(exact["verified_count"],0)
+        broad=import_pages([page([non_adjacent],query=TITLE_QUERY)],CONFIG)
+        self.assertEqual(len(broad["candidates"]),1)
+
     def test_html_section_normalization_avoids_optional_and_company_noise(self):
         for text in ("<h2>About us</h2><p>Build WordPress sites.</p><h2>Responsibilities</h2><p>Prepare financial statements.</p>",
                      "<h2>Nice to have</h2><p>Build WordPress plugins.</p>",
