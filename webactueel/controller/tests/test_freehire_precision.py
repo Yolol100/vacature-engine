@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from freehire_bridge import search_plan, import_pages, combine_discovery
 from freehire_precision import (TITLE_QUERY, TITLE_ALIASES, MATERIAL_QUERY, EXACT_ACF_QUERY,
-                                TARGETED_TERMS, role_url_keys, triage)
+                                TARGETED_TERMS, exact_acf_phrase_match, role_url_keys, triage)
 from test_freehire_bridge import CONFIG, JOB, page
 
 def report(rows):
@@ -64,6 +64,22 @@ class PrecisionTests(unittest.TestCase):
         broad=import_pages([page([non_adjacent],query=TITLE_QUERY)],CONFIG)
         self.assertEqual(len(broad["candidates"]),1)
 
+    def test_company_profile_mentions_do_not_trigger_wordpress_role_or_acf_match(self):
+        company_copy = (
+            "<p>WP Engine empowers companies and agencies of all sizes to build, power, manage, "
+            "and optimize their WordPress websites and applications with confidence.</p>"
+            "<p>Serving 1.5 million customers, the company provides specialized platforms for WordPress "
+            "and developer-centric tools like Local, Advanced Custom Fields, and more.</p>"
+            "<h3>What’s cool about this job:</h3>"
+            "<p>WP Engine is a growing tech company powering the WordPress and digital experience landscape "
+            "with innovative solutions. We’re seeking a Senior FP&A Analyst.</p>"
+            "<h3>Responsibilities</h3><p>Prepare monthly forecasts and financial models.</p>"
+        )
+        self.assertFalse(exact_acf_phrase_match("Senior FP&A Analyst", company_copy))
+        self.assertEqual(triage("Senior FP&A Analyst", company_copy)["review_rank"], 2)
+        real_role = "<h2>Responsibilities</h2><p>Build Advanced Custom Fields integrations for WordPress.</p>"
+        self.assertTrue(exact_acf_phrase_match("Web Developer", real_role))
+
     def test_html_section_normalization_avoids_optional_and_company_noise(self):
         for text in ("<h2>About us</h2><p>Build WordPress sites.</p><h2>Responsibilities</h2><p>Prepare financial statements.</p>",
                      "<h2>Nice to have</h2><p>Build WordPress plugins.</p>",
@@ -72,6 +88,21 @@ class PrecisionTests(unittest.TestCase):
             self.assertGreaterEqual(p["review_rank"],2)
             self.assertEqual(p["disposition"],"retain_for_local_review")
         self.assertEqual(triage("Web Developer","<h2>Responsibilities</h2><p>Maintain WordPress plugins.</p>")["review_rank"],1)
+    def test_generic_wordpress_specialist_title_needs_material_technical_work(self):
+        description = (
+            "<h2>Responsibilities</h2>"
+            "<p>Help build and maintain the company WordPress website.</p>"
+            "<p>Plan and publish social media content.</p>"
+        )
+        self.assertEqual(
+            triage("Digital and Social Media Specialist (WordPress)", description)["review_rank"],
+            1,
+        )
+        self.assertEqual(
+            triage("WordPress Specialist", "Coordinate stakeholder meetings.")["review_rank"],
+            2,
+        )
+
     def test_material_title_and_pay_signals_never_certify(self):
         p=triage("WP Engineer","<p>Salary: EUR 48,000 per year.</p>")
         self.assertEqual(p["review_rank"],0)

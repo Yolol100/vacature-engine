@@ -32,6 +32,17 @@ _WP_BOILERPLATE = re.compile(
     r"\b(?:customers? include|partners? include|clients? include|"
     r"people behind|makes and maintains|products are used by|ran wordpress|"
     r"acquisition by|installed on|our products include)\b", re.I)
+
+# If a listing has an explicit role section, employer-profile copy before that
+# section is not evidence of the job's duties.
+_ROLE_SECTION_START = re.compile(
+    r"^(?:what[’']s cool about this job|about (?:the )?(?:role|job)|the role|"
+    r"job description|position overview|role overview|key responsibilities|"
+    r"responsibilities|duties|required skills|requirements|qualifications|"
+    r"what (?:we|you) (?:need|bring|do|will do)|what you[’']ll do|"
+    r"what you will do|what you[’']ll be doing|your (?:tasks|responsibilities)|"
+    r"what we[’']re looking for|who you are|the opportunity|your impact|"
+    r"wat ga je doen|jouw taken|vereisten|functie-eisen|taken|verantwoordelijkheden)\b", re.I)
 _WP_MATERIAL = re.compile(
     r"\b(?:develop(?:ment|ing|ers?)?|build(?:ing)?|maintain(?:ing|ance)?|"
     r"customi[sz](?:e|ing|ation)|implement(?:ation|ing)?|design(?:ing)?|"
@@ -58,14 +69,28 @@ def _scope_clauses(description, *, imported=False):
     description = description[:40000]
     # Preserve headings/bullets but reconnect common soft-wrapped prose.
     description = re.sub(r"(?<=[\w)])\r?\n(?=[a-z])", " ", description)
-    optional_section = False
-    unrelated_section = False
-    # Work on bounded clauses and keep optional sections distinct. This is
-    # only a candidate hint; the specialist still checks exact official facts.
+    raw_clauses = []
     for clause in re.split(r"[\n;•●▪]+|(?<=[.!?])\s+|(?:^|\s)[-–]\s+", description):
         clause = " ".join(clause.split()).strip(" *#:")
+        if clause:
+            raw_clauses.append(clause)
+    has_role_heading = any(_ROLE_SECTION_START.match(clause) for clause in raw_clauses)
+    seen_role_section = not has_role_heading
+    optional_section = False
+    unrelated_section = False
+    # If the employer supplies explicit role headings, ignore the introductory
+    # company profile before the first one. It often mentions the product but
+    # says nothing about the advertised job.
+    for clause in raw_clauses:
+        if _ROLE_SECTION_START.match(clause):
+            seen_role_section = True
+            optional_section = False
+            unrelated_section = False
+            continue
+        if imported and has_role_heading and not seen_role_section:
+            continue
         if re.match(r"^(?:requirements?|qualifications?|responsibilities|duties|"
-                    r"required skills|what (?:we|you) (?:need|bring|do|will do)|what you[’\x27]ll do|"
+                    r"required skills|what (?:we|you) (?:need|bring|do|will do)|what you[’']ll do|"
                     r"your (?:tasks|responsibilities)|wat ga je doen|jouw taken|"
                     r"vereisten|functie-eisen|taken|verantwoordelijkheden)\b", clause, re.I):
             optional_section = False
@@ -82,6 +107,11 @@ def _scope_clauses(description, *, imported=False):
                 or _WP_BOILERPLATE.search(clause)):
             continue
         yield clause
+
+
+def imported_role_text(description):
+    """Return bounded role-section text, excluding an explicit company intro."""
+    return "\n".join(_scope_clauses(description, imported=True))
 
 
 # Imported descriptions are often summaries or board copies. Only positive

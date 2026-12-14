@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from vacature_engine.observations import is_role_specific_vacancy_url
 from vacature_ingestion.safe_url import _safe_candidate_url
 from vacature_ingestion.normalize import listing_text
-from vacature_ingestion.role_scope import imported_scope_review
+from vacature_ingestion.role_scope import imported_scope_review, imported_role_text
 from vacature_ingestion.ats_resolver import valid_board_account
 
 LEGACY_TERMS = ("WordPress", "WooCommerce", "Elementor", "Gutenberg", "ACF", "Advanced Custom Fields")
@@ -29,13 +29,14 @@ _ACF_PHRASE = re.compile(r"\badvanced\s+custom\s+fields\b", re.I)
 
 
 def exact_acf_phrase_match(title, description):
-    """Require the contiguous ACF phrase in visible title or description text."""
+    """Require the contiguous ACF phrase in the title or role-specific text."""
     title_text, _ = listing_text(title)
-    body_text, _ = listing_text(description)
+    visible_body, _ = listing_text(description)
+    body_text = imported_role_text(visible_body)
     return bool(_ACF_PHRASE.search(title_text) or _ACF_PHRASE.search(body_text))
 
 _DOMAIN = re.compile(r"\b(?:word\s?press|woo\s?commerce|elementor|gutenberg|advanced custom fields|wp[- ](?:developer|engineer|webmaster))\b", re.I)
-_TECH = re.compile(r"\b(?:developers?|engineers?|programmers?|ontwikkelaars?|entwickler|web\s*designers?|webmasters?|technical support|support|qa|testers?|maintenance|architects?|consultants?|specialists?)\b", re.I)
+_TECH = re.compile(r"\b(?:developers?|engineers?|programmers?|ontwikkelaars?|entwickler|web\s*designers?|webmasters?|technical support|support|qa|testers?|maintenance|architects?|consultants?)\b", re.I)
 _PAY = re.compile(r"(?:\b(?:base salary|salary|base pay|compensation|salaris|loon|hourly rate|day rate|tarief|vergoeding|gehalt)\b[^\n]{0,65}\d|(?:€|\$|£|\b(?:EUR|USD|GBP|CAD|AUD)\s*)\s*\d[\d,. ]*|\b\d[\d,. ]*\s*(?:EUR|USD|GBP|CAD|AUD|€|£))", re.I)
 _UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 _TENANT = r"[A-Za-z0-9_.-]{1,81}"
