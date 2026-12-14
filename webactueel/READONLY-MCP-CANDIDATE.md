@@ -42,3 +42,40 @@ https://freehire.me/docs/api. No paid endpoint, plan or restricted original-link
 API is used. The live route continues to require the existing source authorization
 and exact fixed plan/report compatibility; the new hosted source must not be
 added to the production egress allowlist by this candidate.
+
+## 2026-12-14 complementary source coverage
+
+The four suggested alternative boards (Himalayas, Jobicy, Arbeitnow, Remotive)
+are already registered Freehire adapters and exist in the retained acquisition
+code. A fresh offline plan from the released b4040243 runtime (synthetic policy,
+no network) still has 25 sources / 41 routes; Himalayas and Jobicy each have
+five routes, WordPress Jobs six, TrulyRemoteWork one. Arbeitnow and Remotive
+are not active. WordPress Jobs and TrulyRemoteWork have no corresponding
+native adapter identified in the pinned Freehire candidate. Do not discard
+their authorized existing direct feeds.
+
+Bounded public, manual WordPress probes (not a new scanner; December 14):
+Freehire 30/30 records with no exposed original URL; Himalayas 20 of 29
+reported (NL filter), including a recent Hivex title/company not found in
+that Freehire query, but already covered by the retained Himalayas route;
+Jobicy 4 records, listed eligibility Mexico/Philippines/UK; Arbeitnow 300
+first-page rows, one WordPress text hit explicitly non-remote; Remotive 12
+records, two WP text hits (one office assistant, one older Americas listing).
+No definitive eligible roles. Additional absent native providers:
+RemoteJobs.org NL known eligibility 0; possible eligibility first page
+20/26 with no recent materially suitable role established; Really Remote
+worldwide design 44/44 and engineering first 100/479, no WP text hits;
+Remoshift NL since Nov 30 returned 0; DevRemotely WP feed 11, none with a
+date within the 14-day window (two malformed 1970 dates). Do not activate
+these extra sources merely because they have free API endpoints. RemoWork
+RSS, Remote Landers and other untested feeds remain research-only.
+
+The offline combine action now retains the original hash-bound 2.1
+registered discovery report alongside the existing Freehire imports, preserving
+all original source receipts and provisional observations, including the
+WordPress Jobs and TrulyRemoteWork gaps. Shared exact URL hints are flagged
+without merging facts or dropping any direct source row. Guest navigation
+links cannot establish employer identity. A fresh authorized primary report,
+private history, independent official employer review, and existing specialist
+validation remain required. No second scanner, new egress grant, private
+history export, or release of the unified engine is implied by this addition.

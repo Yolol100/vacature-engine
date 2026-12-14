@@ -8,6 +8,8 @@ provider hint, owns verified status.
 """
 from __future__ import annotations
 import argparse
+import hashlib
+import hmac
 import json
 import sys
 from urllib.parse import urlencode, urlsplit
@@ -157,6 +159,71 @@ def import_pages(pages, config, *, excluded_history_urls=()):
             "candidates":items,"page_receipts":receipts,"duplicate_observations":duplicate_matches,
             "excluded_history_observations":history_matches,"invalid_records":invalid_records}
 
+def combine_discovery(pages, config, *, registered_report_json, registered_report_sha256,
+                      excluded_history_urls=()):
+    """Keep the existing authorized direct-source report alongside Freehire.
+
+    The private caller obtains the existing report with its trusted receipt.
+    Hash equality establishes exact bytes, not authorization or freshness.
+    No source requests, inferred employer aliases, report mutations, new
+    registry, or promotion of provider records to final review occur here.
+    """
+    if not isinstance(registered_report_json,str):
+        raise ValueError("registered report JSON required")
+    raw=registered_report_json.encode("utf-8")
+    if len(raw)>32*1024*1024 or not isinstance(registered_report_sha256,str) or len(registered_report_sha256)!=64 or not hmac.compare_digest(hashlib.sha256(raw).hexdigest(),registered_report_sha256):
+        raise ValueError("registered report hash mismatch")
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            if key in result:
+                raise ValueError("duplicate report key")
+            result[key]=value
+        return result
+    registered=json.loads(raw,object_pairs_hook=unique)
+    if (not isinstance(registered,dict) or registered.get("schema_version")!="2.1"
+            or type(registered.get("verified_count")) is not int or registered["verified_count"]!=0
+            or registered.get("shortlist")!=[] or registered.get("coverage_claim")!="partial"
+            or registered.get("review_complete") is not False
+            or type(registered.get("register_writes")) is not int or registered["register_writes"]!=0
+            or type(registered.get("external_submissions")) is not int or registered["external_submissions"]!=0
+            or not isinstance(registered.get("sources"),list)
+            or not isinstance(registered.get("active_source_ids"),list)
+            or not isinstance(registered.get("candidate_discovery"),list)):
+        raise ValueError("original unverified discovery report required")
+    active=registered["active_source_ids"]
+    if any(not isinstance(x,str) or not x for x in active) or len(set(active))!=len(active):
+        raise ValueError("invalid registered source identities")
+    rows=registered["sources"]
+    if (any(not isinstance(x,dict) or not isinstance(x.get("source_id"),str) for x in rows)
+            or len(rows)!=len(active) or {x["source_id"] for x in rows}!=set(active)):
+        raise ValueError("registered source receipts do not match")
+    direct_rows=registered["candidate_discovery"]
+    if any(not isinstance(x,dict) or not isinstance(x.get("source_ids"),list)
+           or not x["source_ids"] or any(not isinstance(s,str) or s not in active for s in x["source_ids"])
+           or not isinstance(x.get("title"),str) or not x["title"].strip()
+           or not _url(x.get("url")) for x in direct_rows):
+        raise ValueError("invalid registered observations")
+    freehire=import_pages(pages,config,excluded_history_urls=excluded_history_urls)
+    by_url={}
+    for i,row in enumerate(direct_rows):
+        for raw_url in (row.get("url"),row.get("apply_url_hint")):
+            url=_url(raw_url)
+            if url and not _freehire_navigation_url(url) and is_role_specific_vacancy_url(url):
+                by_url.setdefault(url,set()).add(i)
+    overlaps=[]
+    for item in freehire["candidates"]:
+        matches=sorted({i for u in item["exact_role_url_hints"] for i in by_url.get(u,())})
+        if matches:
+            overlaps.append({"freehire_identity":item["identity"],"registered_candidate_indices":matches,
+                             "status":"same_url_hint_not_verified_identity"})
+    return {**freehire,"registered_discovery":registered,
+            "registered_report_sha256":registered_report_sha256,
+            "registered_source_count":len(active),"registered_candidate_count":len(direct_rows),
+            "cross_source_url_hints":overlaps,
+            "combined_review_required":True,"independent_history_review_required":True,
+            "coverage_claim":"partial","verified_count":0,"final_score_authorized":False}
+
 def specialist_review(*args,**kwargs):
     """Exact existing private specialist contract; caller supplies approved evidence.
     This is intentionally not exposed as a CLI operation over discovery JSON.
@@ -166,10 +233,18 @@ def specialist_review(*args,**kwargs):
 
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action",choices=("plan","import"))
+    parser.add_argument("action",choices=("plan","import","combine"))
     args=parser.parse_args(argv)
     value=json.load(sys.stdin)
-    result=search_plan(value["config"],offset=value.get("offset",0),limit=value.get("limit",100)) if args.action=="plan" else import_pages(value["pages"],value["config"],excluded_history_urls=value.get("excluded_history_urls",[]))
+    if args.action=="plan":
+        result=search_plan(value["config"],offset=value.get("offset",0),limit=value.get("limit",100))
+    elif args.action=="combine":
+        result=combine_discovery(value["pages"],value["config"],
+            registered_report_json=value["registered_report_json"],
+            registered_report_sha256=value["registered_report_sha256"],
+            excluded_history_urls=value.get("excluded_history_urls",[]))
+    else:
+        result=import_pages(value["pages"],value["config"],excluded_history_urls=value.get("excluded_history_urls",[]))
     json.dump(result,sys.stdout,ensure_ascii=False)
     sys.stdout.write("\n")
 

@@ -1,7 +1,9 @@
 import copy
+import hashlib
+import json
 import unittest
 from unittest.mock import patch
-from freehire_bridge import search_plan, import_pages, TERMS, specialist_review
+from freehire_bridge import search_plan, import_pages, combine_discovery, TERMS, specialist_review
 from vacature_engine.current_search_policy import salary_monthly
 from datetime import date
 
@@ -118,6 +120,51 @@ class BridgeTests(unittest.TestCase):
         self.assertTrue(item["history_check_pending"])
         self.assertFalse(item["final_score_authorized"])
         self.assertEqual(import_pages([page([row])],CONFIG,excluded_history_urls=[JOB["url"]])["candidates"],[])
+    def test_combined_discovery_preserves_non_freehire_sources_and_receipts(self):
+        report={"schema_version":"2.1","verified_count":0,"shortlist":[],"coverage_claim":"partial",
+                "review_complete":False,"register_writes":0,"external_submissions":0,
+                "active_source_ids":["wordpress-jobs","trulyremotework"],
+                "sources":[{"source_id":"wordpress-jobs","status":"checked_content","pagination_complete":False},
+                           {"source_id":"trulyremotework","status":"blocked","reason":"provider_refusal"}],
+                "candidate_discovery":[{"source_ids":["wordpress-jobs"],"title":JOB["title"],"url":JOB["url"]}]}
+        raw=json.dumps(report);digest=hashlib.sha256(raw.encode()).hexdigest()
+        with patch("socket.socket",side_effect=AssertionError("network not allowed")):
+            r=combine_discovery([page([JOB])],CONFIG,registered_report_json=raw,registered_report_sha256=digest)
+        self.assertEqual(r["registered_discovery"],report)
+        self.assertEqual(r["registered_source_count"],2)
+        self.assertEqual(r["registered_candidate_count"],1)
+        self.assertEqual(len(r["candidates"]),1)
+        self.assertEqual(r["cross_source_url_hints"][0]["registered_candidate_indices"],[0])
+        self.assertEqual(r["coverage_claim"],"partial")
+        self.assertEqual(r["verified_count"],0)
+        self.assertFalse(r["final_score_authorized"])
+        self.assertTrue(r["independent_history_review_required"])
+        self.assertEqual(report["sources"][1]["status"],"blocked")
+    def test_combined_discovery_does_not_merge_guest_redirect_or_employer_title(self):
+        guest=dict(JOB,url="",apply_url="https://freehire.me/api/v1/go/wp-fixture-1")
+        report={"schema_version":"2.1","verified_count":0,"shortlist":[],"coverage_claim":"partial",
+                "review_complete":False,"register_writes":0,"external_submissions":0,
+                "active_source_ids":["wordpress-jobs"],"sources":[{"source_id":"wordpress-jobs"}],
+                "candidate_discovery":[{"source_ids":["wordpress-jobs"],"title":JOB["title"],"url":JOB["url"]}]}
+        raw=json.dumps(report)
+        r=combine_discovery([page([guest])],CONFIG,registered_report_json=raw,registered_report_sha256=hashlib.sha256(raw.encode()).hexdigest())
+        self.assertEqual(r["cross_source_url_hints"],[])
+        self.assertTrue(r["candidates"][0]["history_check_pending"])
+        self.assertEqual(r["registered_discovery"],report)
+    def test_combined_discovery_rejects_hash_or_report_contract_mismatch(self):
+        base={"schema_version":"2.1","verified_count":0,"shortlist":[],"coverage_claim":"partial",
+                "review_complete":False,"register_writes":0,"external_submissions":0,
+                "active_source_ids":["wordpress-jobs"],"sources":[{"source_id":"wordpress-jobs"}],
+                "candidate_discovery":[]}
+        raw=json.dumps(base)
+        with self.assertRaises(ValueError):
+            combine_discovery([page([])],CONFIG,registered_report_json=raw,registered_report_sha256="0"*64)
+        for change in ({"verified_count":True},{"shortlist":[{}]},{"review_complete":True},
+                       {"register_writes":1},{"external_submissions":1},{"coverage_claim":"complete"},
+                       {"sources":[]},{"candidate_discovery":[{"source_ids":["unknown"],"title":"X","url":JOB["url"]}]}):
+            raw=json.dumps(dict(base,**change))
+            with self.assertRaises(ValueError):
+                combine_discovery([page([])],CONFIG,registered_report_json=raw,registered_report_sha256=hashlib.sha256(raw.encode()).hexdigest())
     def test_no_network(self):
         with patch("socket.socket",side_effect=AssertionError("network not allowed")):
             self.assertEqual(import_pages([page([JOB])],CONFIG)["verified_count"],0)
