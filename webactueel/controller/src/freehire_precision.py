@@ -37,13 +37,15 @@ def role_url_keys(value):
     independently confirmed employer identities.
     """
     url = _safe_candidate_url(value)
-    if not url or not is_role_specific_vacancy_url(url):
+    if not url:
         return ()
     u = urlsplit(url)
     host = (u.hostname or "").rstrip(".").casefold()
     if host == "freehire.me" or host.endswith(".freehire.me"):
         return ()
-    keys = ["url:" + url]
+    # The generic URL guard intentionally rejects /apply without an ID
+    # query. A recognized ATS exact role ID in its path is also sufficient.
+    keys = ["url:" + url] if is_role_specific_vacancy_url(url) else []
     if u.query:
         return tuple(keys)
     path = u.path.rstrip("/")
@@ -66,6 +68,8 @@ def role_url_keys(value):
         m = re.fullmatch(r"/([A-Za-z0-9_-]{1,81})/([1-9][0-9]{0,19})(?:-[A-Za-z0-9_-]+)?", path)
         if m:
             keys.append("ats:smartrecruiters:" + m[1].casefold() + ":" + m[2])
+    if keys and "url:" + url not in keys:
+        keys.insert(0,"url:" + url)
     return tuple(keys)
 
 def strong_url_keys(urls):

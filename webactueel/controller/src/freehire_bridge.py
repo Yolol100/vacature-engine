@@ -14,7 +14,6 @@ import json
 import sys
 from urllib.parse import urlencode, urlsplit
 from vacature_engine.current_search_policy import current_scope
-from vacature_engine.observations import is_role_specific_vacancy_url
 from vacature_ingestion.safe_url import _safe_candidate_url
 from freehire_precision import (LEGACY_TERMS, TARGETED_TERMS, ALLOWED_TERMS, TARGETED_MAX_RECORDS,
                                 strong_url_keys, role_url_keys, clusters, triage, review_queue)
@@ -93,7 +92,7 @@ def _record(job):
     all_urls=list(dict.fromkeys(x for x in (_url(job.get(k)) for k in ("url","source_url","apply_url")) if x))
     navigation_urls=[u for u in all_urls if _freehire_navigation_url(u)]
     urls=[u for u in all_urls if not _freehire_navigation_url(u)]
-    role_urls=[u for u in urls if is_role_specific_vacancy_url(u)]
+    role_urls=[u for u in urls if role_url_keys(u)]
     desc=job.get("description") or job.get("blurb") or ""
     if not isinstance(desc,str):
         raise ValueError("invalid listing text")

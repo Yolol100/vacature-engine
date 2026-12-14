@@ -72,6 +72,9 @@ class PrecisionTests(unittest.TestCase):
         self.assertFalse(set(a)&set(role_url_keys("https://job-boards.eu.greenhouse.io/example/jobs/123")))
         self.assertFalse(set(a)&set(role_url_keys("https://job-boards.greenhouse.io/other/jobs/123")))
         self.assertFalse(role_url_keys("https://example.org/careers"))
+        self.assertFalse(role_url_keys("https://example.org/apply"))
+        apply_only=dict(JOB,url="",apply_url="https://job-boards.greenhouse.io/example/jobs/123/apply")
+        self.assertEqual(import_pages([page([apply_only])],CONFIG)["candidates"][0]["exact_role_url_hints"],[apply_only["apply_url"]])
         self.assertFalse(role_url_keys("https://freehire.me/api/v1/go/example"))
     def test_transitive_identity_preserves_observations(self):
         a=dict(JOB,public_slug="a",url="https://boards.greenhouse.io/example/jobs/123")
