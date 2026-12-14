@@ -16,9 +16,10 @@ from urllib.parse import urlencode, urlsplit
 from vacature_engine.current_search_policy import current_scope
 from vacature_engine.observations import is_role_specific_vacancy_url
 from vacature_ingestion.safe_url import _safe_candidate_url
-from vacature_ingestion.role_scope import imported_scope_review
+from freehire_precision import (LEGACY_TERMS, TARGETED_TERMS, ALLOWED_TERMS, TARGETED_MAX_RECORDS,
+                                strong_url_keys, role_url_keys, clusters, triage, review_queue)
 
-TERMS = ("WordPress", "WooCommerce", "Elementor", "Gutenberg", "ACF", "Advanced Custom Fields")
+TERMS = LEGACY_TERMS
 PATH = "/api/v1/jobs/search"
 MAX_WINDOW = 10000
 
@@ -35,18 +36,27 @@ def _config(config):
         raise ValueError("invalid salary floor")
     return days
 
-def search_plan(config, *, offset=0, limit=100):
+def search_plan(config, *, offset=0, limit=None, profile="legacy"):
     """Search hints only. No prefilter using ambiguous currency/period/salary."""
     days = _config(config)
+    if profile not in ("legacy","targeted"):
+        raise ValueError("unknown search profile")
+    if limit is None:
+        limit = 20 if profile=="targeted" else 100
+    if profile=="targeted" and (type(limit) is not int or type(offset) is not int
+            or not 1<=limit<=20 or not 0<=offset<=TARGETED_MAX_RECORDS-limit):
+        raise ValueError("targeted page budget exceeded")
     if type(offset) is not int or type(limit) is not int or not (1 <= limit <= 100 and 0 <= offset and offset + limit <= MAX_WINDOW):
         raise ValueError("invalid pagination window")
     queries=[]
-    for term in TERMS:
+    for term in (TARGETED_TERMS if profile=="targeted" else TERMS):
         params={"q":term,"countries":"NL","regions":"eu,global","work_mode":"remote",
                 "posted_within_days":days,"sort":"posted_at","order":"desc","limit":limit,"offset":offset}
         queries.append({"method":"GET","path":PATH,"params":params,
                         "relative_url":PATH+"?"+urlencode(params)})
-    return {"mode":"manual_discovery_only","queries":queries,"verified_count":0}
+    return {"mode":"manual_discovery_only","profile":profile,"queries":queries,
+            "per_query_record_cap":TARGETED_MAX_RECORDS if profile=="targeted" else MAX_WINDOW,
+            "coverage_claim":"partial","verified_count":0}
 
 def _url(value):
     return _safe_candidate_url(value)
@@ -90,7 +100,13 @@ def _record(job):
     salary_hint,salary_source=_provider_salary_hint(job)
     source=job.get("source")
     external=job.get("external_id")
-    identities=["freehire:"+slug]+(["provider:"+source+":"+external] if isinstance(source,str) and source and isinstance(external,str) and external else [])
+    # Bare provider IDs may be reused across tenants. Do not merge them
+    # unless the provider supplies a stable company namespace.
+    tenant=job.get("company_slug")
+    identities=["freehire:"+slug]
+    if all(isinstance(x,str) and x for x in (source,tenant,external)):
+        identities.append("provider:"+json.dumps([source,tenant,external],ensure_ascii=False,separators=(",",":")))
+    priority=triage(title,desc,salary_hint=salary_hint,exact_url=bool(strong_url_keys(role_urls)))
     return {"identity":identities[0],"identity_keys":identities,"title":title,"employer":job.get("company"),
             "provider_urls":urls,"provider_navigation_urls":navigation_urls,
             "exact_role_url_hints":role_urls,"canonical_url_hint":next(iter(role_urls),None),
@@ -100,7 +116,8 @@ def _record(job):
             "provider_work_mode":job.get("work_mode"),"provider_countries":job.get("countries"),
             "provider_regions":job.get("regions"),"provider_closed_at":job.get("closed_at"),
             "provider_reality":job.get("reality"),"provider_ghost":job.get("ghost"),
-            "description":desc,"scope_review":imported_scope_review(title,desc,"provided_text" if desc else "missing_text"),
+            "description":desc,"scope_review":priority["scope_review"],"review_priority":priority,
+            "provider_source":source,"provider_external_id":external,
             "original_publication_verified":False,"remote_verified":False,"salary_verified":False,
             "verification_status":"discovery_only","final_score_authorized":False}
 
@@ -111,15 +128,14 @@ def import_pages(pages, config, *, excluded_history_urls=()):
         raise ValueError("at least one returned search page required")
     if not isinstance(excluded_history_urls,(list,tuple,set)):
         raise ValueError("excluded history must be supplied privately by controller")
-    history={u for x in excluded_history_urls if (u:=_url(x))}
-    items=[]
-    identity_index={}
+    history=strong_url_keys(excluded_history_urls)
+    observations=[]
     history_matches=0
     duplicate_matches=0
     invalid_records=0
     receipts=[]
     for page in pages:
-        if not isinstance(page,dict) or page.get("query") not in TERMS:
+        if not isinstance(page,dict) or page.get("query") not in ALLOWED_TERMS:
             raise ValueError("page not bound to a planned query")
         response=page.get("response")
         if not isinstance(response,dict) or not isinstance(response.get("data"),list) or not isinstance(response.get("meta"),dict):
@@ -141,20 +157,26 @@ def import_pages(pages, config, *, excluded_history_urls=()):
             except ValueError:
                 invalid_records+=1
                 continue
-            if any(x in history for x in item["exact_role_url_hints"]):
-                history_matches+=1
-                continue
-            keys=item["identity_keys"]+["url:"+x for x in item["exact_role_url_hints"]]
-            # Do not merge separate role IDs only by employer/title.
-            found=next((identity_index[k] for k in keys if k in identity_index),None)
-            if found is not None:
-                duplicate_matches+=1
-                for k in keys:
-                    identity_index.setdefault(k,found)
-                continue
-            idx=len(items)
-            for k in keys: identity_index[k]=idx
-            items.append(item)
+            item["discovery_query"]=page["query"]
+            observations.append(item)
+    keysets=[set(item["identity_keys"]) | strong_url_keys(item["exact_role_url_hints"]) for item in observations]
+    items=[]
+    for group in clusters(keysets):
+        duplicate_matches+=len(group)-1
+        if any(keysets[i] & history for i in group):
+            history_matches+=len(group)
+            continue
+        # Prefer the richest relevant observation; never blend salary/date/
+        # geography facts from separate provider copies.
+        i=min(group,key=lambda i:(observations[i]["review_priority"]["review_rank"],
+                                 not observations[i]["review_priority"]["official_url_hint"],
+                                 not observations[i]["review_priority"]["salary_amount_hint"],i))
+        item=dict(observations[i])
+        item["identity_keys"]=sorted({k for n in group for k in observations[n]["identity_keys"]})
+        item["exact_role_url_hints"]=list(dict.fromkeys(u for n in group for u in observations[n]["exact_role_url_hints"]))
+        item["observation_count"]=len(group)
+        item["related_observations"]=[observations[n] for n in group if n!=i]
+        items.append(item)
     return {"status":"discovery_only","coverage_claim":"partial","verified_count":0,
             "candidates":items,"page_receipts":receipts,"duplicate_observations":duplicate_matches,
             "excluded_history_observations":history_matches,"invalid_records":invalid_records}
@@ -207,13 +229,11 @@ def combine_discovery(pages, config, *, registered_report_json, registered_repor
     freehire=import_pages(pages,config,excluded_history_urls=excluded_history_urls)
     by_url={}
     for i,row in enumerate(direct_rows):
-        for raw_url in (row.get("url"),row.get("apply_url_hint")):
-            url=_url(raw_url)
-            if url and not _freehire_navigation_url(url) and is_role_specific_vacancy_url(url):
-                by_url.setdefault(url,set()).add(i)
+        for key in strong_url_keys((row.get("url"),row.get("apply_url_hint"))):
+            by_url.setdefault(key,set()).add(i)
     overlaps=[]
     for item in freehire["candidates"]:
-        matches=sorted({i for u in item["exact_role_url_hints"] for i in by_url.get(u,())})
+        matches=sorted({i for key in strong_url_keys(item["exact_role_url_hints"]) for i in by_url.get(key,())})
         if matches:
             overlaps.append({"freehire_identity":item["identity"],"registered_candidate_indices":matches,
                              "status":"same_url_hint_not_verified_identity"})
@@ -221,6 +241,7 @@ def combine_discovery(pages, config, *, registered_report_json, registered_repor
             "registered_report_sha256":registered_report_sha256,
             "registered_source_count":len(active),"registered_candidate_count":len(direct_rows),
             "cross_source_url_hints":overlaps,
+            "review_queue":review_queue(freehire["candidates"],direct_rows,excluded_history_urls=excluded_history_urls),
             "combined_review_required":True,"independent_history_review_required":True,
             "coverage_claim":"partial","verified_count":0,"final_score_authorized":False}
 
@@ -237,7 +258,7 @@ def main(argv=None):
     args=parser.parse_args(argv)
     value=json.load(sys.stdin)
     if args.action=="plan":
-        result=search_plan(value["config"],offset=value.get("offset",0),limit=value.get("limit",100))
+        result=search_plan(value["config"],offset=value.get("offset",0),limit=value.get("limit"),profile=value.get("profile","legacy"))
     elif args.action=="combine":
         result=combine_discovery(value["pages"],value["config"],
             registered_report_json=value["registered_report_json"],
