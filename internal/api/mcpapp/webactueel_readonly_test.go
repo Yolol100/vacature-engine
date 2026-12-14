@@ -3,6 +3,7 @@ package mcpapp
 import (
 	"context"
 	"errors"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -54,10 +55,16 @@ func TestWebactueelExactReadOnlyCatalogue(t *testing.T) {
 		if tool.Annotations==nil || !tool.Annotations.ReadOnlyHint || tool.OutputSchema==nil { t.Fatalf("unsafe tool descriptor: %s",tool.Name) }
 		res, err := s.CallTool(ctx,&mcp.CallToolParams{Name:tool.Name,Arguments:args})
 		if err!=nil || res==nil || res.IsError { t.Fatalf("%s failed: %v",tool.Name,err) }
-		data, ok := res.StructuredContent.(map[string]any)
-		if !ok { t.Fatalf("missing structured result: %T",res.StructuredContent) }
-		if data["verification_status"]!="discovery_only" || data["final_score_authorized"]!=false || data["verified_count"]!=float64(0) {
-			t.Fatalf("incorrect verification gate: %v",data)
+		raw, err := json.Marshal(res.StructuredContent)
+		if err != nil { t.Fatal(err) }
+		var data struct {
+			VerificationStatus string `json:"verification_status"`
+			VerifiedCount *int `json:"verified_count"`
+			FinalScoreAuthorized *bool `json:"final_score_authorized"`
+		}
+		if err := json.Unmarshal(raw,&data); err != nil { t.Fatal(err) }
+		if data.VerificationStatus!="discovery_only" || data.FinalScoreAuthorized==nil || *data.FinalScoreAuthorized || data.VerifiedCount==nil || *data.VerifiedCount!=0 {
+			t.Fatalf("incorrect verification gate: %s",raw)
 		}
 	}
 	if calls!=1 { t.Fatalf("unexpected search calls: %d",calls) }
