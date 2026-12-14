@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from vacature_engine.current_search_policy import current_scope
 from vacature_engine.observations import is_role_specific_vacancy_url
 from vacature_ingestion.safe_url import _safe_candidate_url
@@ -49,6 +49,15 @@ def search_plan(config, *, offset=0, limit=100):
 def _url(value):
     return _safe_candidate_url(value)
 
+def _freehire_navigation_url(url):
+    """Hosted provider URLs are not employer/ATS identity or official evidence.
+
+    Freehire's guest API deliberately masks original links. Keep its navigation
+    URL for the user's own use; never resolve it to obtain restricted fields.
+    """
+    host = (urlsplit(url).hostname or "").rstrip(".").casefold()
+    return host == "freehire.me" or host.endswith(".freehire.me")
+
 def _provider_salary_hint(job):
     """Retain native detail or search-enrichment evidence, never a verified salary."""
     detail=job.get("salary")
@@ -69,7 +78,10 @@ def _record(job):
     title=job.get("title")
     if not isinstance(slug,str) or not slug.strip() or not isinstance(title,str) or not title.strip():
         raise ValueError("missing stable Freehire job identity")
-    urls=list(dict.fromkeys(x for x in (_url(job.get(k)) for k in ("url","source_url","apply_url")) if x))
+    all_urls=list(dict.fromkeys(x for x in (_url(job.get(k)) for k in ("url","source_url","apply_url")) if x))
+    navigation_urls=[u for u in all_urls if _freehire_navigation_url(u)]
+    urls=[u for u in all_urls if not _freehire_navigation_url(u)]
+    role_urls=[u for u in urls if is_role_specific_vacancy_url(u)]
     desc=job.get("description") or job.get("blurb") or ""
     if not isinstance(desc,str):
         raise ValueError("invalid listing text")
@@ -78,8 +90,10 @@ def _record(job):
     external=job.get("external_id")
     identities=["freehire:"+slug]+(["provider:"+source+":"+external] if isinstance(source,str) and source and isinstance(external,str) and external else [])
     return {"identity":identities[0],"identity_keys":identities,"title":title,"employer":job.get("company"),
-            "provider_urls":urls,"exact_role_url_hints":[u for u in urls if is_role_specific_vacancy_url(u)],
-            "canonical_url_hint":next((u for u in urls if is_role_specific_vacancy_url(u)),None),
+            "provider_urls":urls,"provider_navigation_urls":navigation_urls,
+            "exact_role_url_hints":role_urls,"canonical_url_hint":next(iter(role_urls),None),
+            "official_role_lookup_required":not bool(role_urls),
+            "history_check_pending":True,
             "provider_posted_at":job.get("posted_at"),"provider_salary":salary_hint,"provider_salary_source":salary_source,
             "provider_work_mode":job.get("work_mode"),"provider_countries":job.get("countries"),
             "provider_regions":job.get("regions"),"provider_closed_at":job.get("closed_at"),

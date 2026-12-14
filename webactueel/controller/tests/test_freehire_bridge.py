@@ -84,6 +84,40 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(r["candidates"][0]["provider_urls"],[])
         self.assertEqual(r["verified_count"],0)
         self.assertTrue(r["page_receipts"][0]["unproven_end"])
+    def test_guest_redirect_is_navigation_only_not_employer_identity(self):
+        redirect="https://freehire.me/api/v1/go/wp-fixture-1?src=web"
+        guest=dict(JOB,url="",apply_url=redirect)
+        r=import_pages([page([guest]),page([guest],query="WooCommerce")],CONFIG)
+        self.assertEqual(r["duplicate_observations"],1)
+        self.assertEqual(r["verified_count"],0)
+        item=r["candidates"][0]
+        self.assertEqual(item["provider_urls"],[])
+        self.assertEqual(item["provider_navigation_urls"],[redirect])
+        self.assertEqual(item["exact_role_url_hints"],[])
+        self.assertIsNone(item["canonical_url_hint"])
+        self.assertTrue(item["official_role_lookup_required"])
+        self.assertTrue(item["history_check_pending"])
+        self.assertFalse(item["final_score_authorized"])
+        # A guest redirect cannot replace an independent history comparison.
+        r=import_pages([page([guest])],CONFIG,excluded_history_urls=[JOB["url"],redirect])
+        self.assertEqual(r["excluded_history_observations"],0)
+        self.assertTrue(r["candidates"][0]["history_check_pending"])
+    def test_hosted_links_in_any_field_are_not_canonical(self):
+        for host in ("freehire.me","www.freehire.me","FREEHIRE.ME."):
+            hosted="https://"+host+"/jobs/wp-fixture-1"
+            item=import_pages([page([dict(JOB,url=hosted,source_url=hosted,apply_url=hosted)])],CONFIG)["candidates"][0]
+            self.assertIsNone(item["canonical_url_hint"])
+            self.assertTrue(item["official_role_lookup_required"])
+    def test_native_origin_preserved_but_review_still_required(self):
+        redirect="https://freehire.me/api/v1/go/wp-fixture-1?src=web"
+        row=dict(JOB,apply_url=redirect)
+        item=import_pages([page([row])],CONFIG)["candidates"][0]
+        self.assertEqual(item["canonical_url_hint"],JOB["url"])
+        self.assertEqual(item["provider_navigation_urls"],[redirect])
+        self.assertFalse(item["official_role_lookup_required"])
+        self.assertTrue(item["history_check_pending"])
+        self.assertFalse(item["final_score_authorized"])
+        self.assertEqual(import_pages([page([row])],CONFIG,excluded_history_urls=[JOB["url"]])["candidates"],[])
     def test_no_network(self):
         with patch("socket.socket",side_effect=AssertionError("network not allowed")):
             self.assertEqual(import_pages([page([JOB])],CONFIG)["verified_count"],0)

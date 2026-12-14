@@ -2,7 +2,7 @@ name: Freehire private read-only MCP candidate
 on:
   push:
     branches: [qa/freehire-readonly-mcp-20261214]
-    paths: [internal/api/mcpapp/webactueel_readonly.go, internal/api/mcpapp/webactueel_readonly_test.go, .github/workflows/freehire-readonly-mcp.yml]
+    paths: [internal/api/mcpapp/webactueel_readonly.go, internal/api/mcpapp/webactueel_readonly_test.go, 'webactueel/controller/**', .github/workflows/freehire-readonly-mcp.yml]
 permissions:
   contents: read
 concurrency:
@@ -22,3 +22,5 @@ jobs:
           cache: false
       - name: Test the exact unmounted MCP transport
         run: go test -mod=readonly ./internal/api/mcpapp -run '^TestWebactueel' -count=1 -v -timeout=3m
+      - name: Test the retained private controller including guest API shape
+        run: PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=webactueel/controller/src python3 -B -m unittest discover -s webactueel/controller/tests -v

@@ -25,3 +25,20 @@ transport, reject unauthenticated and unknown tools, verify the authoritative
 Register criteria and history against the existing controller, and verify
 rollback. Obtain explicit approval for production changes. Keep the old engine
 available until a complete end-to-end acceptance test succeeds.
+
+## Optional personal guest API input
+
+The hosted guest API can return native JobSearchPage JSON with an empty original
+URL and a Freehire navigation redirect. The controller now separates Freehire
+navigation links from external role URL hints. A guest-only observation requires
+independent official role lookup and private history comparison; no redirect is
+unwrapped to obtain restricted fields. Native original role URL hints and exact
+history exclusion remain unchanged. This is a manual import into the existing
+controller, not a new live scanner, network grant, credential, commercial
+licence, persistent hosted data store, or production release.
+
+The guest API is limited to personal/non-commercial use, per
+https://freehire.me/docs/api. No paid endpoint, plan or restricted original-link
+API is used. The live route continues to require the existing source authorization
+and exact fixed plan/report compatibility; the new hosted source must not be
+added to the production egress allowlist by this candidate.
