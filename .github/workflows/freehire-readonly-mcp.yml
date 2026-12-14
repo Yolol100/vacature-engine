@@ -1,0 +1,24 @@
+name: Freehire private read-only MCP candidate
+on:
+  push:
+    branches: [qa/freehire-readonly-mcp-20261214]
+    paths: [internal/api/mcpapp/webactueel_readonly.go, internal/api/mcpapp/webactueel_readonly_test.go, .github/workflows/freehire-readonly-mcp.yml]
+permissions:
+  contents: read
+concurrency:
+  group: freehire-readonly-mcp-20261214
+  cancel-in-progress: true
+jobs:
+  read-only-mcp:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test the exact unmounted MCP transport
+        run: go test -mod=readonly ./internal/api/mcpapp -run '^TestWebactueel' -count=1 -v -timeout=3m
