@@ -21,7 +21,7 @@ from .source_batch import (TERMS, MATCH, PublicReader, atomic_json, credential_q
 
 ORDER = ("exa", "chatgpt_web_browser", "google", "searxng", "direct_sources", "local_index")
 EXTERNAL = ORDER[:3]  # Historical evidence attribution; no retired provider execution.
-RETIRED_PROVIDERS = frozenset({"google", "searxng"})
+RETIRED_PROVIDERS = frozenset({"google"})
 STATUSES = {"completed", "blocked", "unavailable", "not_reached"}
 MAX_HITS = 2000
 
@@ -177,7 +177,7 @@ def searxng_search(queries, port, engines, *, excluded=(), timeout=8):
         raise ValueError("Explicit approved upstream engines required")
     # Never route a blocked Google provider through a metasearch wrapper.
     # Known independent web-index choices only; operator still confirms terms.
-    if any(e not in {"mojeek", "brave"} for e in engines):
+    if any(e not in {"mojeek", "brave", "bing"} for e in engines):
         raise ValueError("Only explicitly authorized independent search engines are supported")
     if any("!" in q for q in queries):
         raise ValueError("SearXNG engine-selection query syntax is not allowed")
@@ -407,6 +407,18 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
             start = pending["started_at"] if pending else now()
             if provider in RETIRED_PROVIDERS:
                 value = _result("not_reached", "retired_by_user")
+            elif searxng is not None and provider in {"exa", "chatgpt_web_browser"}:
+                # The free local search provider supersedes paid/browser discovery.
+                # This does not bypass caller exclusions or alter direct ATS reads.
+                value = _result("not_reached", "local_searxng_selected")
+            elif provider == "searxng" and provider not in excluded:
+                if not isinstance(searxng, dict) or set(searxng) != {"port", "engines"}:
+                    raise ValueError("Explicit local SearXNG port and approved engines required")
+                try:
+                    value = searxng_search(queries, searxng["port"], searxng["engines"])
+                except (ValueError, OSError, TypeError) as exc:
+                    value = _result("unavailable", "local_searxng_" + type(exc).__name__)
+                # Search hits are discovery hints, never verified employer evidence.
             elif provider in excluded:
                 value = _result("not_reached", "excluded_by_caller")
             elif provider in EXTERNAL:
