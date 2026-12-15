@@ -34,6 +34,7 @@ NL-remote, high-income, salary, language, ownership, fit and history gates
 remain mandatory. A provisional record never counts toward five verified roles.
 
 Operational goal: timely, relevant, fully verified new vacancies, not a 100% historical pagination score. Preserve all source and task evidence, but do not retry terminal bounded feeds without a published continuation or run another full scan merely to improve the completeness metric. Complete or bounded terminal tasks do not require an empty follow-up batch. Saved runnable cursors and explicitly authorized transient retry decisions remain intact. No provider outreach, additional credentials, or new background searches are required by this goal.
+For an explicitly new search, acquire a fresh run even on the same Amsterdam date. Reuse a matching same-day receipt only when continuing that same request. Use the exact existing policy, plan, report and engine checks; never replay a full run as recovery. Verify each remaining unique official role once, in parallel within the existing reader limits; only use targeted external discovery for an unmet verified target.
 
 ## Dynamic discovery and optional legacy research
 
@@ -158,8 +159,8 @@ ranking helpers remain importable. Older parser/receipt and explicit technical
 adapter fixtures remain for compatibility, not automatic primary acquisition.
 ### Current acquisition release (verified 2026-12-15/16 UTC)
 
-The active NovaCloud acquisition worker and protected `main` both report
-`67b34509f6f8516366a549405dd796cc0ceacf30` ([PR #445](https://github.com/Yolol100/vacature-engine/pull/445)).
+At the verified 2026-12-15/16 acquisition checkpoint, the NovaCloud worker
+and protected `main` both reported `67b34509f6f8516366a549405dd796cc0ceacf30` ([PR #445](https://github.com/Yolol100/vacature-engine/pull/445)).
 The retained production receipt proves 25/25 source IDs reached, 33/41
 complete tasks, 8 partial tasks without saved cursors, and 59 network pages.
 Source reach (100%) and proven task completion (80.49%) are separate metrics.
@@ -168,9 +169,11 @@ plan; this does not authorize any additional host, DNS pin, path or source
 access. A new live run requires the existing fresh owner-gated offline plan
 and egress preflight. Do not replay a full scan to inflate coverage.
 
-[PR #446](https://github.com/Yolol100/vacature-engine/pull/446) remains draft,
-with six successful CI jobs at its tested head, but no isolated live witness
-validation. Do not merge or deploy it merely because CI is green. Do not use
+[PR #446](https://github.com/Yolol100/vacature-engine/pull/446) is parked,
+with its tested branch and evidence retained, but no isolated live witness
+validation. Experimental Freehire PR #436 is also parked; the existing
+optional fallback remains. Do not merge or deploy these experiments merely
+because CI is green. Do not use
 GitHub Actions for live searches or a generic shell to bypass the fixed worker.
 For rollback, verify the previously authorized exact release and its retained
 recovery evidence before any production action; no new rollback is authorized
