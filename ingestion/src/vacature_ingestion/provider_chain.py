@@ -411,6 +411,8 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
                 # The free local search provider supersedes paid/browser discovery.
                 # This does not bypass caller exclusions or alter direct ATS reads.
                 value = _result("not_reached", "local_searxng_selected")
+            elif provider == "searxng" and searxng is None:
+                value = _result("not_reached", "local_searxng_not_configured")
             elif provider == "searxng" and provider not in excluded:
                 if not isinstance(searxng, dict) or set(searxng) != {"port", "engines"}:
                     raise ValueError("Explicit local SearXNG port and approved engines required")
