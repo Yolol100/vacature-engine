@@ -225,6 +225,75 @@ TEAMTAILOR_FEEDS = {
 }
 
 
+# Published pagination links only, scoped to exact already-approved feeds.
+# RFC 5005 and JSON Feed 1.1 define the link fields. Neither guarantees
+# exhaustive current vacancy coverage, so a missing next link stays partial.
+EXPLICIT_FEED_SOURCES = {
+    "https://wpmudev.com/careers/feed/": ("rss", "company-wpmu-dev"),
+    "https://authenticjobs.com/job-feed.xml": ("rss", "authentic-jobs"),
+    "https://trulyremotework.com/feed.json": ("jsonfeed", "trulyremotework"),
+    **{f"https://jobs.wordpress.net/job_category/{cat}/feed/": ("rss", "wordpress-jobs")
+       for cat in ("development", "design", "general", "performance", "plugin-development", "support")},
+    **{f"https://weworkremotely.com/categories/remote-{cat}-jobs.rss": ("rss", "we-work-remotely")
+       for cat in ("front-end-programming", "customer-support", "design", "programming")},
+}
+FEED_PAGE_KEYS = frozenset({"page", "paged", "offset", "per_page", "limit", "cursor", "start", "page_size"})
+
+
+class FeedContractError(ValueError):
+    """Only fixed internal reason codes, never arbitrary provider text."""
+
+
+def explicit_feed_task(task):
+    spec = EXPLICIT_FEED_SOURCES.get(task.get("base_url"))
+    return bool(spec and task.get("kind") == spec[0]
+                and task.get("source_ids") == [spec[1]]
+                and task.get("params") == {})
+
+
+def validated_feed_cursor(task, value):
+    # No redirects across scope, guessed paths, extra filters or credentials.
+    if not isinstance(value, str) or len(value) > 2048:
+        raise FeedContractError("feed_invalid_next_url")
+    base, target = safe_url(task["base_url"]), safe_url(value)
+    if (target.netloc != base.netloc or target.path != base.path
+            or not target.query or ";" in target.query):
+        raise FeedContractError("feed_next_url_outside_scope")
+    fields = parse_qsl(target.query, keep_blank_values=True, max_num_fields=8,
+                       errors="strict")
+    if (not fields or len({k for k, _ in fields}) != len(fields)
+            or any(k not in FEED_PAGE_KEYS or not v or len(v) > 1024
+                   for k, v in fields)):
+        raise FeedContractError("feed_invalid_next_query")
+    return value
+
+
+def feed_next(task, url, state, values, records):
+    if url != task_url(task, state):
+        raise FeedContractError("feed_current_url_mismatch")
+    if not values:
+        return None
+    if len(values) != 1 or not records:
+        raise FeedContractError("feed_ambiguous_or_empty_next_page")
+    value = validated_feed_cursor(task, values[0])
+    # Persisted page URLs and the existing cursor ledger jointly stop loops.
+    if value == url or value in [page.get("url") for page in state.get("pages", [])]:
+        raise StopScan("repeated_feed_cursor", "partial")
+    return value
+
+
+def rss_next_links(root):
+    atom = "{http://www.w3.org/2005/Atom}"
+    if root.tag == "rss" and len(root.findall("channel")) == 1:
+        head = root.find("channel")
+    elif root.tag == atom + "feed":
+        head = root
+    else:
+        return []
+    return [node.get("href") for node in head.findall(atom + "link")
+            if node.get("rel") == "next"]
+
+
 def teamtailor_paged(task):
     spec = TEAMTAILOR_FEEDS.get(task.get("base_url"))
     return bool(spec and task.get("kind") == "rss"
@@ -255,22 +324,28 @@ def teamtailor_page(task, url, root, records, state):
     offset = teamtailor_offset(task, state)
     if (url != task_url(task, state) or root.tag != "rss"
             or len(root.findall("channel")) != 1
-            or root.findtext("channel/title") != spec[1]
             or len(root.findall("channel/item")) != len(records)
             or len(records) > TEAMTAILOR_PAGE_SIZE):
-        raise ValueError("teamtailor_feed_shape_or_identity")
+        raise FeedContractError("teamtailor_feed_shape")
+    # The official employer careers site uses the exact label Servebolt.com.
+    # Keep the pinned feed and same-host role-ID validation; no fuzzy matching.
+    allowed_titles = {spec[1]}
+    if spec[0] == "company-servebolt":
+        allowed_titles.add("Servebolt.com")
+    if root.findtext("channel/title") not in allowed_titles:
+        raise FeedContractError("teamtailor_channel_identity")
     ids, roles = [], []
     for row in records:
         identity = row.get("guid")
         link = linkval(row.get("link"))
         if (not isinstance(identity, str) or not identity.strip()
                 or len(identity) > 200 or not textval(row.get("title")) or not link):
-            raise ValueError("teamtailor_missing_role_identity")
+            raise FeedContractError("teamtailor_missing_role_identity")
         u = safe_url(link)
         if (not re.fullmatch(r"/jobs/[1-9][0-9]*(?:-[^/]+)?/?", u.path)
                 or (spec[0] != "company-team-blue"
                     and u.hostname != safe_url(task["base_url"]).hostname)):
-            raise ValueError("teamtailor_invalid_role_link")
+            raise FeedContractError("teamtailor_invalid_role_link")
         ids.append(identity.strip())
         roles.append(u.hostname + u.path.rstrip("/"))
         if spec[0] == "company-servebolt":
@@ -1092,7 +1167,7 @@ def parse_page(task,url,raw,meta,state):
                      r"/job/[1-9][0-9]*/[a-z0-9-]+/?"))
                 link = linkval(row.get("link"))
                 if (task.get("source_ids") != [expected_source]
-                        or url != task["base_url"] or root.findtext("channel/title") != channel
+                        or url != task_url(task, state) or root.findtext("channel/title") != channel
                         or not link or safe_url(link).hostname != host
                         or safe_url(link).query or not re.fullmatch(pattern, safe_url(link).path)):
                     raise ValueError("exact_published_rss_identity")
@@ -1114,6 +1189,8 @@ def parse_page(task,url,raw,meta,state):
             records.append(row)
         if teamtailor_paged(task):
             teamtailor_ids, teamtailor_roles, next_cursor, complete = teamtailor_page(task, url, root, records, state)
+        elif explicit_feed_task(task):
+            next_cursor = feed_next(task, url, state, rss_next_links(root), records)
     elif kind=="fourdayweek":
         data=json.loads(raw)
         params=task.get("params",{})
@@ -1220,7 +1297,7 @@ def parse_page(task,url,raw,meta,state):
             if kind=="jsonfeed" and not str(data.get("version","")).startswith("https://jsonfeed.org/version/"):
                 raise ValueError("jsonfeed_version")
             if kind=="jsonfeed" and task["base_url"]=="https://trulyremotework.com/feed.json":
-                if task.get("source_ids")!=["trulyremotework"] or url!=task["base_url"]:
+                if task.get("source_ids")!=["trulyremotework"] or url!=task_url(task,state):
                     raise ValueError("trulyremotework_feed_binding")
                 for row in records:
                     link=linkval(row.get("url")) if isinstance(row,dict) else None
@@ -1228,6 +1305,8 @@ def parse_page(task,url,raw,meta,state):
                             or safe_url(link).query or not re.fullmatch(
                                 r"/jobs/[a-z0-9-]+/?",safe_url(link).path)):
                         raise ValueError("trulyremotework_role_identity")
+                if explicit_feed_task(task):
+                    next_cursor = feed_next(task, url, state, [data["next_url"]] if "next_url" in data else [], records)
             if kind=="himalayas":
                 complete=not records
                 next_cursor=None if complete else state["page"]+1
@@ -1526,6 +1605,8 @@ def task_url(task,state):
     cursor=state.get("cursor")
     if teamtailor_paged(task):
         params["offset"]=teamtailor_offset(task,state)
+    elif explicit_feed_task(task) and cursor is not None:
+        return validated_feed_cursor(task, cursor)
     elif kind in {"himalayas","remoshift","arbeitnow","fourdayweek"}:
         params["page"]=state["page"]
     elif kind=="jobicy" and cursor:
@@ -1770,6 +1851,8 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
             s["status"],s["reason"]="unavailable","timeout_or_reset"
         except (OSError,http.client.HTTPException):
             s["status"],s["reason"]="unavailable","transport_failure"
+        except FeedContractError as e:
+            s["status"],s["reason"]="unavailable",str(e)
         except (ValueError,ET.ParseError,RecursionError):
             s["status"],s["reason"]="unavailable","invalid_provider_payload_or_pagination"
         s["finished_at"]=now()
