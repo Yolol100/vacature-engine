@@ -15,6 +15,12 @@ Cv, motivatie en sollicitatievoorbereiding zijn geen standaard zoekstappen; volg
 
 ## Grenzen
 
+- `vacature-engine` does not generate CV or motivation prose; it does not infer candidate experience.
+- Before preparing a shortlist, always review prior vacancies/applications and
+   `Feedback` in the canonical Register. This is part of the single register batch in step 1.
+- No personal application history leaves Google Sheets.
+- GitHub Actions retains offline CI, not live or scheduled vacancy searches.
+
 Het Vacature Register blijft de bron van waarheid; alle bestaande tabbladen, historie, Feedback, CandidateEvidence, JobSnapshots en cv's blijven behouden. Bronnen is geen primaire zoekinput; alleen bij nul geverifieerde rollen kan het volgens de bestaande fallback als vrijblijvende onderzoekshulp dienen. Geen registerwrites tijdens normaal zoeken, behalve bij uitdrukkelijk toegestane Config-trigger of verzoek. Geen betaalde routes, Google/SerpApi/SearXNG, automatische bronpromotie, tweede scanner, nieuw scoremodel of verzonnen kandidaatbewijs. Privébewijs blijft buiten de acquisitieworker en GitHub.
 
 De primaire broncatalogus blijft de bestaande current_discovery planner met ingestion/source-specs.deploy.json; historische parsers en helpers blijven compatibel. NovaCloud voert acquisitie uit; ChatGPT coördineert en beoordeelt met de bestaande private review. GitHub Actions draait alleen de bestaande regressietests en statische beveiligingsanalyse (ingestion-tests.yml), geen live of geplande zoekopdrachten.
