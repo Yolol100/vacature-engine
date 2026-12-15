@@ -154,7 +154,29 @@ api_ats_feed_first is the replacement mode. The old direct
 scripts/one_pass_vacancies.py live CLI fails closed; its private history and
 ranking helpers remain importable. Older parser/receipt and explicit technical
 adapter fixtures remain for compatibility, not automatic primary acquisition.
-The existing live NovaCloud discovery worker is pinned to the verified
+### Current acquisition release (verified 2026-12-15/16 UTC)
+
+The active NovaCloud acquisition worker and protected `main` both report
+`67b34509f6f8516366a549405dd796cc0ceacf30` ([PR #445](https://github.com/Yolol100/vacature-engine/pull/445)).
+The retained production receipt proves 25/25 source IDs reached, 33/41
+complete tasks, 8 partial tasks without saved cursors, and 59 network pages.
+Source reach (100%) and proven task completion (80.49%) are separate metrics.
+The existing 18 approved egress hosts cover the 15 task hosts per the released
+plan; this does not authorize any additional host, DNS pin, path or source
+access. A new live run requires the existing fresh owner-gated offline plan
+and egress preflight. Do not replay a full scan to inflate coverage.
+
+[PR #446](https://github.com/Yolol100/vacature-engine/pull/446) remains draft,
+with six successful CI jobs at its tested head, but no isolated live witness
+validation. Do not merge or deploy it merely because CI is green. Do not use
+GitHub Actions for live searches or a generic shell to bypass the fixed worker.
+For rollback, verify the previously authorized exact release and its retained
+recovery evidence before any production action; no new rollback is authorized
+by this documentation. The specialist review pin remains separate.
+
+### Historical acquisition release (2026-12-13)
+
+The earlier NovaCloud discovery worker was pinned to the verified
 acquisition release b40402439172d0a8ec18f55fdad29a3416626dcb (PR #434,
 deployed 2026-12-13). Its tree is identical to tested candidate
 217df46752e0386b2e3a1ddf98ea2fb489b31728. PR #432 acquisition release
@@ -189,7 +211,7 @@ This is one existing workflow, not a second live worker or scoring system.
 PRs #428 and #430 change private assessment rules and their tests/docs
 only. PR #430 leaves the acquisition planner, source_batch, deploy
 manifest, policy, role matcher, official-page and ranking modules unchanged.
-The approved acquisition worker is at the PR #434 live pin above; the private review boundary remains separate.
+The current acquisition worker is at the PR #445 live pin above; the private review boundary remains separate.
 The private evidence-index function imported by current_discovery retains
 its behavior; the updated source-check, optional scoring and original-date
 proof rules are used in private assessment, not registered_scan.
