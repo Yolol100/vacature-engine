@@ -934,5 +934,32 @@
     "employer": "Kanopi Studios",
     "listing_language": "en",
     "max_jobs": 20000
+  },
+  {
+    "source_id": "ashby",
+    "source_type": "ats",
+    "adapter": "ashby",
+    "account": "onhires",
+    "employer": "OnHires",
+    "listing_language": "en",
+    "max_jobs": 20000
+  },
+  {
+    "source_id": "ashby",
+    "source_type": "ats",
+    "adapter": "ashby",
+    "account": "hirehangar",
+    "employer": "Hire Hangar",
+    "listing_language": "en",
+    "max_jobs": 20000
+  },
+  {
+    "source_id": "ashby",
+    "source_type": "ats",
+    "adapter": "ashby",
+    "account": "scale%20army%20careers",
+    "employer": "Scale Army Careers",
+    "listing_language": "en",
+    "max_jobs": 20000
   }
 ]
