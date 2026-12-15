@@ -304,24 +304,36 @@ class ChainTests(unittest.TestCase):
             self.assertEqual(len(set(reader.urls)),5)
             self.assertNotEqual(result["stages"][4]["reason"],"shared_dns_route_unavailable")
 
-    def test_retired_routes_cannot_be_reenabled_by_legacy_options(self):
+    def test_local_searxng_is_preferred_over_paid_and_browser_search(self):
+        with tempfile.TemporaryDirectory() as td, patch("vacature_ingestion.provider_chain.searxng_search") as search:
+            search.return_value={"status":"completed","reason":"bounded_search_only","queries":QUERIES,
+                                 "visited_urls":[],"result_urls":[URL],"hits":[hit()]}
+            state=advance(plan(),td,QUERIES,searxng={"port":18080,"engines":["bing"]},
+                          wait_external=False,reader=Reader(),direct_batches=1)
+            search.assert_called_once_with(QUERIES,18080,["bing"])
+            self.assertEqual(state["stages"][0]["reason"],"local_searxng_selected")
+            self.assertEqual(state["stages"][1]["reason"],"local_searxng_selected")
+            self.assertEqual(state["stages"][3]["status"],"completed")
+            self.assertTrue(any("searxng" in x["providers"] for x in state["candidate_discovery"]))
+
+    def test_unconfigured_searxng_never_contacts_local_server(self):
+        with tempfile.TemporaryDirectory() as td, patch("vacature_ingestion.provider_chain.searxng_search") as search:
+            state=advance(plan(),td,QUERIES,excluded=["exa","chatgpt_web_browser"],
+                          wait_external=False,reader=Reader(),direct_batches=1)
+            search.assert_not_called()
+            self.assertEqual(state["stages"][3]["reason"],"local_searxng_not_configured")
+
+    def test_google_remains_retired_when_searxng_is_enabled(self):
         with tempfile.TemporaryDirectory() as td, patch("vacature_ingestion.provider_chain._google") as google, patch("vacature_ingestion.provider_chain.searxng_search") as sx:
-            reader=Reader()
-            result=advance(plan(),td,QUERIES,excluded=["exa","chatgpt_web_browser","local_index"],
-                           allow_free_google=True,searxng={"port":8888,"engines":["mojeek"]},
-                           reader=reader,direct_batches=1)
+            sx.return_value={"status":"completed","reason":"bounded_search_only","queries":QUERIES,
+                             "visited_urls":[],"result_urls":[URL],"hits":[hit()]}
+            state=advance(plan(),td,QUERIES,excluded=["exa","chatgpt_web_browser","local_index"],
+                          allow_free_google=True,searxng={"port":18080,"engines":["bing"]},
+                          reader=Reader(),direct_batches=1)
             google.assert_not_called()
-            sx.assert_not_called()
-            self.assertTrue(reader.urls)
-            for stage in result["stages"][2:4]:
-                self.assertEqual(stage["status"],"not_reached")
-                self.assertEqual(stage["reason"],"retired_by_user")
-                self.assertFalse(stage.get("queries"))
-                self.assertNotIn("started_at",stage)
-            self.assertIsNone(result["pending"])
-            with self.assertRaises(ValueError):
-                advance(plan(),td,QUERIES,excluded=["exa","chatgpt_web_browser","local_index"],
-                        reader=reader,direct_batches=1,response=response("google"))
+            sx.assert_called_once()
+            self.assertEqual(state["stages"][2]["reason"],"retired_by_user")
+            self.assertEqual(state["stages"][3]["status"],"completed")
 
     def test_searxng_refuses_excluded_google_and_stops_on_http_429(self):
         for engines in (["google"],["startpage"]):
