@@ -22,6 +22,7 @@ import time
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from html import unescape
 from pathlib import Path
@@ -33,7 +34,7 @@ from xml.etree import ElementTree as ET
 from .registry_filter import required_registry_ids
 from .ats_resolver import valid_board_account
 from .normalize import listing_text, LISTING_TEXT_BYTES, LISTING_INPUT_CHARS
-from .career_state import official_no_hiring_statement
+from .career_state import StaticHeadingReader, fold, official_no_hiring_statement
 from .career_listing import official_role_cards, exact_role_url, official_inline_card_records
 from .source_recovery import (
     annotate_recovery, is_unproven_pagination_route, UNPROVEN_PAGINATION_REASON,
@@ -1294,11 +1295,150 @@ def empty_employer_feed(task, url, meta, state, records, *, clean_empty_xml=Fals
     return None
 
 
+# Personio exposes its employer career page and language-specific public XML
+# feed. A fresh exact-tenant page can corroborate an otherwise bounded empty
+# English feed. The same reader still enforces robots, egress and HTTP policy.
+# This is not a permanent employer exclusion or a claim about other languages.
+SYDE_FEED_BASE = "https://syde.jobs.personio.com/xml"
+SYDE_FEED = SYDE_FEED_BASE + "?language=en"
+SYDE_LISTING = "https://syde.jobs.personio.com/"
+SYDE_EMPTY = {"source_id": "company-syde", "scope": "public_english_employer_feed",
+              "evidence_kind": "empty_validated_personio_xml"}
+
+
+def syde_feed_task(task):
+    ids = task.get("source_ids") or []
+    return (task.get("kind") == "personio" and "company-syde" in ids
+            and set(ids) <= {"company-syde", "personio"}
+            and task.get("base_url") == SYDE_FEED_BASE
+            and task.get("scope") == "tenant_language_listing"
+            and task.get("params") == {"language": "en"})
+
+
+def syde_fresh_response(meta):
+    # Refuse stale/undated captures and malformed cache headers. No replay of
+    # historical no-hiring observations into a new run.
+    try:
+        date = parsedate_to_datetime(meta.get("date") or "")
+        if date.tzinfo is None:
+            return False
+        elapsed = (datetime.now(timezone.utc) - date).total_seconds()
+        age = meta.get("age")
+        if age is not None and not re.fullmatch(r"[0-9]{1,6}", str(age)):
+            return False
+        return -60 <= elapsed <= 600 and (age is None or int(age) <= 600)
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def syde_listing_cursor(task, state):
+    if not syde_feed_task(task) or state.get("cursor") != SYDE_LISTING:
+        return False
+    pages = state.get("pages", [])
+    if len(pages) != 1 or state.get("page") != 2:
+        raise FeedContractError("syde_listing_checkpoint_unverifiable")
+    page = pages[0]
+    if (page.get("url") != SYDE_FEED or page.get("status") != 200
+            or page.get("record_count") != 0 or page.get("empty_employer_feed") != SYDE_EMPTY
+            or not re.fullmatch(r"[0-9a-f]{64}", str(page.get("body_sha256")))):
+        raise FeedContractError("syde_listing_checkpoint_unverifiable")
+    return True
+
+
+class SydeBoardReader(StaticHeadingReader):
+    def __init__(self):
+        super().__init__()
+        self.langs = []
+        self.titles = []
+        self.title_parts = None
+        self.main_count = 0
+        self.main_depths = []
+        self.main_text = []
+        self.role_or_next = False
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "html":
+            self.langs.append((a.get("lang") or "").lower())
+        if tag == "title":
+            self.title_parts = []
+        if tag in {"a", "link", "form"}:
+            href = a.get("href") or a.get("action") or ""
+            try:
+                path = urlsplit(urljoin(SYDE_LISTING, href)).path
+            except ValueError:
+                self.role_or_next = True
+                path = ""
+            if (re.search(r"/(?:job|jobs)/[^/]+", path, re.I)
+                    or "next" in (a.get("rel") or "").lower().split()):
+                self.role_or_next = True
+        # Treat common CSS-hidden content as hidden, in addition to the base
+        # reader's hidden, aria-hidden, inline-style and script checks.
+        if set((a.get("class") or "").split()) & {"hidden", "d-none", "sr-only", "visually-hidden"}:
+            attrs = [*attrs, ("hidden", "")]
+        before = len(self.stack)
+        super().handle_starttag(tag, attrs)
+        if (len(self.stack) > before
+                and (tag == "main" or (a.get("role") or "").lower() == "main")):
+            self.main_count += 1
+            self.main_depths.append(len(self.stack))
+
+    def handle_data(self, text):
+        if self.title_parts is not None:
+            self.title_parts.append(text)
+        if self.main_depths and self.stack and not self.stack[-1][1]:
+            self.main_text.append(fold(text))
+        super().handle_data(text)
+
+    def handle_endtag(self, tag):
+        if tag == "title" and self.title_parts is not None:
+            self.titles.append(fold("".join(self.title_parts)))
+            self.title_parts = None
+        super().handle_endtag(tag)
+        self.main_depths = [n for n in self.main_depths if n <= len(self.stack)]
+
+
+def syde_listing_observation(task, url, raw, meta, state):
+    if not syde_listing_cursor(task, state) or url != SYDE_LISTING:
+        raise FeedContractError("syde_listing_url_mismatch")
+    page = state["pages"][0]
+    html = raw.decode("utf-8", "strict")
+    reader = SydeBoardReader()
+    reader.feed(html)
+    reader.close()
+    visible = " ".join(reader.text)
+    if re.search(r"verify (?:that )?you are human|checking your browser|attention required|access denied|just a moment",
+                 visible, re.I):
+        raise StopScan("challenge_or_access_denied")
+    fresh = (syde_fresh_response(meta)
+             and syde_fresh_response({"date": page.get("response_date"), "age": page.get("cache_age")}))
+    usable = (meta.get("status") == 200 and
+              str(meta.get("content_type", "")).partition(";")[0].strip().lower() == "text/html"
+              and fresh and len(reader.langs) == 1 and reader.langs[0] in {"en", "en-us", "en-gb"}
+              and reader.titles == ["jobs at syde gmbh"]
+              and reader.main_count == 1 and "open positions" in reader.headings
+              and "open positions" in reader.main_text
+              and reader.main_text.count("no open positions at the moment") == 1
+              and not reader.role_or_next
+              and not re.search(r"\bJobPosting\b", html, re.I)
+              and not re.search(r"\b[1-9]\d*\s+positions?\b", " ".join(reader.main_text), re.I))
+    body_sha = hashlib.sha256(raw).hexdigest()
+    return {"records": 0, "listing": usable, "complete": usable, "next": None,
+            "page_key": digest(["syde_listing_witness", url, body_sha]),
+            "candidates": [], "remotejobs_ids": [], "remotejobs_total": None,
+            "syde_listing_witness": {
+                "scope": "public_english_employer_feed", "language": "en",
+                "feed_body_sha256": page["body_sha256"], "fresh_responses": fresh,
+                "confirmed": usable, "employer_exclusion": False}}
+
+
 def parse_page(task,url,raw,meta,state):
     if wp_category_witness_cursor(task, state):
         return wp_category_witness(task, url, raw, meta, state)
     if wpmu_listing_cursor(task, state):
         return wpmu_listing_observation(task, url, raw, meta, state)
+    if syde_listing_cursor(task, state):
+        return syde_listing_observation(task, url, raw, meta, state)
     wp_expected=None
     wpmu_expected=None
     kind=task["kind"]
@@ -1860,6 +2000,8 @@ def parse_page(task,url,raw,meta,state):
         item["listing_evidence"].update(response_url=url,response_sha256=page_sha)
     empty_feed = empty_employer_feed(task,url,meta,state,records,clean_empty_xml=(
         kind=="personio" and not root.attrib and not (root.text or "").strip()))
+    if empty_feed == SYDE_EMPTY and syde_feed_task(task) and syde_fresh_response(meta):
+        next_cursor = SYDE_LISTING
     return {**({"official_no_hiring_statement":no_hiring} if no_hiring else {}),
             **({"empty_employer_feed":empty_feed} if empty_feed else {}),
             "records":len(records),"listing":listing,"complete":complete,"next":next_cursor,
@@ -1881,6 +2023,13 @@ def task_url(task,state):
         params["offset"]=teamtailor_offset(task,state)
     elif wp_category_witness_cursor(task, state) or wpmu_listing_cursor(task, state):
         return cursor
+    elif syde_listing_cursor(task, state):
+        page = state["pages"][0]
+        if not syde_fresh_response({"date": page.get("response_date"), "age": page.get("cache_age")}):
+            raise StopScan("syde_feed_witness_expired", "partial")
+        return cursor
+    elif syde_feed_task(task) and cursor is not None:
+        raise FeedContractError("syde_listing_checkpoint_unverifiable")
     elif explicit_feed_task(task) and cursor is not None:
         return validated_feed_cursor(task, cursor)
     elif kind in {"himalayas","remoshift","arbeitnow","fourdayweek"}:
@@ -2084,14 +2233,15 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                 if obs.get("empty_employer_feed"):
                     s["pages"][-1]["empty_employer_feed"]=obs["empty_employer_feed"]
                 for evidence_key in ("wordpress_category_expected", "wordpress_category_witness",
-                                     "wpmu_listing_expected", "wpmu_listing_witness"):
+                                     "wpmu_listing_expected", "wpmu_listing_witness", "syde_listing_witness"):
                     if evidence_key in obs:
                         s["pages"][-1][evidence_key]=obs[evidence_key]
                 s["candidates"].extend(obs["candidates"])
                 s["cursor"]=obs["next"]
                 if obs["complete"]:
                     s["status"]="complete_query"
-                    s["reason"]=("wordpress_category_total_and_roles_match" if obs.get("wordpress_category_witness") else
+                    s["reason"]=("syde_empty_english_feed_confirmed" if obs.get("syde_listing_witness") else
+                                 "wordpress_category_total_and_roles_match" if obs.get("wordpress_category_witness") else
                                  "official_no_active_hiring_statement_observed" if obs.get("official_no_hiring_statement") else
                                  "documented_end_of_query_or_tenant_listing")
                 elif not obs["listing"] and is_unproven_pagination_route(task):
@@ -2101,6 +2251,9 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                     s["page"]+=1
                     s["status"]="partial"
                     s["reason"]=UNPROVEN_PAGINATION_REASON
+                elif "syde_listing_witness" in obs:
+                    s["status"]="partial"
+                    s["reason"]="syde_english_listing_unconfirmed"
                 elif "wpmu_listing_witness" in obs:
                     s["status"]="partial"
                     witness=obs["wpmu_listing_witness"]
@@ -2134,7 +2287,8 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                              else "page_budget_reached_cursor_preserved")
         except StopScan as e:
             s["status"],s["reason"],s["http_status"]=e.status,e.reason,e.http_status
-            if wp_category_witness_cursor(task, s) or wpmu_listing_cursor(task, s):
+            if (wp_category_witness_cursor(task, s) or wpmu_listing_cursor(task, s)
+                    or syde_listing_cursor(task, s)):
                 # A denied/unavailable witness never erases the valid feed.
                 s["status"]="partial"
                 s["cursor"]=None
@@ -2150,8 +2304,9 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
             s["status"],s["reason"]="unavailable",str(e)
         except (ValueError,ET.ParseError,RecursionError):
             s["status"],s["reason"]="unavailable","invalid_provider_payload_or_pagination"
-        if (s["status"]=="unavailable" and wpmu_feed_task(task)
-                and s.get("cursor")==WPMU_LISTING and s.get("pages")):
+        if (s["status"]=="unavailable" and s.get("pages") and
+                ((wpmu_feed_task(task) and s.get("cursor")==WPMU_LISTING) or
+                 (syde_feed_task(task) and s.get("cursor")==SYDE_LISTING))):
             # Never erase the already retained feed or replay a failed witness.
             s["status"]="partial"
             s["cursor"]=None
@@ -2313,7 +2468,8 @@ def report(plan,state,*,target=7,web_queries=()):
             sources.append(item)
         if any(p["record_count"]>0 for p in pages):
             outcome="records_observed"
-        elif (len(tasks)==len(pages)==1
+        elif (len(tasks)==1 and (len(pages)==1 or (len(pages)==2 and
+                  row["source_id"]=="company-syde" and "syde_listing_witness" in pages[1]))
               and pages[0].get("empty_employer_feed",{}).get("source_id")==row["source_id"]
               and tasks[0]["status"] in {"complete_query","partial"}):
             outcome="empty_scoped_feed"
@@ -2342,6 +2498,13 @@ def report(plan,state,*,target=7,web_queries=()):
                         if "wpmu_listing_witness" in page]
         if wpmu_witnesses:
             sources[-1]["wpmu_listing_witnesses"]=wpmu_witnesses
+        if row["source_id"]=="company-syde":
+            witnesses=[{"url":page["url"],"body_sha256":page["body_sha256"],
+                        "checked_at":page["checked_at"],**page["syde_listing_witness"]}
+                       for task_state in tasks for page in task_state["pages"]
+                       if "syde_listing_witness" in page]
+            if witnesses:
+                sources[-1]["syde_listing_witnesses"]=witnesses
         sources[-1]["listing_outcome"]=outcome
     candidates={}
     for s in state["tasks"].values():
