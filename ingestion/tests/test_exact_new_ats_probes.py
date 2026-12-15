@@ -243,5 +243,44 @@ class NewATSProbeTests(unittest.TestCase):
         fetch.assert_called_once_with(JOBYLON)
 
 
+    @patch("vacature_ingestion.official_page._fetch_html")
+    def test_expired_first_party_role_skips_separate_application_fetch(self, fetch):
+        old = ROLE_HTML.replace('"datePosted":"2026-11-22"', '"datePosted":"2026-10-01"')
+        fetch.return_value = (200, old)
+        row = {
+            "source_type": "discovery", "source_id": "google-jobs",
+            "canonical_url": JOBYLON, "apply_url": JOBYLON_APPLY,
+            "employer": "Acme", "title": "WordPress Developer",
+        }
+        result = probe_discovery_official_ats_link(
+            row, active_ids={"google-jobs", "jobylon-ats"}, today=TODAY,
+            max_posting_age_days=14,
+        )
+        self.assertEqual(result["application_check_skipped"],
+                         "official_original_post_too_old")
+        self.assertEqual(result["original_publication_date"], "2026-10-01")
+        self.assertTrue(result["first_party_role_match"])
+        self.assertEqual(result["job_http_status"], 200)
+        self.assertIsNone(result["official_apply_url"])
+        fetch.assert_called_once_with(JOBYLON)
+
+    @patch("vacature_ingestion.official_page._fetch_html")
+    def test_current_first_party_role_keeps_exact_application_check(self, fetch):
+        fetch.side_effect = [(200, ROLE_HTML), (200, FORM)]
+        row = {
+            "source_type": "discovery", "source_id": "google-jobs",
+            "canonical_url": JOBYLON, "apply_url": JOBYLON_APPLY,
+            "employer": "Acme", "title": "WordPress Developer",
+        }
+        result = probe_discovery_official_ats_link(
+            row, active_ids={"google-jobs", "jobylon-ats"}, today=TODAY,
+            max_posting_age_days=14,
+        )
+        self.assertIsNone(result["application_check_skipped"])
+        self.assertTrue(result["application_form_detected"])
+        self.assertEqual(result["official_apply_url"], JOBYLON_APPLY)
+        self.assertEqual(fetch.call_count, 2)
+
+
 if __name__ == "__main__":
     unittest.main()

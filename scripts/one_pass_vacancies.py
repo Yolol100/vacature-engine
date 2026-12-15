@@ -1070,6 +1070,7 @@ def evaluate_observations(observations: list[dict[str, Any]],
                     probe_cache[url] = probe_discovery_official_ats_link(
                         discovery_originals.get(url, {}),
                         active_ids=active_ids, today=today,
+                        max_posting_age_days=policy.max_posting_age_days,
                     )
             probe = probe_cache[url]
             candidate["automatic_official_probe"] = probe
