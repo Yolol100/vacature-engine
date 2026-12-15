@@ -32,7 +32,7 @@ from .registry_filter import required_registry_ids
 from vacature_engine.current_search_policy import current_scope
 from .source_batch import (
     PublicReader, StopScan, atomic_json, digest, job_key, now, report as build_report,
-    routes_for, run_batch, textval, safe_url, RETIRED_SOURCE_IDS, is_marketplace,
+    routes_for, run_batch, task_ready, textval, safe_url, RETIRED_SOURCE_IDS, is_marketplace,
 )
 
 # Discovery queries, not eligibility conditions. Vary language and geography
@@ -712,20 +712,14 @@ def registered_scan(plan, directory, *, target=5, batches=20, batch_size=32,
         atomic_json(directory / "coverage_report.json", result)
         if on_batch is not None:
             on_batch(copy.deepcopy(result["candidate_discovery"]))
-        # A current data-first receipt already states which tasks can continue.
-        # Do not run a final empty batch, rebuild its report or re-notify the
-        # review callback when all tasks are terminal without a runnable cursor.
-        # Keep the legacy progress guard and any explicit transient retry.
-        if plan.get("source_strategy") == "api_ats_feed_first":
-            terminal_actions = {"complete", "unproven_listing_end_no_cursor",
-                                "provider_cap_no_replay", "access_denied_no_replay",
-                                "network_policy_review_required"}
-            if not retry_transient:
-                terminal_actions.add("bounded_transient_retry_requires_decision")
-            actions = result["task_continuation"]["items"]
-            if (len(actions) == len(plan["tasks"])
-                    and all(item["action"] in terminal_actions for item in actions)):
-                break
+        # Use the same readiness predicate as the batch runner, including
+        # terminal parse failures, page-only results and exhausted retries.
+        # Reporting labels are evidence, not a second scheduling policy.
+        if (plan.get("source_strategy") == "api_ats_feed_first"
+                and not any(task_ready(item, resume_partial=True,
+                                       retry_transient=retry_transient)
+                            for item in state["tasks"].values())):
+            break
         checkpoint_digest = digest(state["tasks"])
         if checkpoint_digest == prior_digest:
             break

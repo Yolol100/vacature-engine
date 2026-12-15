@@ -46,6 +46,11 @@ CASES = [
     ("Web Engineer", "About us:\nWe build apps.\nWhat you'll do:\nMaintain WordPress websites.", "detail_candidate"),
     ("Web Engineer", "About us:\nWe build WordPress websites.\nWhat you will do:\nMaintain Java services.", "held_scope_review"),
     ("Webontwikkelaar", "Over ons:\nWij maken apps.\nWat ga je doen:\nOnderhouden WordPress websites.", "detail_candidate"),
+    ("Webbouwer", "Jouw verantwoordelijkheden:\nBouw WooCommerce webshops.", "detail_candidate"),
+    ("Webontwikkelaar", "Functieomschrijving:\nOntwerp Elementor webpagina's.", "detail_candidate"),
+    ("CMS Editor", "Beheren WordPress webinhoud.", "detail_candidate"),
+    ("Webbouwer", "Bouw geen WooCommerce webshops.", "held_scope_review"),
+    ("Webbouwer", "Werk met Drupal of WordPress.", "held_scope_review"),
 ]
 
 class PreDetailScopeTests(unittest.TestCase):
@@ -56,6 +61,24 @@ class PreDetailScopeTests(unittest.TestCase):
                 self.assertEqual(out["disposition"],expected)
                 self.assertEqual(out["automatic_detail_candidate"],expected=="detail_candidate")
                 self.assertFalse(out["final_scope_verified"])
+
+    def test_dutch_and_content_role_titles_survive_acquisition_and_triage(self):
+        records = [
+            row(1, "Webontwikkelaar", "Bouw WooCommerce webshops."),
+            row(2, "Webbouwer", "Ontwerp Elementor webpagina's."),
+            row(3, "Webredacteur", "Beheren WordPress webinhoud."),
+            row(4, "CMS Editor", "Maintain WordPress websites."),
+            row(5, "Webontwikkelaar", "Build Drupal sites."),
+            row(6, "Webbouwer", "Bouw geen WooCommerce webshops."),
+        ]
+        report = imported_report(records)
+        self.assertEqual(len(report["candidate_discovery"]), 5)
+        result = prepare(report)
+        self.assertEqual({c["title"] for c in result["queue"]},
+                         {"Webontwikkelaar", "Webbouwer", "Webredacteur", "CMS Editor"})
+        self.assertEqual(result["counts"]["scope_deferred"], 1)
+        self.assertEqual(result["verified_count"], 0)
+        self.assertTrue(all(c["verification_status"] == "discovery_only" for c in result["queue"]))
 
     def test_held_entries_preserved_and_not_matched(self):
         records=[row(1,"WordPress Developer","Requirements:\nPHP experience required."),

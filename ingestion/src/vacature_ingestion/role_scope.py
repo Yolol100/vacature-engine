@@ -67,7 +67,8 @@ def _scope_clauses(description, *, imported=False):
         if re.match(r"^(?:requirements?|qualifications?|responsibilities|duties|"
                     r"required skills|what (?:we|you) (?:need|bring|do|will do)|what you[’\x27]ll do|"
                     r"your (?:tasks|responsibilities)|wat ga je doen|jouw taken|"
-                    r"vereisten|functie-eisen|taken|verantwoordelijkheden)\b", clause, re.I):
+                    r"vereisten|functie-eisen|taken|verantwoordelijkheden|jouw verantwoordelijkheden|"
+                    r"functieomschrijving|jouw rol)\b", clause, re.I):
             optional_section = False
             unrelated_section = False
         if imported and re.fullmatch(
@@ -99,7 +100,7 @@ _WP_WORK_ACTION = (
     r"troubleshoot(?:ing)?|test(?:ing)?|support(?:ing)?|"
     r"migrat(?:e|ing|ion)|secur(?:e|ing)|harden(?:ing)?|"
     r"optimi[sz](?:e|ing|ation)|run(?:ning)?|manage(?:ment|ing)?|"
-    r"ontwikkel(?:en|ing)?|bouw(?:en)?|onderhoud(?:en)?|"
+    r"ontwikkel(?:en|ing|t)?|bouw(?:en|t)?|onderhoud(?:en|t)?|ontwerp(?:en|t)?|"
     r"testen|beheren|optimaliseren|entwickeln|entwicklung|warten|betreuen)"
 )
 _WP_WORK_OBJECT = (
@@ -121,6 +122,8 @@ _WP_REQUIRED_PRODUCTION = re.compile(
 _NEGATED_WORK = re.compile(
     r"\b(?:not (?:a |an )?wordpress (?:role|position|job)|"
     r"no wordpress work|geen wordpress[- ]werk|"
+    r"(?:geen|zonder)\s+(?:\w+\s+){0,2}(?:wordpress|woocommerce|elementor|gutenberg|acf)\b|"
+    r"niet\s+(?:met\s+)?(?:wordpress|woocommerce|elementor|gutenberg|acf)\b|"
     r"(?:do not|don't|does not|never)\s+(?:develop|build|maintain|support|use))\b", re.I)
 
 
@@ -148,7 +151,7 @@ def imported_scope_review(title, description, text_status):
     if not description or text_status not in {"provided_text", "truncated", "summary_only"}:
         return result("held_scope_review", "missing_or_unusable_role_text")
     for clause in _scope_clauses(description, imported=True):
-        if (not _WP_DOMAIN.search(clause) or not _WP_MATERIAL.search(clause)
+        if (not _WP_DOMAIN.search(clause)
                 or _NEGATED_WORK.search(clause)
                 or re.match(r'^(?:our (?:company|products)|we (?:are|build|develop|maintain)|the company)\b', clause, re.I)):
             continue
@@ -156,6 +159,9 @@ def imported_scope_review(title, description, text_status):
             # Do not mistake an interchangeable platform skill list for core
             # work. A separate explicit WordPress task can still qualify.
             continue
+        # The direct material action pattern already supplies the task
+        # evidence. Requiring a second English vocabulary hit would suppress
+        # Dutch duties such as "Bouw WooCommerce webshops".
         if _WP_TASK.search(clause) or (_WP_TECH_TITLE.search(title)
                 and _WP_SPECIFIC.search(clause) and _WP_REQUIRED_PRODUCTION.search(clause)):
             return result("detail_candidate", "material_wordpress_task_hint")

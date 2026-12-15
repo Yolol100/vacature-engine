@@ -49,7 +49,12 @@ from .recruitee_public import (
 RETIRED_SOURCE_IDS = frozenset({"google-jobs", "serpapi", "searxng"})
 TERMS = ("wordpress", "woocommerce", "elementor", "gutenberg", "acf")
 MATCH = re.compile(r"\b(?:word\s?press|woocommerce|elementor|gutenberg|advanced custom fields|acf|wp[- ]developer|wp[- ]engineer)\b", re.I)
-ROLE = re.compile(r"(developer|engineer|designer|specialist|support|architect|programmer|technician|consultant|entwickler|beheerder|\bqa\b|quality assurance|(?:front[- ]?end|frontend|web|technical) (?:team )?lead)", re.I)
+ROLE = re.compile(
+    r"(developer|engineer|designer|specialist|support|architect|programmer|"
+    r"technician|consultant|entwickler|ontwikkelaar|beheerder|"
+    r"web(?:site)?[- ]?(?:bouwer|redacteur|ontwerper|programmeur)|"
+    r"(?:web(?:site)?|cms)[- ]?(?:content[- ]?)?(?:editor|redacteur)|"
+    r"\bqa\b|quality assurance|(?:front[- ]?end|frontend|web|technical) (?:team )?lead)", re.I)
 SOURCE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,99}\Z")
 ACCOUNT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}\Z")
 UA = "WebactueelVacatureReview/1.0"
@@ -1907,6 +1912,16 @@ def initial_state(plan):
         "tasks":{t["task_id"]:{"status":"not_reached","page":1,"cursor":None,"page_keys":[],"pages":[],"candidates":[]} for t in plan["tasks"]}}
 
 
+def task_ready(item, *, resume_partial=False, retry_transient=False):
+    """One shared readiness rule; reporting never grants a new retry."""
+    return (item["status"] not in TERMINAL
+            or (resume_partial and item["status"] == "partial"
+                and item.get("reason") == "page_budget_reached_cursor_preserved"
+                and item.get("cursor") is not None)
+            or (retry_transient and item["status"] == "unavailable"
+                and item.get("reason") in RETRYABLE and item.get("retry_count", 0) < 1))
+
+
 def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_partial=False,retry_transient=False,recover_interrupted=True):
     """Explicit synchronous caller, atomic per-page checkpoint, no automatic retries.
 
@@ -1986,15 +2001,9 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
             if item["status"]=="in_progress":
                 item.update(status="unavailable",reason="interrupted_request_not_replayed",finished_at=now())
     atomic_json(p,state)
-    def ready(task):
-        item=state["tasks"][task["task_id"]]
-        return (item["status"] not in TERMINAL
-                or (resume_partial and item["status"]=="partial"
-                    and item.get("reason")=="page_budget_reached_cursor_preserved"
-                    and item.get("cursor") is not None)
-                or (retry_transient and item["status"]=="unavailable"
-                    and item.get("reason") in RETRYABLE and item.get("retry_count",0)<1))
-    queue=[t for t in plan["tasks"] if ready(t)]
+    queue=[t for t in plan["tasks"] if task_ready(
+        state["tasks"][t["task_id"]], resume_partial=resume_partial,
+        retry_transient=retry_transient)]
     if "provider_exclusions" in plan:
         # Give each registered route its first turn before spending additional
         # budget on earlier paginated or retryable routes.

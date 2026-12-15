@@ -413,6 +413,30 @@ class DataFirstTests(unittest.TestCase):
                 self.assertEqual(out["verified_count"], 0)
                 self.assertEqual(json.loads((Path(td)/"coverage_report.json").read_text()), out)
 
+    def test_terminal_failure_and_explicit_retry_do_not_trigger_empty_batch(self):
+        p = data_first_plan(config(), SPECS, today=TODAY)
+        class Reader:
+            def __init__(self):
+                self.urls = []
+            def get(self, url):
+                self.urls.append(url)
+                if url == "https://authenticjobs.com/job-feed.xml":
+                    raise TimeoutError("fixture")
+                if url == "https://trulyremotework.com/feed.json":
+                    raise ValueError("malformed fixture")
+                raise StopScan("http_403", http_status=403)
+        for retry in (False, True):
+            with self.subTest(retry=retry), tempfile.TemporaryDirectory() as td, \
+                 patch("vacature_ingestion.current_discovery.run_batch", wraps=run_batch) as batch:
+                reader = Reader()
+                out = registered_scan(p, td, batches=4, batch_size=64,
+                                      reader=reader, retry_transient=retry)
+                self.assertEqual(batch.call_count, 2 if retry else 1)
+                self.assertEqual(reader.urls.count("https://authenticjobs.com/job-feed.xml"), 2 if retry else 1)
+                self.assertEqual(reader.urls.count("https://trulyremotework.com/feed.json"), 1)
+                self.assertEqual(out["task_counts"], {"blocked": 39, "unavailable": 2})
+                self.assertEqual(out["verified_count"], 0)
+
     def test_legacy_only_manual_research_after_zero_verified(self):
         rep=report();rep["source_strategy"]="api_ats_feed_first"
         rows=[row("old-site","https://legacy.example.org/careers"),
