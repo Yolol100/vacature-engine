@@ -62,6 +62,32 @@ class CategoryWitnessTests(unittest.TestCase):
                     self.assertTrue(s["pages"][1]["wordpress_category_witness"]["exact_roles_matched"])
                     self.assertEqual(reader.urls, [feed, feed.removesuffix("feed/")])
 
+    def test_wordpress_core_homepage_link_requires_exact_atom_self(self):
+        # Mirror the published WordPress core RSS2 header.
+        for feed in WP_CATEGORY_FEEDS:
+            for roles in ([1, 2], []):
+                for self_link, expected in (
+                    (f'<atom:link href="{feed}" rel="self" type="application/rss+xml"/>', True),
+                    ("", False),
+                    ('<atom:link href="https://jobs.wordpress.net/feed/" rel="self" type="application/rss+xml"/>', False),
+                    (f'<atom:link href="{feed}" rel="self" type="text/html"/>', False),
+                    (f'<atom:link href="{feed}" rel="self" type="application/rss+xml"/>' * 2, False),
+                ):
+                    with self.subTest(feed=feed, roles=roles, self_link=self_link):
+                        archive = feed.removesuffix("feed/")
+                        raw = rss(feed, roles).replace(
+                            b"<rss>", b'<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">')
+                        raw = raw.replace(
+                            f"<link>{archive}</link>".encode(),
+                            (self_link + "<link>https://jobs.wordpress.net/</link>").encode())
+                        p = plan_for(feed)
+                        t = p["tasks"][0]
+                        reader = Reader({feed: raw, archive: html(feed, roles)})
+                        with tempfile.TemporaryDirectory() as td:
+                            state = run_batch(p, Path(td)/"checkpoint.json", reader=reader)["tasks"][t["task_id"]]
+                        self.assertEqual(state["status"], "complete_query" if expected else "partial")
+                        self.assertEqual(reader.urls, [feed, archive] if expected else [feed])
+
     def test_count_role_navigation_and_hidden_mismatches(self):
         for body in (html(FEED,[1,2], count=3), html(FEED,[1,3]),
                      html(FEED,[1,1]), html(FEED,[1,2],nav=True),
