@@ -215,6 +215,75 @@ def is_marketplace(url):
     return any(host == d or host.endswith("." + d) for d in MARKETPLACES)
 
 
+# Only the existing reviewed Teamtailor routes opt in to offset paging.
+# https://support.teamtailor.com/en/articles/11171756-rss-feed-how-to-guide
+TEAMTAILOR_PAGE_SIZE = 20
+TEAMTAILOR_FEEDS = {
+    "https://careers.vaimo.com/jobs.rss": ("company-vaimo", "Vaimo"),
+    "https://careers.team.blue/jobs.rss": ("company-team-blue", "team.blue Global"),
+    "https://careers.servebolt.com/jobs.rss": ("company-servebolt", "Servebolt"),
+}
+
+
+def teamtailor_paged(task):
+    spec = TEAMTAILOR_FEEDS.get(task.get("base_url"))
+    return bool(spec and task.get("kind") == "rss"
+                and set(task.get("source_ids", ())) == {spec[0], "teamtailor"}
+                and task.get("params") == {"per_page": TEAMTAILOR_PAGE_SIZE})
+
+
+def teamtailor_offset(task, state):
+    counts = [p.get("record_count") for p in state.get("pages", [])]
+    if any(type(n) is not int or not 1 <= n <= TEAMTAILOR_PAGE_SIZE for n in counts):
+        raise ValueError("teamtailor_invalid_checkpoint_counts")
+    offset = sum(counts)
+    cursor = state.get("cursor")
+    if ((offset == 0 and cursor is not None)
+            or (offset > 0 and (type(cursor) is not int or cursor != offset))):
+        raise ValueError("teamtailor_checkpoint_cursor_mismatch")
+    for key in ("teamtailor_ids", "teamtailor_roles"):
+        values = state.get(key, [])
+        if (not isinstance(values, list) or len(values) != offset
+                or any(not isinstance(v, str) or not v for v in values)
+                or len(set(values)) != offset):
+            raise ValueError("teamtailor_checkpoint_identity_mismatch")
+    return offset
+
+
+def teamtailor_page(task, url, root, records, state):
+    spec = TEAMTAILOR_FEEDS[task["base_url"]]
+    offset = teamtailor_offset(task, state)
+    if (url != task_url(task, state) or root.tag != "rss"
+            or len(root.findall("channel")) != 1
+            or root.findtext("channel/title") != spec[1]
+            or len(root.findall("channel/item")) != len(records)
+            or len(records) > TEAMTAILOR_PAGE_SIZE):
+        raise ValueError("teamtailor_feed_shape_or_identity")
+    ids, roles = [], []
+    for row in records:
+        identity = row.get("guid")
+        link = linkval(row.get("link"))
+        if (not isinstance(identity, str) or not identity.strip()
+                or len(identity) > 200 or not textval(row.get("title")) or not link):
+            raise ValueError("teamtailor_missing_role_identity")
+        u = safe_url(link)
+        if (not re.fullmatch(r"/jobs/[1-9][0-9]*(?:-[^/]+)?/?", u.path)
+                or (spec[0] != "company-team-blue"
+                    and u.hostname != safe_url(task["base_url"]).hostname)):
+            raise ValueError("teamtailor_invalid_role_link")
+        ids.append(identity.strip())
+        roles.append(u.hostname + u.path.rstrip("/"))
+        if spec[0] == "company-servebolt":
+            row["company"] = "Servebolt"
+    for seen, current in ((state.get("teamtailor_ids", []), ids),
+                          (state.get("teamtailor_roles", []), roles)):
+        if len(set(current)) != len(current) or set(seen).intersection(current):
+            raise StopScan("teamtailor_overlapping_page", "partial")
+    # A short page is not an end marker. Require an empty continuation page;
+    # an empty initial response remains an unconfirmed scoped observation.
+    return ids, roles, (offset + len(records) if records else None), bool(offset and not records)
+
+
 def routes_for(rows, specs, policy):
     """Plan every active source exactly once, and de-duplicate shared routes."""
     if not isinstance(policy, dict) or int(policy.get("max_posting_age_days", 0)) < 1:
@@ -262,6 +331,10 @@ def routes_for(rows, specs, policy):
             return
         if not ids:
             return
+        spec = TEAMTAILOR_FEEDS.get(base)
+        if (policy.get("data_only") is True and kind == "rss" and spec
+                and ids == {spec[0], "teamtailor"} and not params):
+            params = {"per_page": TEAMTAILOR_PAGE_SIZE}
         entry = {"base_url":base,"kind":kind,"params":params or {},"scope":scope}
         key = digest(entry)[:24]
         if key not in tasks:
@@ -894,6 +967,7 @@ def parse_page(task,url,raw,meta,state):
     remotejobs_ids=[]
     smartrecruiters_ids=[]
     smartrecruiters_total=None
+    teamtailor_ids, teamtailor_roles = [], []
     next_cursor=None
     complete=False
     listing=True
@@ -1038,6 +1112,8 @@ def parse_page(task,url,raw,meta,state):
                 elif root.findtext("channel/title")!="team.blue Global":
                     raise ValueError("teamblue_feed_identity")
             records.append(row)
+        if teamtailor_paged(task):
+            teamtailor_ids, teamtailor_roles, next_cursor, complete = teamtailor_page(task, url, root, records, state)
     elif kind=="fourdayweek":
         data=json.loads(raw)
         params=task.get("params",{})
@@ -1439,6 +1515,7 @@ def parse_page(task,url,raw,meta,state):
             "page_key":page_key,"candidates":found,
             "remotejobs_total": (data["pagination"]["total"] if kind=="remotejobs" else None),
             "remotejobs_ids": remotejobs_ids,
+            **({"teamtailor_ids": teamtailor_ids, "teamtailor_roles": teamtailor_roles} if teamtailor_paged(task) else {}),
             **({"smartrecruiters_total": smartrecruiters_total,
                 "smartrecruiters_ids": smartrecruiters_ids} if kind == "smartrecruiters" else {})}
 
@@ -1447,7 +1524,9 @@ def task_url(task,state):
     kind=task["kind"]
     params=dict(task["params"])
     cursor=state.get("cursor")
-    if kind in {"himalayas","remoshift","arbeitnow","fourdayweek"}:
+    if teamtailor_paged(task):
+        params["offset"]=teamtailor_offset(task,state)
+    elif kind in {"himalayas","remoshift","arbeitnow","fourdayweek"}:
         params["page"]=state["page"]
     elif kind=="jobicy" and cursor:
         params["cursor"]=cursor
@@ -1623,6 +1702,9 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                 meta,raw=reader.get(url)
                 obs=parse_page(task,url,raw,meta,s)
                 s["page_keys"].append(obs["page_key"])
+                if teamtailor_paged(task):
+                    s.setdefault("teamtailor_ids", []).extend(obs["teamtailor_ids"])
+                    s.setdefault("teamtailor_roles", []).extend(obs["teamtailor_roles"])
                 if task["kind"]=="remotejobs":
                     pinned=s.get("remotejobs_total")
                     current=obs.get("remotejobs_total")
