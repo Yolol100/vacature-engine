@@ -1,0 +1,32 @@
+# Free ATS discovery and local SearXNG rollout
+
+## Scope and trust boundary
+
+The existing connector-first vacancy worker and the live Vacature Register remain authoritative. Search snippets and newly added ATS feeds provide **discovery only**, never verified vacancies. Original posting date, active exact official role, Dutch remote eligibility, guaranteed salary, employer ownership, and application route still require independent evidence.
+
+## Verified public feeds in this branch
+
+Nine accounts were checked against their public JSON/XML job endpoints (HTTP 200 and a parseable jobs collection) on 2026-12-16:
+
+- Ashby: `seon`, `devsavant`, `onhires`, `hirehangar`, `scale army careers`.
+- Personio: `verdure` (German), `mtr-rechtsanwaltsgesellschaft-mbh` (German).
+- Workable: `ebeacon`, `kanopi`.
+
+Some returned WordPress-titled roles; this does **not** prove Dutch eligibility or salary. Existing Greenhouse, Lever and Ashby adapters remain in place. Each employer is a distinct source instance and must be deduplicated by exact role URL or stable ATS role ID, not company name.
+
+## Local search provider
+
+`provider_chain.advance(..., searxng={"port": 18080, "engines": ["bing"]})` opts into local-only search and skips Exa/ChatGPT browser stages. Without this explicit argument, legacy behavior is preserved. The Google provider remains retired; Google is not reintroduced through the local SearXNG adapter. Only approved independent upstreams (`bing`, `brave`, `mojeek`) may be requested; a local listener and upstream terms must be verified before enabling.
+
+The SearXNG process on NovaCloud currently binds `127.0.0.1:18080`. This is not sufficient proof that the isolated vacancy worker can reach it. Never weaken the worker's DNS/egress gate or reuse the n8n SSRF exception for the vacancy worker. Establish an explicitly approved local-only transport and test it separately before promotion.
+
+## Controlled activation requirements
+
+1. Confirm this branch's unit tests and release checks, including old checkpoint compatibility and unchanged provider security restrictions.
+2. Validate every new feed's source ownership, parser response, stable job identity, geographic relevance and terms; exclude non-NL roles at final review.
+3. Reconcile the 18 pinned egress hosts with each new source endpoint and authorize only necessary exact hosts through the existing owner-gated release mechanism.
+4. Rebuild the fixed data-first plan, inspect source/task/host diffs, and run a network-free plan check before any live run.
+5. Confirm local SearXNG connectivity from the **actual** worker sandbox; use bounded queries and no unapproved upstream rotation.
+6. Activate via the existing verified release path with rollback and readback. Never directly patch the active worker, its allowlist, or the live Register.
+
+This document does not authorize or claim a production deployment.
