@@ -742,7 +742,8 @@ def verified_direct_page(row, page, *, source_rows, today):
 
 
 def probe_discovery_official_ats_link(row: dict[str, Any], *,
-                                      active_ids: set[str], today: date) -> dict[str, Any]:
+                                      active_ids: set[str], today: date,
+                                      max_posting_age_days: int | None = None) -> dict[str, Any]:
     """Bounded first-party read for an ATS link found via Google or a board.
 
     Discovery remains discovery: even a successful first-party HTTP/JSON-LD
@@ -818,6 +819,7 @@ def probe_discovery_official_ats_link(row: dict[str, Any], *,
         }
         page = fetch_official_page_evidence(
             probe_row, active_ids=active_ids, today=today,
+            max_posting_age_days=max_posting_age_days,
         )
         structured = page.get("structured")
         info = structured if isinstance(structured, dict) else {}
@@ -837,6 +839,7 @@ def probe_discovery_official_ats_link(row: dict[str, Any], *,
                 info.get("date_posted_valid") is True else None,
             "remote_from_first_party": info.get("remote_signal"),
             "applicant_locations": info.get("applicant_locations"),
+            "application_check_skipped": page.get("application_check_skipped"),
         })
         return report
     # Himalayas explicitly documents a public per-job API and protects its
@@ -859,7 +862,8 @@ def probe_discovery_official_ats_link(row: dict[str, Any], *,
         official = probe_discovery_official_ats_link({
             **row, "canonical_url": ats_hint, "url": ats_hint,
             "apply_url": None,
-        }, active_ids=active_ids, today=today)
+        }, active_ids=active_ids, today=today,
+            max_posting_age_days=max_posting_age_days)
         official.update({
             "attempted": True,
             "board_api_checked": True,
@@ -894,6 +898,7 @@ def probe_discovery_official_ats_link(row: dict[str, Any], *,
     }
     official = probe_discovery_official_ats_link(
         ats_row, active_ids=active_ids, today=today,
+        max_posting_age_days=max_posting_age_days,
     )
     official.update({
         "board_page_checked": True,
