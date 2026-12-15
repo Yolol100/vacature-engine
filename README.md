@@ -1,32 +1,26 @@
-# Vacature Engine - on-demand API, ATS en feed discovery
+# Vacature Engine
 
-Deze repository is alleen een hulpmiddel voor handmatig zoeken, beoordelen en het voorbereiden van sollicitaties. Er worden geen vacatures automatisch gescand, geen achtergrondschema's gestart en geen sollicitaties verstuurd.
+Eén handmatige zoekopdracht, één bestaande API/ATS/feed-first engine en één [Vacature Register](https://docs.google.com/spreadsheets/d/1Owg3s5ZzPuCYTucp6ArgUNoWijKDr2TwvgbAUsJWdz0/edit). Webactueel Workflow is de enige controller; de vacature-search-skill bepaalt de inhoudelijke route.
 
-## Enige bron van waarheid
-Het [Vacature Register](https://docs.google.com/spreadsheets/d/1Owg3s5ZzPuCYTucp6ArgUNoWijKDr2TwvgbAUsJWdz0/edit) blijft intact, inclusief Config, Bronnen, Vacatures, Applications, ApplicationEvents, Feedback, CandidateEvidence en JobSnapshots. Sollicitatiegeschiedenis en cv's worden niet in deze repository opgeslagen en niet verwijderd.
+## Normale zoekflow
 
-## Handmatig zoeken
-1. Alleen na een expliciet gebruikersverzoek: lees live Config en de bestaande sollicitatiehistorie (Vacatures, Applications, ApplicationEvents en Feedback), met relevant kandidaatbewijs. Bronnen is geen primaire zoekinput.
-2. Gebruik de [API/ATS/feed-first zoekroute](ingestion/docs/PROVIDER-CHAIN.md): compacte beoordeelde datakoppelingen, actuele gerichte API-queries en onafhankelijk bevestigde dynamische ATS-tenants. Geen automatische HTML-discovery of oude bronnenlijst. Verifieer de resultaten; zoek bij tekort via de bestaande geautoriseerde ChatGPT-web/browser-route. Alleen bij nul geverifieerde rollen kan Bronnen als vrijblijvende online onderzoekshulp worden geraadpleegd. Geen achtergrondscans.
-3. Controleer originele publicatiedatum, volledig remote werken vanuit Nederland, taal, betrouwbaarheid en passend WordPress-, WooCommerce- of Elementor-werk, inclusief relevant UX/UI- of frontendwerk binnen dit ecosysteem.
-4. Verwijder dubbele of al afgewezen/ingediende rollen uit de shortlist. Onbewezen kandidaten zijn nooit geverifieerde vacatures. Sla relevante handmatig gecontroleerde gegevens alleen op in het originele Vacature Register.
-5. Maak desgevraagd een cv/sollicitatieconcept. Voorbereiding blijft de standaard. Alleen de uitvoerende `vacature-search`-workflow mag een expliciet goedgekeurde exacte sollicitatiebatch inclusief indiening afhandelen wanneer de actuele Register Config, actieve skills, werkgeverinstructies en runtime/QA-gates dat toestaan. De repository zelf verstuurt niets. Zie [Form application pack boundary](docs/FORM-APPLICATION-PACK.md).
+1. **Context:** lees in één noodzakelijke registerbatch de live Config, vacature- en sollicitatiehistorie (Vacatures, Applications, ApplicationEvents), Feedback en relevant CandidateEvidence. Hergebruik een geldige run van vandaag uitsluitend wanneer policy-hash, bronrapporthash en actieve engine-pin overeenkomen. JobSnapshots alleen bij ontbrekend bewijs; mailbox alleen bij onduidelijke historie.
+2. **Zoeken:** gebruik één bestaande, geautoriseerde NovaCloud data-first run volgens het [providercontract](ingestion/docs/PROVIDER-CHAIN.md). Behoud de verplichte probe, offline plan en live start wanneer een nieuwe run nodig is. Lees het exacte rapport via de bestaande status- en pagineringsroute. Geen legacy registered-first-route, tweede volledige scan of automatische achtergrondscan. Hervat alleen ontbrekende pagina's van dezelfde run.
+3. **Verifiëren:** dedupliceer op exacte vacature-URL of stabiel ATS-ID; bescherm eerdere sollicitaties en expliciete uitsluitingen. Controleer de officiële werkgevers- of ATS-pagina eenmaal per resterende kandidaat, waar toegestaan parallel. De live Config bepaalt alle harde eisen, waaronder oorspronkelijke publicatiedatum, remote werken vanuit Nederland, high-income werkgever/hiring market, taal, materiële WordPress-fit, gegarandeerd bruto contractloon en kandidaatbewijs. Pas de bestaande private [final review en ranking](docs/VERIFIED-RANKING-HANDOFF.md) toe; onbekend bewijs blijft pending.
+4. **Opleveren:** gebruik de bestaande gerichte ChatGPT-web/browserfallback uitsluitend bij tekort en wanneer Config dit vereist/toestaat. Freehire is hoogstens één aanvullende discovery-fallback volgens de actieve skill; zonder officiële functielink geen geverifieerde match. Lever maximaal vijf unieke geverifieerde vacatures met officiële links en bewijs, plus pending-aantallen, brondekking en echte blokkades. Geen opvulresultaten.
 
-De primaire broncatalogus staat in de bestaande current_discovery planner; ingestion/source-specs.deploy.json levert de hergebruikte adapterdefinities. Het oude bronnenregister blijft read-only beschikbaar voor de optionele onderzoeksfallback, niet als uitvoeringsplan. Oude live zoekentrypoints worden niet gebruikt. Historische parsers, receipts en pure ranking-/historiehelpers blijven compatibel totdat de vervanging is vrijgegeven. Google/SerpApi/SearXNG en betaalde routes blijven uitgeschakeld.
+## Alleen op afzonderlijk verzoek
 
-## Controles
-.github/workflows/ingestion-tests.yml draait uitsluitend regressietests en statische codebeveiligingsanalyse bij push, pull request of handmatige CI-start, geen tijdgestuurde vacaturezoekopdrachten of live brononderzoek. Het bronregister, motivatiebrieven, cv's en sollicitatiegeschiedenis blijven extern in hun bestaande opslag.
+Cv, motivatie en sollicitatievoorbereiding zijn geen standaard zoekstappen; volg de live Config en bestaande [application boundary](docs/FORM-APPLICATION-PACK.md). Alleen een expliciet goedgekeurde exacte batch mag na de vereiste preflight worden verzonden of ingediend. De repository verstuurt niets. De bestaande `vacature_engine.mail_artifacts.verify_unsent_eml_cv` kan aangeleverde conceptbytes en de exacte DOCX-bijlage controleren; geen verzending of registerwrite.
 
-## Scheiding van taken
-`vacature-engine` does not generate CV or motivation prose.
+## Grenzen
 
-Voor een lokaal `.eml`-concept kan `vacature_engine.mail_artifacts.verify_unsent_eml_cv` controleren of de actuele DOCX exact als bijlage is opgenomen. Controleer desgewenst ook ontvanger en onderwerp. De helper leest alleen aangeleverde bytes; hij verstuurt geen e-mail en wijzigt het Register niet.
-The `Feedback` tab in the Vacature Register is mandatory input before preparing a shortlist.
+- `vacature-engine` does not generate CV or motivation prose; it does not infer candidate experience.
+- Before preparing a shortlist, always review prior vacancies/applications and
+   `Feedback` in the canonical Register. This is part of the single register batch in step 1.
+- No personal application history leaves Google Sheets.
+- GitHub Actions retains offline CI, not live or scheduled vacancy searches.
 
-## Veiligheidsgrenzen
-GitHub Actions retains offline CI, maar voert geen geplande zoekopdrachten uit.
-De zoekhelper does not infer candidate experience; het maakt geen feiten of sollicitaties aan.
-Vóór een nieuwe shortlist: always review prior vacancies/applications and
-   `Feedback` in het canonieke Register om doublures te voorkomen.
+Het Vacature Register blijft de bron van waarheid; alle bestaande tabbladen, historie, Feedback, CandidateEvidence, JobSnapshots en cv's blijven behouden. Bronnen is geen primaire zoekinput; alleen bij nul geverifieerde rollen kan het volgens de bestaande fallback als vrijblijvende onderzoekshulp dienen. Geen registerwrites tijdens normaal zoeken, behalve bij uitdrukkelijk toegestane Config-trigger of verzoek. Geen betaalde routes, Google/SerpApi/SearXNG, automatische bronpromotie, tweede scanner, nieuw scoremodel of verzonnen kandidaatbewijs. Privébewijs blijft buiten de acquisitieworker en GitHub.
 
-No personal application history leaves Google Sheets.
+De primaire broncatalogus blijft de bestaande current_discovery planner met ingestion/source-specs.deploy.json; historische parsers en helpers blijven compatibel. NovaCloud voert acquisitie uit; ChatGPT coördineert en beoordeelt met de bestaande private review. GitHub Actions draait alleen de bestaande regressietests en statische beveiligingsanalyse (ingestion-tests.yml), geen live of geplande zoekopdrachten.
