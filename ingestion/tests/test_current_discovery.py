@@ -187,7 +187,9 @@ class CurrentDiscoveryTests(unittest.TestCase):
         queries = []
         for i in range(4):
             result = plan(round_index=i)
-            self.assertEqual(result["provider_preference"], ["chatgpt_web_browser"])
+            self.assertEqual(result["provider_preference"], ["searxng", "chatgpt_web_browser"])
+            self.assertEqual(result["searxng_execution"], "trusted_controller_only")
+            self.assertEqual(result["searxng_result_status"], "discovery_only")
             self.assertEqual(result["status"], "external_requested_not_run")
             self.assertFalse(result["paid_api_allowed"])
             self.assertEqual(len(result["queries"]), 4)
