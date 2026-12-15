@@ -323,7 +323,22 @@ def wp_category_expected(task, url, root, records, state):
             or len(root.findall("channel")) != 1):
         return None
     channel = root.find("channel")
-    if ([n.text for n in channel.findall("link")] != [archive]
+    # WordPress core RSS2 uses bloginfo_rss("url") for the channel
+    # link, and self_link() for atom:self. Bind the latter to this
+    # exact category feed before accepting the known homepage form.
+    # Never follow the homepage or an arbitrary publisher link.
+    links = [n.text for n in channel.findall("link")]
+    atom = "{http://www.w3.org/2005/Atom}"
+    self_links = [n for n in channel.findall(atom + "link")
+                  if n.get("rel") == "self"]
+    self_matches = (len(self_links) == 1
+                    and self_links[0].get("href") == url
+                    and self_links[0].get("type") == "application/rss+xml")
+    if (len(links) != 1
+            or (self_links and not self_matches)
+            or (links[0] != archive
+                and not (links[0] in {"https://jobs.wordpress.net/",
+                                     "https://jobs.wordpress.net"} and self_matches))
             or len(channel.findall("item")) != len(records)):
         return None
     try:
