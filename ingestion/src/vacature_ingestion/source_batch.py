@@ -1753,6 +1753,47 @@ def job_key(c):
     return ("url_title",url,re.sub(r"\s+"," ",c["title"]).strip().casefold())
 
 
+def task_continuation(plan, state):
+    """Expose checkpoint recovery facts, not new network permissions.
+
+    Only the existing guarded runner can consume a saved cursor. A bounded
+    feed without a cursor is an evidence gap, not a resumable page.
+    """
+    items = []
+    for task in plan["tasks"]:
+        task_id = task["task_id"]
+        item = state["tasks"][task_id]
+        status = item["status"]
+        reason = item.get("reason")
+        cursor = item.get("cursor")
+        if status == "complete_query":
+            action = "complete"
+        elif status == "blocked":
+            action = ("network_policy_review_required" if reason in {
+                "connector_egress_dns_changed", "connector_egress_host_not_approved"
+            } else "access_denied_no_replay")
+        elif status == "not_reached":
+            action = "existing_plan_task_not_reached"
+        elif status == "in_progress":
+            action = "interrupted_or_active_no_replay"
+        elif (status == "partial" and
+              reason == "page_budget_reached_cursor_preserved" and cursor is not None):
+            action = "resume_saved_cursor"
+        elif status == "partial" and reason == "provider_page_cap_reached_cursor_preserved":
+            action = "provider_cap_no_replay"
+        elif (status == "unavailable" and reason in RETRYABLE
+              and item.get("retry_count", 0) < 1):
+            action = "bounded_transient_retry_requires_decision"
+        elif status == "partial" and cursor is None:
+            action = "unproven_listing_end_no_cursor"
+        else:
+            action = "manual_evidence_review_no_replay"
+        items.append({"task_id": task_id, "status": status, "reason": reason,
+                      "has_saved_cursor": cursor is not None, "action": action})
+    return {"items": items, "counts": dict(Counter(x["action"] for x in items)),
+            "plan_sha256": plan["plan_sha256"], "automatic_fetch": False}
+
+
 def report(plan,state,*,target=7,web_queries=()):
     if state["plan_sha256"]!=plan["plan_sha256"]:
         raise ValueError("Report plan changed")
@@ -1828,6 +1869,8 @@ def report(plan,state,*,target=7,web_queries=()):
     excluded=set(plan.get("provider_exclusions",[]))
     recovery = ({"controller_recovery_counts": annotate_recovery(plan, state, sources)}
                 if "provider_exclusions" in plan and plan.get("source_strategy") != "api_ats_feed_first" else {})
+    if plan.get("source_strategy") == "api_ats_feed_first":
+        recovery["task_continuation"] = task_continuation(plan, state)
     return {**recovery, "schema_version":"2.1","run_id":state["run_id"],"started_at":state["started_at"],"finished_at":now(),
         "registry_snapshot_sha256":plan["registry_snapshot_sha256"],"config_snapshot_sha256":plan["config_snapshot_sha256"],
         "active_source_ids":[x["source_id"] for x in sources],"sources":sources,"coverage_claim":"partial",
