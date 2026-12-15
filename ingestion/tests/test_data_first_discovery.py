@@ -12,7 +12,7 @@ from vacature_ingestion.current_discovery import (
     data_first_plan, registered_scan, external_query_plan, prepare_external_hits, prepare_ats_catalog_hints, prepare_ats_catalog_csv,
     _listing_review_needs, main as discovery_main,
 )
-from vacature_ingestion.source_batch import StopScan, main as batch_main, parse_page, task_url, job_key
+from vacature_ingestion.source_batch import StopScan, main as batch_main, parse_page, task_url, job_key, run_batch
 from vacature_ingestion.registry_filter import RegistrySourceError
 from test_current_discovery import config, report, TODAY
 from test_source_batch import row
@@ -376,8 +376,10 @@ class DataFirstTests(unittest.TestCase):
                 self.urls.append(url)
                 raise StopScan("http_403",http_status=403)
         r=Reader()
-        with tempfile.TemporaryDirectory() as td:
-            out=registered_scan(p,td,batches=2,batch_size=64,reader=r)
+        with tempfile.TemporaryDirectory() as td, \
+             patch("vacature_ingestion.current_discovery.run_batch", wraps=run_batch) as batch:
+            out=registered_scan(p,td,batches=4,batch_size=64,reader=r)
+            self.assertEqual(batch.call_count,1)
         self.assertEqual(len(r.urls),41)
         self.assertEqual(out["source_counts"],{"blocked":25})
         self.assertEqual(out["task_counts"],{"blocked":41})
@@ -386,6 +388,30 @@ class DataFirstTests(unittest.TestCase):
         self.assertNotIn("controller_recovery_counts",out)
         self.assertEqual(out["source_strategy"],"api_ats_feed_first")
         self.assertEqual(out["candidate_discovery"],[])
+
+    def test_no_empty_batch_after_all_planned_tasks_are_accounted_for(self):
+        p = data_first_plan(config(), SPECS, today=TODAY)
+        class Reader:
+            def __init__(self):
+                self.urls = []
+            def get(self, url):
+                self.urls.append(url)
+                if url == "https://authenticjobs.com/job-feed.xml":
+                    raise StopScan("bounded_feed_or_unproven_listing_end", "partial")
+                raise StopScan("http_403", http_status=403)
+        for size, expected_batches in ((64, 1), (32, 2)):
+            with self.subTest(size=size), tempfile.TemporaryDirectory() as td, \
+                 patch("vacature_ingestion.current_discovery.run_batch", wraps=run_batch) as batch:
+                reader = Reader()
+                callbacks = []
+                out = registered_scan(p, td, batches=4, batch_size=size,
+                                      reader=reader, on_batch=callbacks.append)
+                self.assertEqual(batch.call_count, expected_batches)
+                self.assertEqual(len(callbacks), expected_batches)
+                self.assertEqual(len(reader.urls), 41)
+                self.assertEqual(out["task_counts"], {"blocked":40, "partial":1})
+                self.assertEqual(out["verified_count"], 0)
+                self.assertEqual(json.loads((Path(td)/"coverage_report.json").read_text()), out)
 
     def test_legacy_only_manual_research_after_zero_verified(self):
         rep=report();rep["source_strategy"]="api_ats_feed_first"

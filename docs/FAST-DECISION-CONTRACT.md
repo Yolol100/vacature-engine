@@ -4,14 +4,9 @@ Purpose: keep normal vacancy runs fast without moving source policy into the rep
 
 ## One decision path
 
-`Vacature Register -> fast-lane discovery -> dedupe -> official verification -> authenticity -> hard gates -> vacature-engine -> compact output`
+`Live Config and history -> data-first acquisition -> exact-role dedupe -> official verification and private review -> verified ranking -> compact output`
 
-- The live `Vacature Register` owns active sources, the fast-lane list, policy and cross-run state.
-- `vacature-search` performs discovery, semantic verification, authenticity and candidate-evidence checks.
-- The fast lane stops when the configured verified target is filled; if it is short, the Skill expands through the remaining active registry.
-- `vacature_engine` receives only normalized candidates and applies deterministic canonicalization, hard gates, score anchors, selection and sorting.
-- `ingestion/` may acquire technical observations only from sources that are active in the live registry.
-- The repository never owns creator/YouTube advice, changing source priorities, candidate facts, application state or user-facing prose.
+The [current provider contract](../ingestion/docs/PROVIDER-CHAIN.md) governs new searches; the former registry fast lane is historical only. The live Register owns policy, history and candidate evidence. The reviewed technical catalog and authorized per-run ATS bindings determine acquisition. Finish the planned tasks within their documented limits; then review exact unique roles once and use the existing authorized external fallback only when the verified target is unmet. No repeated scan just to raise historical pagination completeness. The existing engine validates and ranks verified handoffs; it does not own candidate facts, application state or user-facing prose.
 
 ## Compact user result
 

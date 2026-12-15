@@ -33,6 +33,8 @@ live Config, CV evidence and prior applications. All current original-date,
 NL-remote, high-income, salary, language, ownership, fit and history gates
 remain mandatory. A provisional record never counts toward five verified roles.
 
+Operational goal: timely, relevant, fully verified new vacancies, not a 100% historical pagination score. Preserve all source and task evidence, but do not retry terminal bounded feeds without a published continuation or run another full scan merely to improve the completeness metric. Complete or bounded terminal tasks do not require an empty follow-up batch. Saved runnable cursors and explicitly authorized transient retry decisions remain intact. No provider outreach, additional credentials, or new background searches are required by this goal.
+
 ## Dynamic discovery and optional legacy research
 
 When needed, the existing external_query_plan and prepare_external_hits

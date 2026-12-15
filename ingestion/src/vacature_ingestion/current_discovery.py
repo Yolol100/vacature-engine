@@ -491,7 +491,11 @@ def _imported_listing(candidate, active_ids):
 
 
 def _listing_review_needs(candidate, active_ids):
-    ev = _imported_listing(candidate, active_ids)
+    return _review_needs_from_validated_listing(candidate, _imported_listing(candidate, active_ids))
+
+
+def _review_needs_from_validated_listing(candidate, ev):
+    """Internal helper: ev is the locally validated listing, never a caller claim."""
     text = ev["text"] if ev else ""
     fields = ev["provider_fields"] if ev else {}
     # Line numbers refer to the retained text, so avoid returning duplicate
@@ -639,7 +643,7 @@ def prepare_registered_review(report, *, prior_role_urls, candidate_evidence, co
                 "text", "text_status", "text_fields", "text_sha256",
                 "provider_fields", "omitted_fields", "response_url", "response_sha256",
                 "verification_status") if k in ev}
-        out["review_needs"] = _listing_review_needs(item, active_ids)
+        out["review_needs"] = _review_needs_from_validated_listing(item, ev)
         scope = out["review_needs"]["scope_review"]
         if not scope["automatic_detail_candidate"]:
             counts["scope_excluded" if scope["disposition"] == "excluded_import_scope"
@@ -708,6 +712,20 @@ def registered_scan(plan, directory, *, target=5, batches=20, batch_size=32,
         atomic_json(directory / "coverage_report.json", result)
         if on_batch is not None:
             on_batch(copy.deepcopy(result["candidate_discovery"]))
+        # A current data-first receipt already states which tasks can continue.
+        # Do not run a final empty batch, rebuild its report or re-notify the
+        # review callback when all tasks are terminal without a runnable cursor.
+        # Keep the legacy progress guard and any explicit transient retry.
+        if plan.get("source_strategy") == "api_ats_feed_first":
+            terminal_actions = {"complete", "unproven_listing_end_no_cursor",
+                                "provider_cap_no_replay", "access_denied_no_replay",
+                                "network_policy_review_required"}
+            if not retry_transient:
+                terminal_actions.add("bounded_transient_retry_requires_decision")
+            actions = result["task_continuation"]["items"]
+            if (len(actions) == len(plan["tasks"])
+                    and all(item["action"] in terminal_actions for item in actions)):
+                break
         checkpoint_digest = digest(state["tasks"])
         if checkpoint_digest == prior_digest:
             break
