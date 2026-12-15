@@ -1421,7 +1421,11 @@ def syde_listing_observation(task, url, raw, meta, state):
               and reader.main_text.count("no open positions at the moment") == 1
               and not reader.role_or_next
               and not re.search(r"\bJobPosting\b", html, re.I)
-              and not re.search(r"\b[1-9]\d*\s+positions?\b", " ".join(reader.main_text), re.I))
+              and not re.search(
+                  r"\b(?:[1-9]\d*\s+(?:(?:open|active|available|current)\s+)?"
+                  r"(?:positions?|jobs?|roles?|vacanc(?:y|ies))\b|"
+                  r"(?:positions?|jobs?|roles?|vacanc(?:y|ies))\s*[:(]\s*[1-9]\d*\b)",
+                  " ".join(reader.main_text), re.I))
     body_sha = hashlib.sha256(raw).hexdigest()
     return {"records": 0, "listing": usable, "complete": usable, "next": None,
             "page_key": digest(["syde_listing_witness", url, body_sha]),

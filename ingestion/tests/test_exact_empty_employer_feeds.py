@@ -134,6 +134,10 @@ class SydeCurrentWitnessTests(TestCase):
             self.BOARD.replace(b"</main>", b'<a href="/job/123">Active role</a></main>'),
             self.BOARD.replace(b"</main>", b'<a rel="next" href="?page=2">Next</a></main>'),
             self.BOARD.replace(b"</main>", b"<h2>Engineering - 1 position</h2></main>"),
+            self.BOARD.replace(b"</main>", b"<h2>2 open positions</h2></main>"),
+            self.BOARD.replace(b"</main>", b"<p>3 vacancies</p></main>"),
+            self.BOARD.replace(b"</main>", b"<p>Open positions: 2</p></main>"),
+            self.BOARD.replace(b"</main>", b"<p>Available roles (4)</p></main>"),
             self.BOARD.replace(b"</main>", b'<script type="application/ld+json">{"@type":"JobPosting"}</script></main>'),
         ):
             with self.subTest(body=body):
