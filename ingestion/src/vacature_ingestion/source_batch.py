@@ -475,6 +475,83 @@ def wp_category_witness(task, url, raw, meta, state):
                  "scope": "public_category_list_only"}}
 
 
+# The existing WPMU DEV card profile and registered employer page can
+# corroborate the bounded RSS response. No published total or terminal
+# marker is assumed: a matching public list is not complete pagination.
+WPMU_FEED = "https://wpmudev.com/careers/feed/"
+WPMU_LISTING = "https://wpmudev.com/careers/"
+
+
+def wpmu_feed_task(task):
+    return (task.get("base_url") == WPMU_FEED and explicit_feed_task(task)
+            and task.get("scope") == "bounded_employer_feed")
+
+
+def wpmu_listing_expected(task, url, root, records, state):
+    if (not wpmu_feed_task(task) or url != WPMU_FEED or state.get("pages")
+            or state.get("cursor") is not None or not records or root.tag != "rss"
+            or len(root.findall("channel")) != 1
+            or root.findtext("channel/title") !=
+                "Jobs – WPMU DEV – Your All-in-One WordPress Platform"
+            or len(root.findall("channel/item")) != len(records)):
+        return None
+    roles = [exact_role_url(r.get("link"), WPMU_LISTING) for r in records]
+    if not all(roles) or len(set(roles)) != len(roles):
+        return None
+    return {"listing_url": WPMU_LISTING, "roles": sorted(roles)}
+
+
+def wpmu_listing_cursor(task, state):
+    if not wpmu_feed_task(task) or state.get("cursor") != WPMU_LISTING:
+        return False
+    pages = state.get("pages", [])
+    expected = pages[0].get("wpmu_listing_expected") if len(pages) == 1 else None
+    if (not isinstance(expected, dict) or expected.get("listing_url") != WPMU_LISTING
+            or pages[0].get("url") != WPMU_FEED
+            or not re.fullmatch(r"[0-9a-f]{64}", str(pages[0].get("body_sha256")))
+            or not isinstance(expected.get("roles"), list) or not expected["roles"]
+            or len(expected["roles"]) != pages[0].get("record_count")
+            or any(not isinstance(v, str) or exact_role_url(v, WPMU_LISTING) != v
+                   for v in expected["roles"])
+            or len(set(expected["roles"])) != len(expected["roles"])):
+        raise FeedContractError("wpmu_listing_checkpoint_unverifiable")
+    return True
+
+
+def wpmu_listing_observation(task, url, raw, meta, state):
+    if not wpmu_listing_cursor(task, state) or url != WPMU_LISTING:
+        raise FeedContractError("wpmu_listing_url_mismatch")
+    feed_roles = set(state["pages"][0]["wpmu_listing_expected"]["roles"])
+    html_task = dict(task, kind="html", base_url=WPMU_LISTING, params={})
+    visible = ListingHTML()
+    visible.feed(raw.decode("utf-8", "strict"))
+    visible.close()
+    if re.search(r"verify (?:that )?you are human|checking your browser|attention required|access denied|just a moment",
+                 " ".join(visible.visible), re.I):
+        raise StopScan("challenge_or_access_denied")
+    # Reuse the reviewed exact WPMU card profile, not arbitrary page anchors.
+    cards = official_role_cards(html_task, url, raw, meta, {"page": 1, "cursor": None})
+    card_roles = {r["url"] for r in cards}
+    linked_roles = {u for h, _ in visible.links
+                    if (u := exact_role_url(h, WPMU_LISTING)) is not None}
+    usable = bool(cards) and card_roles == linked_roles
+    extra = [r for r in cards if usable and r["url"] not in feed_roles]
+    body_sha = hashlib.sha256(raw).hexdigest()
+    found = [c for r in extra if (c := candidate(r, html_task)) is not None]
+    for c in found:
+        c["listing_evidence"].update(response_url=url, response_sha256=body_sha)
+    return {"records": len(extra), "listing": usable, "complete": False, "next": None,
+            "page_key": digest(["wpmu_listing_witness", url, body_sha]),
+            "candidates": found, "remotejobs_ids": [], "remotejobs_total": None,
+            "wpmu_listing_witness": {
+                "scope": "visible_official_cards_only", "usable": usable,
+                "feed_role_count": len(feed_roles), "visible_card_count": len(card_roles),
+                "exact_roles_matched": usable and card_roles == feed_roles,
+                "additional_visible_roles": len(card_roles - feed_roles) if usable else None,
+                "feed_roles_not_visible": len(feed_roles - card_roles) if usable else None,
+                "catalogue_complete": False}}
+
+
 def teamtailor_paged(task):
     spec = TEAMTAILOR_FEEDS.get(task.get("base_url"))
     return bool(spec and task.get("kind") == "rss"
@@ -1220,7 +1297,10 @@ def empty_employer_feed(task, url, meta, state, records, *, clean_empty_xml=Fals
 def parse_page(task,url,raw,meta,state):
     if wp_category_witness_cursor(task, state):
         return wp_category_witness(task, url, raw, meta, state)
+    if wpmu_listing_cursor(task, state):
+        return wpmu_listing_observation(task, url, raw, meta, state)
     wp_expected=None
+    wpmu_expected=None
     kind=task["kind"]
     records=[]
     remotejobs_ids=[]
@@ -1379,6 +1459,10 @@ def parse_page(task,url,raw,meta,state):
                 wp_expected = wp_category_expected(task, url, root, records, state)
                 if wp_expected is not None:
                     next_cursor = wp_expected["archive_url"]
+                else:
+                    wpmu_expected = wpmu_listing_expected(task, url, root, records, state)
+                    if wpmu_expected is not None:
+                        next_cursor = WPMU_LISTING
     elif kind=="fourdayweek":
         data=json.loads(raw)
         params=task.get("params",{})
@@ -1783,6 +1867,7 @@ def parse_page(task,url,raw,meta,state):
             "remotejobs_total": (data["pagination"]["total"] if kind=="remotejobs" else None),
             "remotejobs_ids": remotejobs_ids,
             **({"wordpress_category_expected": wp_expected} if wp_expected is not None else {}),
+            **({"wpmu_listing_expected": wpmu_expected} if wpmu_expected is not None else {}),
             **({"teamtailor_ids": teamtailor_ids, "teamtailor_roles": teamtailor_roles} if teamtailor_paged(task) else {}),
             **({"smartrecruiters_total": smartrecruiters_total,
                 "smartrecruiters_ids": smartrecruiters_ids} if kind == "smartrecruiters" else {})}
@@ -1794,7 +1879,7 @@ def task_url(task,state):
     cursor=state.get("cursor")
     if teamtailor_paged(task):
         params["offset"]=teamtailor_offset(task,state)
-    elif wp_category_witness_cursor(task, state):
+    elif wp_category_witness_cursor(task, state) or wpmu_listing_cursor(task, state):
         return cursor
     elif explicit_feed_task(task) and cursor is not None:
         return validated_feed_cursor(task, cursor)
@@ -1904,7 +1989,8 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
     def ready(task):
         item=state["tasks"][task["task_id"]]
         return (item["status"] not in TERMINAL
-                or (resume_partial and item.get("reason")=="page_budget_reached_cursor_preserved"
+                or (resume_partial and item["status"]=="partial"
+                    and item.get("reason")=="page_budget_reached_cursor_preserved"
                     and item.get("cursor") is not None)
                 or (retry_transient and item["status"]=="unavailable"
                     and item.get("reason") in RETRYABLE and item.get("retry_count",0)<1))
@@ -1997,7 +2083,8 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                     s["pages"][-1]["official_no_hiring_statement"]=obs["official_no_hiring_statement"]
                 if obs.get("empty_employer_feed"):
                     s["pages"][-1]["empty_employer_feed"]=obs["empty_employer_feed"]
-                for evidence_key in ("wordpress_category_expected", "wordpress_category_witness"):
+                for evidence_key in ("wordpress_category_expected", "wordpress_category_witness",
+                                     "wpmu_listing_expected", "wpmu_listing_witness"):
                     if evidence_key in obs:
                         s["pages"][-1][evidence_key]=obs[evidence_key]
                 s["candidates"].extend(obs["candidates"])
@@ -2014,6 +2101,12 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                     s["page"]+=1
                     s["status"]="partial"
                     s["reason"]=UNPROVEN_PAGINATION_REASON
+                elif "wpmu_listing_witness" in obs:
+                    s["status"]="partial"
+                    witness=obs["wpmu_listing_witness"]
+                    s["reason"]=("wpmu_visible_listing_unconfirmed" if not witness["usable"] else
+                                 "wpmu_visible_listing_matches_feed" if witness["exact_roles_matched"] else
+                                 "wpmu_visible_listing_differs_from_feed")
                 elif "wordpress_category_witness" in obs:
                     s["status"]="partial"
                     s["reason"]="wordpress_category_catalogue_unconfirmed"
@@ -2041,7 +2134,7 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                              else "page_budget_reached_cursor_preserved")
         except StopScan as e:
             s["status"],s["reason"],s["http_status"]=e.status,e.reason,e.http_status
-            if wp_category_witness_cursor(task, s):
+            if wp_category_witness_cursor(task, s) or wpmu_listing_cursor(task, s):
                 # A denied/unavailable witness never erases the valid feed.
                 s["status"]="partial"
                 s["cursor"]=None
@@ -2057,6 +2150,11 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
             s["status"],s["reason"]="unavailable",str(e)
         except (ValueError,ET.ParseError,RecursionError):
             s["status"],s["reason"]="unavailable","invalid_provider_payload_or_pagination"
+        if (s["status"]=="unavailable" and wpmu_feed_task(task)
+                and s.get("cursor")==WPMU_LISTING and s.get("pages")):
+            # Never erase the already retained feed or replay a failed witness.
+            s["status"]="partial"
+            s["cursor"]=None
         s["finished_at"]=now()
         update(key,s)
         return key,s["status"]
@@ -2155,8 +2253,25 @@ def task_continuation(plan, state):
             action = "unproven_listing_end_no_cursor"
         else:
             action = "manual_evidence_review_no_replay"
-        items.append({"task_id": task_id, "status": status, "reason": reason,
-                      "has_saved_cursor": cursor is not None, "action": action})
+        item_out={"task_id": task_id, "status": status, "reason": reason,
+                  "has_saved_cursor": cursor is not None, "action": action}
+        if action == "unproven_listing_end_no_cursor":
+            base = task.get("base_url")
+            spec = EXPLICIT_FEED_SOURCES.get(base)
+            if explicit_feed_task(task) and spec == ("rss", "we-work-remotely"):
+                item_out["required_evidence"] = "publisher_rss_continuation_or_explicit_provider_permission"
+            elif wpmu_feed_task(task):
+                item_out["required_evidence"] = "published_employer_total_or_terminal_marker"
+            elif (base == "https://syde.jobs.personio.com/xml"
+                  and task.get("params") == {"language": "en"}
+                  and any(p.get("empty_employer_feed", {}).get("evidence_kind")
+                          == "empty_validated_personio_xml" for p in item.get("pages", []))):
+                item_out["required_evidence"] = "current_official_employer_confirmation_empty_language_feed"
+            elif explicit_feed_task(task) and spec == ("jsonfeed", "trulyremotework"):
+                item_out["required_evidence"] = "published_json_feed_next_url_or_total"
+            elif explicit_feed_task(task) and spec == ("rss", "authentic-jobs"):
+                item_out["required_evidence"] = "published_rss_continuation_or_authorized_api"
+        items.append(item_out)
     return {"items": items, "counts": dict(Counter(x["action"] for x in items)),
             "plan_sha256": plan["plan_sha256"], "automatic_fetch": False}
 
@@ -2221,6 +2336,12 @@ def report(plan,state,*,target=7,web_queries=()):
                    if "wordpress_category_witness" in page]
         if witnesses:
             sources[-1]["wordpress_category_witnesses"]=witnesses
+        wpmu_witnesses=[{"url":page["url"],"body_sha256":page["body_sha256"],
+                         "checked_at":page["checked_at"],**page["wpmu_listing_witness"]}
+                        for task_state in tasks for page in task_state["pages"]
+                        if "wpmu_listing_witness" in page]
+        if wpmu_witnesses:
+            sources[-1]["wpmu_listing_witnesses"]=wpmu_witnesses
         sources[-1]["listing_outcome"]=outcome
     candidates={}
     for s in state["tasks"].values():
