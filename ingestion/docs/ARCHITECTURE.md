@@ -6,7 +6,7 @@ The runner owns public read acquisition, source-specific parsing, bounded normal
 
 It does not own discovery priorities, WordPress relevance, candidate fit/evidence scoring, remote/language/salary eligibility policy, Applications, outreach or submission.
 
-The live `Vacature Register` owns source activation. Repository source specs are technical board/account targets only. Before an explicitly requested scan, the caller checks the live `Bronnen` tab. Only sources with `active` status qualify; specs bound to an employer also require an active matching employer row. Failure to read the Register blocks acquisition.
+For new searches, the live `Vacature Register` supplies policy and private history; the reviewed data catalog and authorized per-run bindings determine acquisition according to [the current provider contract](PROVIDER-CHAIN.md). The old Bronnen activation model below applies only to compatibility maintenance of historical registered adapters, not the normal data-first search.
 
 ## Identity
 
@@ -34,7 +34,7 @@ The runner starts as one bounded process with provider pagination and SQLite sta
 
 ## Source roster
 
-The runner consumes known provider board/account specifications after live Register activation filtering. Discovery of new board slugs remains upstream in `vacature-search` and registered sources; this runner does not become a second discovery-policy owner.
+The current data-first planner consumes reviewed provider board/account specifications and independently authorized dynamic bindings. Historical registered adapter maintenance retains its existing Bronnen filtering. The runner does not become a second discovery-policy owner.
 
 ## Technical CLI source gate
 

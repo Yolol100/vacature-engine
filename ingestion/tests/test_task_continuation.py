@@ -1,7 +1,7 @@
 """Data-first checkpoint handoff: no network or synthetic coverage promotion."""
 import unittest
 
-from vacature_ingestion.source_batch import task_continuation
+from vacature_ingestion.source_batch import task_continuation, task_ready
 
 
 class TaskContinuationTests(unittest.TestCase):
@@ -32,6 +32,30 @@ class TaskContinuationTests(unittest.TestCase):
         self.assertEqual(result["plan_sha256"], "fixture")
         self.assertFalse(result["automatic_fetch"])
         self.assertTrue(all("cursor" not in x for x in result["items"]))
+
+    def test_readiness_preserves_exact_cursor_and_retry_rules(self):
+        for item, expected in (
+            ({"status": "not_reached"}, (True, True, True)),
+            ({"status": "complete_query"}, (False, False, False)),
+            ({"status": "page_only"}, (False, False, False)),
+            ({"status": "partial", "reason": "page_budget_reached_cursor_preserved",
+              "cursor": 2}, (False, True, True)),
+            ({"status": "partial", "reason": "page_budget_reached_cursor_preserved",
+              "cursor": None}, (False, False, False)),
+            ({"status": "partial", "reason": "provider_page_cap_reached_cursor_preserved",
+              "cursor": 2}, (False, False, False)),
+            ({"status": "unavailable", "reason": "timeout_or_reset"}, (False, False, True)),
+            ({"status": "unavailable", "reason": "timeout_or_reset",
+              "retry_count": 1}, (False, False, False)),
+            ({"status": "unavailable", "reason": "invalid_provider_payload_or_pagination"},
+             (False, False, False)),
+            ({"status": "blocked", "reason": "http_429"}, (False, False, False)),
+        ):
+            with self.subTest(item=item):
+                self.assertEqual((task_ready(item),
+                                  task_ready(item, resume_partial=True),
+                                  task_ready(item, resume_partial=True, retry_transient=True)),
+                                 expected)
 
     def test_retry_exhaustion_is_not_a_resume(self):
         plan = {"plan_sha256": "fixture", "tasks": [{"task_id": "a"}, {"task_id": "b"}]}

@@ -13,6 +13,7 @@ from vacature_ingestion.current_discovery import (
     registered_plan, registered_scan, prepare_registered_review, registered_scan_with_review,
 )
 from vacature_ingestion.source_batch import task_url
+from vacature_ingestion.current_discovery import _imported_listing
 from test_current_discovery import config
 from test_source_batch import row, FixtureReader
 
@@ -80,7 +81,10 @@ class ImportedReviewTests(unittest.TestCase):
     def test_private_mapping_reuses_text_without_network_or_claim_disclosure(self):
         rep = imported_report()
         before = copy.deepcopy(rep)
-        result = prepare(rep)
+        with patch("vacature_ingestion.current_discovery._imported_listing",
+                   wraps=_imported_listing) as validate:
+            result = prepare(rep)
+            self.assertEqual(validate.call_count, 1)
         c, = result["queue"]
         mapping = c["technical_requirement_review"]
         self.assertGreaterEqual(mapping["explicit_technical_requirements"], 2)

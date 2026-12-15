@@ -33,6 +33,9 @@ live Config, CV evidence and prior applications. All current original-date,
 NL-remote, high-income, salary, language, ownership, fit and history gates
 remain mandatory. A provisional record never counts toward five verified roles.
 
+Operational goal: timely, relevant, fully verified new vacancies, not a 100% historical pagination score. Preserve all source and task evidence, but do not retry terminal bounded feeds without a published continuation or run another full scan merely to improve the completeness metric. Complete or bounded terminal tasks do not require an empty follow-up batch. Saved runnable cursors and explicitly authorized transient retry decisions remain intact. No provider outreach, additional credentials, or new background searches are required by this goal.
+For an explicitly new search, acquire a fresh run even on the same Amsterdam date. Reuse a matching same-day receipt only when continuing that same request. Use the exact existing policy, plan, report and engine checks; never replay a full run as recovery. Verify each remaining unique official role once, in parallel within the existing reader limits; only use targeted external discovery for an unmet verified target.
+
 ## Dynamic discovery and optional legacy research
 
 When needed, the existing external_query_plan and prepare_external_hits
@@ -154,7 +157,31 @@ api_ats_feed_first is the replacement mode. The old direct
 scripts/one_pass_vacancies.py live CLI fails closed; its private history and
 ranking helpers remain importable. Older parser/receipt and explicit technical
 adapter fixtures remain for compatibility, not automatic primary acquisition.
-The existing live NovaCloud discovery worker is pinned to the verified
+### Current acquisition release (verified 2026-12-15/16 UTC)
+
+At the verified 2026-12-15/16 acquisition checkpoint, the NovaCloud worker
+and protected `main` both reported `67b34509f6f8516366a549405dd796cc0ceacf30` ([PR #445](https://github.com/Yolol100/vacature-engine/pull/445)).
+The retained production receipt proves 25/25 source IDs reached, 33/41
+complete tasks, 8 partial tasks without saved cursors, and 59 network pages.
+Source reach (100%) and proven task completion (80.49%) are separate metrics.
+The existing 18 approved egress hosts cover the 15 task hosts per the released
+plan; this does not authorize any additional host, DNS pin, path or source
+access. A new live run requires the existing fresh owner-gated offline plan
+and egress preflight. Do not replay a full scan to inflate coverage.
+
+[PR #446](https://github.com/Yolol100/vacature-engine/pull/446) is parked,
+with its tested branch and evidence retained, but no isolated live witness
+validation. Experimental Freehire PR #436 is also parked; the existing
+optional fallback remains. Do not merge or deploy these experiments merely
+because CI is green. Do not use
+GitHub Actions for live searches or a generic shell to bypass the fixed worker.
+For rollback, verify the previously authorized exact release and its retained
+recovery evidence before any production action; no new rollback is authorized
+by this documentation. The specialist review pin remains separate.
+
+### Historical acquisition release (2026-12-13)
+
+The earlier NovaCloud discovery worker was pinned to the verified
 acquisition release b40402439172d0a8ec18f55fdad29a3416626dcb (PR #434,
 deployed 2026-12-13). Its tree is identical to tested candidate
 217df46752e0386b2e3a1ddf98ea2fb489b31728. PR #432 acquisition release
@@ -189,7 +216,7 @@ This is one existing workflow, not a second live worker or scoring system.
 PRs #428 and #430 change private assessment rules and their tests/docs
 only. PR #430 leaves the acquisition planner, source_batch, deploy
 manifest, policy, role matcher, official-page and ranking modules unchanged.
-The approved acquisition worker is at the PR #434 live pin above; the private review boundary remains separate.
+The current acquisition worker is at the PR #445 live pin above; the private review boundary remains separate.
 The private evidence-index function imported by current_discovery retains
 its behavior; the updated source-check, optional scoring and original-date
 proof rules are used in private assessment, not registered_scan.
