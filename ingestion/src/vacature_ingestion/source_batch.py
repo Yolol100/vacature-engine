@@ -294,6 +294,172 @@ def rss_next_links(root):
             if node.get("rel") == "next"]
 
 
+# The WordPress Jobs category template publishes its term count, the
+# category/feed links, and one bookmark per job row. Use that exact public
+# page as an end-of-list witness, never the capped homepage or candidate list.
+# https://github.com/WordPress/wordpress.org/tree/trunk/jobs.wordpress.net
+WP_CATEGORY_FEEDS = {
+    url: url.removesuffix("feed/") for url, spec in EXPLICIT_FEED_SOURCES.items()
+    if spec == ("rss", "wordpress-jobs")
+}
+
+
+def wp_category_archive(task):
+    return WP_CATEGORY_FEEDS.get(task.get("base_url")) if explicit_feed_task(task) else None
+
+
+def wp_category_role(value):
+    u = safe_url(value)
+    if (u.netloc != "jobs.wordpress.net" or u.query
+            or not re.fullmatch(r"/job/[a-z0-9-]+/?", u.path)):
+        raise FeedContractError("wordpress_category_role_identity")
+    return u.path.rstrip("/")
+
+
+def wp_category_expected(task, url, root, records, state):
+    archive = wp_category_archive(task)
+    if (not archive or url != task["base_url"] or state.get("pages")
+            or state.get("cursor") is not None or root.tag != "rss"
+            or len(root.findall("channel")) != 1):
+        return None
+    channel = root.find("channel")
+    if ([n.text for n in channel.findall("link")] != [archive]
+            or len(channel.findall("item")) != len(records)):
+        return None
+    try:
+        roles = [wp_category_role(r.get("link")) for r in records]
+    except (StopScan, FeedContractError):
+        return None
+    if len(roles) != len(set(roles)):
+        return None
+    return {"archive_url": archive, "roles": sorted(roles)}
+
+
+def wp_category_witness_cursor(task, state):
+    archive = wp_category_archive(task)
+    if not archive or state.get("cursor") != archive:
+        return False
+    pages = state.get("pages", [])
+    expected = pages[0].get("wordpress_category_expected") if len(pages) == 1 else None
+    if (not isinstance(expected, dict) or expected.get("archive_url") != archive
+            or pages[0].get("url") != task["base_url"]
+            or not re.fullmatch(r"[0-9a-f]{64}", str(pages[0].get("body_sha256")))
+            or not isinstance(expected.get("roles"), list)
+            or len(expected["roles"]) != pages[0].get("record_count")
+            or any(not isinstance(v, str) or not re.fullmatch(r"/job/[a-z0-9-]+", v)
+                   for v in expected["roles"])
+            or len(expected["roles"]) != len(set(expected["roles"]))):
+        raise FeedContractError("wordpress_category_witness_checkpoint")
+    return True
+
+
+class WordPressCategoryHTML(HTMLParser):
+    """Only the jobs-group/category header and exact bookmark job rows."""
+    VOID = frozenset("area base br col embed hr img input link meta param source track wbr".split())
+
+    def __init__(self, slug):
+        super().__init__(convert_charrefs=True)
+        self.slug = slug
+        self.stack = []
+        self.groups = 0
+        self.headers = 0
+        self.counts = []
+        self.category_links = []
+        self.feed_links = []
+        self.roles = []
+        self.navigation = False
+        self.malformed = False
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        classes = set((a.get("class") or "").split())
+        hidden = (tag in {"head", "script", "style", "template", "noscript"}
+                  or "hidden" in a or str(a.get("aria-hidden")).lower() == "true"
+                  or bool(re.search(r"(display\s*:\s*none|visibility\s*:\s*hidden)",
+                                    a.get("style") or "", re.I))
+                  or any(x[2] for x in self.stack))
+        if not hidden and tag == "div" and "jobs-group" in classes:
+            self.groups += 1
+        in_group = not hidden and any("jobs-group" in x[1] for x in self.stack)
+        header = in_group and tag == "h2" and {"job-cat-item", "job-cat-item-" + self.slug} <= classes
+        if header:
+            self.headers += 1
+        in_header = in_group and any(x[3] for x in self.stack)
+        capture = in_header and tag == "span" and "posts-count" in classes
+        if in_group and tag == "a":
+            href = a.get("href")
+            if in_header:
+                self.category_links.append(href)
+            if any("jobs-count" in x[1] for x in self.stack):
+                self.feed_links.append(href)
+            if any("job-title" in x[1] for x in self.stack) and "bookmark" in (a.get("rel") or "").split():
+                self.roles.append(href)
+        if in_group and ("paging-navigation" in classes or "next" in (a.get("rel") or "").split()):
+            self.navigation = True
+        if tag not in self.VOID:
+            self.stack.append((tag, classes, hidden, header, [] if capture else None))
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in self.VOID:
+            self.handle_endtag(tag)
+
+    def handle_data(self, data):
+        for item in self.stack:
+            if item[4] is not None:
+                item[4].append(data)
+
+    def handle_endtag(self, tag):
+        if tag in self.VOID:
+            return
+        # HTML optional closing tags elsewhere in the page are not relevant.
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                tail = self.stack[i:]
+                for j, item in enumerate(tail):
+                    if item[4] is not None:
+                        self.counts.append("".join(item[4]).strip())
+                        if j:
+                            self.malformed = True
+                if any(x[3] for x in tail[1:]):
+                    self.malformed = True
+                del self.stack[i:]
+                return
+
+
+def wp_category_witness(task, url, raw, meta, state):
+    if not wp_category_witness_cursor(task, state) or url != wp_category_archive(task):
+        raise FeedContractError("wordpress_category_witness_url")
+    expected = state["pages"][0]["wordpress_category_expected"]["roles"]
+    archive = wp_category_archive(task)
+    slug = archive.rstrip("/").rsplit("/", 1)[-1]
+    count = None
+    matched = False
+    if (meta.get("status") == 200
+            and str(meta.get("content_type", "")).partition(";")[0].strip().lower() == "text/html"):
+        p = WordPressCategoryHTML(slug)
+        p.feed(raw.decode("utf-8", "strict"))
+        p.close()
+        if (p.groups == p.headers == 1 and not p.malformed
+                and not any("jobs-group" in x[1] for x in p.stack)
+                and len(p.counts) == 1 and re.fullmatch(r"\([0-9]{1,5}\)", p.counts[0])
+                and set(p.category_links) == {archive, task["base_url"]}
+                and p.feed_links == [task["base_url"]]):
+            count = int(p.counts[0][1:-1])
+            try:
+                roles = [wp_category_role(v) for v in p.roles]
+                matched = (not p.navigation and count == len(roles) == len(expected)
+                           and len(set(roles)) == count and sorted(roles) == expected)
+            except (StopScan, FeedContractError):
+                pass
+    return {"records": 0, "listing": matched, "complete": matched, "next": None,
+            "page_key": digest(["wordpress_category_witness", url, hashlib.sha256(raw).hexdigest()]),
+            "candidates": [], "remotejobs_ids": [], "remotejobs_total": None,
+            "wordpress_category_witness": {"declared_total": count,
+                 "feed_role_count": len(expected), "exact_roles_matched": matched,
+                 "scope": "public_category_list_only"}}
+
+
 def teamtailor_paged(task):
     spec = TEAMTAILOR_FEEDS.get(task.get("base_url"))
     return bool(spec and task.get("kind") == "rss"
@@ -1037,6 +1203,9 @@ def empty_employer_feed(task, url, meta, state, records, *, clean_empty_xml=Fals
 
 
 def parse_page(task,url,raw,meta,state):
+    if wp_category_witness_cursor(task, state):
+        return wp_category_witness(task, url, raw, meta, state)
+    wp_expected=None
     kind=task["kind"]
     records=[]
     remotejobs_ids=[]
@@ -1191,6 +1360,10 @@ def parse_page(task,url,raw,meta,state):
             teamtailor_ids, teamtailor_roles, next_cursor, complete = teamtailor_page(task, url, root, records, state)
         elif explicit_feed_task(task):
             next_cursor = feed_next(task, url, state, rss_next_links(root), records)
+            if next_cursor is None:
+                wp_expected = wp_category_expected(task, url, root, records, state)
+                if wp_expected is not None:
+                    next_cursor = wp_expected["archive_url"]
     elif kind=="fourdayweek":
         data=json.loads(raw)
         params=task.get("params",{})
@@ -1594,6 +1767,7 @@ def parse_page(task,url,raw,meta,state):
             "page_key":page_key,"candidates":found,
             "remotejobs_total": (data["pagination"]["total"] if kind=="remotejobs" else None),
             "remotejobs_ids": remotejobs_ids,
+            **({"wordpress_category_expected": wp_expected} if wp_expected is not None else {}),
             **({"teamtailor_ids": teamtailor_ids, "teamtailor_roles": teamtailor_roles} if teamtailor_paged(task) else {}),
             **({"smartrecruiters_total": smartrecruiters_total,
                 "smartrecruiters_ids": smartrecruiters_ids} if kind == "smartrecruiters" else {})}
@@ -1605,6 +1779,8 @@ def task_url(task,state):
     cursor=state.get("cursor")
     if teamtailor_paged(task):
         params["offset"]=teamtailor_offset(task,state)
+    elif wp_category_witness_cursor(task, state):
+        return cursor
     elif explicit_feed_task(task) and cursor is not None:
         return validated_feed_cursor(task, cursor)
     elif kind in {"himalayas","remoshift","arbeitnow","fourdayweek"}:
@@ -1806,11 +1982,15 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                     s["pages"][-1]["official_no_hiring_statement"]=obs["official_no_hiring_statement"]
                 if obs.get("empty_employer_feed"):
                     s["pages"][-1]["empty_employer_feed"]=obs["empty_employer_feed"]
+                for evidence_key in ("wordpress_category_expected", "wordpress_category_witness"):
+                    if evidence_key in obs:
+                        s["pages"][-1][evidence_key]=obs[evidence_key]
                 s["candidates"].extend(obs["candidates"])
                 s["cursor"]=obs["next"]
                 if obs["complete"]:
                     s["status"]="complete_query"
-                    s["reason"]=("official_no_active_hiring_statement_observed" if obs.get("official_no_hiring_statement") else
+                    s["reason"]=("wordpress_category_total_and_roles_match" if obs.get("wordpress_category_witness") else
+                                 "official_no_active_hiring_statement_observed" if obs.get("official_no_hiring_statement") else
                                  "documented_end_of_query_or_tenant_listing")
                 elif not obs["listing"] and is_unproven_pagination_route(task):
                     # A source-specific unproven HTML page with rel=next is
@@ -1819,6 +1999,9 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                     s["page"]+=1
                     s["status"]="partial"
                     s["reason"]=UNPROVEN_PAGINATION_REASON
+                elif "wordpress_category_witness" in obs:
+                    s["status"]="partial"
+                    s["reason"]="wordpress_category_catalogue_unconfirmed"
                 elif obs["next"] is None:
                     s["status"]="partial" if obs["listing"] else "page_only"
                     s["reason"]=("official_no_active_hiring_statement_observed" if obs.get("official_no_hiring_statement") else
@@ -1843,6 +2026,10 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                              else "page_budget_reached_cursor_preserved")
         except StopScan as e:
             s["status"],s["reason"],s["http_status"]=e.status,e.reason,e.http_status
+            if wp_category_witness_cursor(task, s):
+                # A denied/unavailable witness never erases the valid feed.
+                s["status"]="partial"
+                s["cursor"]=None
         except ssl.SSLError:
             s["status"],s["reason"]="unavailable","tls_failure"
         except socket.gaierror as e:
@@ -2013,6 +2200,12 @@ def report(plan,state,*,target=7,web_queries=()):
             outcome=sources[-1]["status"]
         else:
             outcome="listing_unconfirmed"
+        witnesses=[{"url":page["url"],"body_sha256":page["body_sha256"],
+                    "checked_at":page["checked_at"],**page["wordpress_category_witness"]}
+                   for task_state in tasks for page in task_state["pages"]
+                   if "wordpress_category_witness" in page]
+        if witnesses:
+            sources[-1]["wordpress_category_witnesses"]=witnesses
         sources[-1]["listing_outcome"]=outcome
     candidates={}
     for s in state["tasks"].values():
