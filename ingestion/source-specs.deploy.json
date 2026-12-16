@@ -876,38 +876,6 @@
     }
   },
   {
-    "source_id": "ashby",
-    "source_type": "ats",
-    "adapter": "ashby",
-    "account": "seon",
-    "employer": "SEON",
-    "listing_language": "en",
-    "max_jobs": 1000,
-    "max_response_bytes": 1048576,
-    "timeout_seconds": 7,
-    "retries": 0,
-    "options": {
-      "release_candidate": "free-ats-20261216",
-      "registry_source_id": "company-free-ats-ashby-seon"
-    }
-  },
-  {
-    "source_id": "ashby",
-    "source_type": "ats",
-    "adapter": "ashby",
-    "account": "devsavant",
-    "employer": "DevSavant",
-    "listing_language": "en",
-    "max_jobs": 1000,
-    "max_response_bytes": 1048576,
-    "timeout_seconds": 7,
-    "retries": 0,
-    "options": {
-      "release_candidate": "free-ats-20261216",
-      "registry_source_id": "company-free-ats-ashby-devsavant"
-    }
-  },
-  {
     "source_id": "personio",
     "source_type": "ats",
     "adapter": "personio",
@@ -971,54 +939,6 @@
     "options": {
       "release_candidate": "free-ats-20261216",
       "registry_source_id": "company-free-ats-workable-kanopi"
-    }
-  },
-  {
-    "source_id": "ashby",
-    "source_type": "ats",
-    "adapter": "ashby",
-    "account": "onhires",
-    "employer": "OnHires",
-    "listing_language": "en",
-    "max_jobs": 1000,
-    "max_response_bytes": 1048576,
-    "timeout_seconds": 7,
-    "retries": 0,
-    "options": {
-      "release_candidate": "free-ats-20261216",
-      "registry_source_id": "company-free-ats-ashby-onhires"
-    }
-  },
-  {
-    "source_id": "ashby",
-    "source_type": "ats",
-    "adapter": "ashby",
-    "account": "hirehangar",
-    "employer": "Hire Hangar",
-    "listing_language": "en",
-    "max_jobs": 1000,
-    "max_response_bytes": 1048576,
-    "timeout_seconds": 7,
-    "retries": 0,
-    "options": {
-      "release_candidate": "free-ats-20261216",
-      "registry_source_id": "company-free-ats-ashby-hirehangar"
-    }
-  },
-  {
-    "source_id": "ashby",
-    "source_type": "ats",
-    "adapter": "ashby",
-    "account": "scale army careers",
-    "employer": "Scale Army Careers",
-    "listing_language": "en",
-    "max_jobs": 1000,
-    "max_response_bytes": 1048576,
-    "timeout_seconds": 7,
-    "retries": 0,
-    "options": {
-      "release_candidate": "free-ats-20261216",
-      "registry_source_id": "company-free-ats-ashby-scale-army-careers"
     }
   }
 ]

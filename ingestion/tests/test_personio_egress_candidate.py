@@ -29,9 +29,9 @@ class CandidateEgressTests(unittest.TestCase):
         with patch("vacature_ingestion.free_ats_candidate.socket.getaddrinfo", return_value=[row(ip)]):
             self.assertEqual(ipv4_pin(host, ip), ip)
 
-    def test_exact_nine_and_no_foreign_policy(self):
+    def test_exact_four_and_no_foreign_policy(self):
         specs = json.loads((Path(__file__).resolve().parents[1] / "source-specs.deploy.json").read_text())
-        self.assertEqual(len(scoped_plan(config(), specs)["tasks"]), 9)
+        self.assertEqual(len(scoped_plan(config(), specs)["tasks"]), 4)
         with self.assertRaises(ValueError):
             scoped_plan({**config(), "allowed_work_locations": "DE"}, specs)
 
@@ -39,7 +39,7 @@ class CandidateEgressTests(unittest.TestCase):
         r = {"register_writes": 0, "verified_count": 0}
         self.assertFalse(completed("searxng", dict(r, status="blocked")))
         self.assertTrue(completed("searxng", dict(r, status="completed")))
-        tasks = [{"url": str(i), "status": "complete_query", "pages": 1} for i in range(9)]
+        tasks = [{"url": str(i), "status": "complete_query", "pages": 1} for i in range(4)]
         self.assertTrue(completed("ats", dict(r, tasks=tasks)))
-        tasks[4].update(status="blocked", pages=0)
+        tasks[3].update(status="blocked", pages=0)
         self.assertFalse(completed("ats", dict(r, tasks=tasks)))

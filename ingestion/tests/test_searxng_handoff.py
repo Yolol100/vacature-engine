@@ -75,21 +75,21 @@ class HandoffTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load(p)
 
-    def test_staged_catalog_exact_nine_without_silent_release(self):
+    def test_staged_catalog_four_without_silent_release(self):
         a = data_first_plan(config(), SPECS, today=TODAY)
         b = data_first_plan(config(), SPECS, today=TODAY, include_release_candidates=True)
         old = {x["task_id"] for x in a["tasks"]}
         added = [t for t in b["tasks"] if t["task_id"] not in old]
         self.assertEqual(len(a["tasks"]), 41)
-        self.assertEqual(len(added), 9)
-        self.assertEqual(len(b["tasks"]), 50)
+        self.assertEqual(len(added), 4)
+        self.assertEqual(len(b["tasks"]), 45)
         self.assertTrue(all(t["max_response_bytes"] == 1048576 and t["max_records"] == 1000 for t in added))
         self.assertEqual({urlsplit(t["base_url"]).hostname for t in added},
-            {"api.ashbyhq.com", "apply.workable.com", "verdure.jobs.personio.de",
+            {"apply.workable.com", "verdure.jobs.personio.de",
              "mtr-rechtsanwaltsgesellschaft-mbh.jobs.personio.de"})
         self.assertTrue(all(t["kind"] != "html" for t in added))
         staged = [s for s in SPECS if s.get("options",{}).get("release_candidate")]
-        allowed, _ = filter_source_specs(staged, {"ashby","workable","personio"})
+        allowed, _ = filter_source_specs(staged, {"workable","personio"})
         self.assertEqual(allowed, [])
         with self.assertRaises(ValueError):
             data_first_plan(config(), SPECS[:-1], today=TODAY, include_release_candidates=True)

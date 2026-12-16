@@ -7,7 +7,7 @@ from .current_discovery import data_first_plan
 from .source_batch import PublicReader, StopScan, digest, safe_url
 
 PERSONIO = frozenset({"verdure.jobs.personio.de", "mtr-rechtsanwaltsgesellschaft-mbh.jobs.personio.de"})
-PRIOR = frozenset({"api.ashbyhq.com", "apply.workable.com"})
+PRIOR = frozenset({"apply.workable.com"})
 EXACT = PERSONIO | PRIOR
 MAX_BYTES = 1048576
 MAX_RECORDS = 1000
@@ -22,7 +22,7 @@ def scoped_plan(config, specs):
     b = data_first_plan(config, specs, include_release_candidates=True)
     old = {t["task_id"] for t in a["tasks"]}
     added = [t for t in b["tasks"] if t["task_id"] not in old]
-    if len(added) != 9 or {urlsplit(t["base_url"]).hostname for t in added} != EXACT:
+    if len(added) != 4 or {urlsplit(t["base_url"]).hostname for t in added} != EXACT:
         raise ValueError("Unexpected candidate routes")
     if any(t.get("max_response_bytes") != MAX_BYTES or t.get("max_records") != MAX_RECORDS for t in added):
         raise ValueError("Candidate task budget changed")
@@ -52,7 +52,7 @@ def scoped_reader(pins):
     if set(pins) != EXACT or any(not ipaddress.IPv4Address(ip).is_global
                                  or ipaddress.IPv4Address(ip).is_multicast
                                  or ipaddress.IPv4Address(ip).is_reserved for ip in pins.values()):
-        raise ValueError("Exactly four public hostname pins required")
+        raise ValueError("Exactly three public hostname pins required")
 
     class CandidateReader(PublicReader):
         def _raw(self, url, limit=MAX_BYTES):
@@ -75,6 +75,6 @@ def completed(stage, receipt):
     if stage != "ats":
         return False
     tasks = receipt.get("tasks", ())
-    return (len(tasks) == 9 and len({item["url"] for item in tasks}) == 9
+    return (len(tasks) == 4 and len({item["url"] for item in tasks}) == 4
             and all(item.get("pages", 0) > 0 and item.get("status") == "complete_query"
                     for item in tasks))

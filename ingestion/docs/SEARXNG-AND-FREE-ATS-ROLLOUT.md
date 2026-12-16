@@ -6,15 +6,14 @@ The existing connector-first vacancy worker and the live Vacature Register remai
 
 ## Verified public feeds in this branch
 
-Nine accounts were checked against their public JSON/XML job endpoints (HTTP 200 and a parseable jobs collection) on 2026-12-16:
+Four accounts were checked against their public JSON/XML job endpoints (HTTP 200 and a parseable jobs collection) on 2026-12-16:
 
-- Ashby: `seon`, `devsavant`, `onhires`, `hirehangar`, `scale army careers`.
-- Personio: `verdure` (German), `mtr-rechtsanwaltsgesellschaft-mbh` (German).
+- - Personio: `verdure` (German), `mtr-rechtsanwaltsgesellschaft-mbh` (German).
 - Workable: `ebeacon`, `kanopi`.
 
-The manifest stages the exact nine sources with a 1 MiB response cap, 1,000 records, 7-second timeout, zero retries and a maximum of eight tasks per data-first batch. The default 41-task plan remains unchanged; explicit candidate planning produces 50 tasks. The candidate flag is not an egress authorization.
+The manifest stages the exact four sources with a 1 MiB response cap, 1,000 records, 7-second timeout, zero retries and a maximum of eight tasks per data-first batch. The default 41-task plan remains unchanged; explicit candidate planning produces 50 tasks. The candidate flag is not an egress authorization.
 
-Some returned WordPress-titled roles; this does **not** prove Dutch eligibility or salary. Existing Greenhouse, Lever and Ashby adapters remain in place. Each employer is a distinct source instance and must be deduplicated by exact role URL or stable ATS role ID, not company name.
+Some returned WordPress-titled roles; this does **not** prove Dutch eligibility or salary. Existing Greenhouse, Lever and Existing Ashby adapters remain in place, but Ashby candidate tenants are excluded from this rollout. Each employer is a distinct source instance and must be deduplicated by exact role URL or stable ATS role ID, not company name.
 
 ## Local search provider
 
