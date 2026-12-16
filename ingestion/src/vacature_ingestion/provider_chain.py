@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -167,8 +168,12 @@ def _checked_result(value, planned):
                    visited_urls=urls, hits=hits)
 
 
-def searxng_search(queries, port, engines, *, excluded=(), timeout=8):
+def searxng_search(queries, port, engines, *, excluded=(), timeout=8, min_interval=0):
     """Only an operator-approved local instance; no public instance rotation."""
+    if (type(timeout) not in (int, float) or not 0 < timeout <= 12
+            or type(min_interval) not in (int, float) or not 0 <= min_interval <= 8):
+        raise ValueError("Invalid search time or rate limit")
+    queries = _queries(queries)
     if type(port) is not int or not 1024 <= port <= 65535:
         raise ValueError("Invalid local SearXNG port")
     if (not isinstance(engines, (list, tuple)) or not 1 <= len(engines) <= 8
@@ -185,7 +190,7 @@ def searxng_search(queries, port, engines, *, excluded=(), timeout=8):
     if len(engines)>1:
         outcomes = []
         for engine in engines:
-            part = searxng_search(queries, port, [engine], excluded=excluded, timeout=timeout)
+            part = searxng_search(queries, port, [engine], excluded=excluded, timeout=timeout, min_interval=min_interval)
             hits.extend(part["hits"])
             attempted.extend(part["queries"])
             urls.extend(part.get("result_urls", []))
@@ -198,10 +203,16 @@ def searxng_search(queries, port, engines, *, excluded=(), timeout=8):
                           queries=list(dict.fromkeys(attempted)), hits=hits[:MAX_HITS],
                           result_urls=urls),
                 "engine_outcomes":outcomes}
+    last_request = None
     for query in queries:
         attempted.append(query)
         seen = set()
         for page in range(1, 4):
+            if last_request is not None:
+                remaining = min_interval - (time.monotonic() - last_request)
+                if remaining > 0:
+                    time.sleep(remaining)
+            last_request = time.monotonic()
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
             try:
                 conn.request("GET", "/search?" + urlencode({"q": query, "format": "json",

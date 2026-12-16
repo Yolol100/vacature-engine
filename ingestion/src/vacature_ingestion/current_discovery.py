@@ -333,7 +333,7 @@ def prepare_ats_catalog_csv(csv_path, *, blocked_route_prefixes=()):
             "verified_count": 0, "register_writes": 0}
 
 
-def data_first_plan(config, specs, *, bindings=None, today=None):
+def data_first_plan(config, specs, *, bindings=None, today=None, include_release_candidates=False):
     """Primary current discovery plan, independent of legacy source rows.
 
     A binding is a same-day, owner/controller-reviewed employer-to-public-ATS
@@ -357,6 +357,32 @@ def data_first_plan(config, specs, *, bindings=None, today=None):
                 if isinstance(s, dict) and s.get("adapter") in _DATA_ADAPTERS
                 and required_registry_ids(s) <= rows.keys()
                 and (s.get("adapter") != "weworkremotely" or s.get("account") in _WWR_FEEDS)]
+    # A staged manifest entry is not an owner egress grant. The existing
+    # fixed release defaults to the unchanged plan until explicit promotion.
+    if type(include_release_candidates) is not bool:
+        raise ValueError("Explicit release candidate selection required")
+    staged = [s for s in specs if isinstance(s, dict)
+              and s.get("options", {}).get("release_candidate") == "free-ats-20261216"]
+    selected = [s for s in selected if not s.get("options", {}).get("release_candidate")]
+    if include_release_candidates:
+        expected = {("ashby", a) for a in ("seon", "devsavant", "onhires",
+                    "hirehangar", "scale army careers")} | {
+                    ("personio", "verdure"), ("personio", "mtr-rechtsanwaltsgesellschaft-mbh"),
+                    ("workable", "ebeacon"), ("workable", "kanopi")}
+        if len(staged) != len(expected) or {(s.get("adapter"), s.get("account")) for s in staged} != expected:
+            raise ValueError("Exact reviewed release candidate inventory required")
+        for spec in staged:
+            spec = copy.deepcopy(spec)
+            provider, account = spec["adapter"], spec["account"]
+            if provider not in rows:
+                rows[provider] = dict(source_id=provider, source_name=provider + " public ATS",
+                    source_type="ats", base_url=_DYNAMIC_PROVIDERS[provider], access_mode="official_ats", status="active")
+            sid = "data-tenant-" + digest([provider, account.casefold(), "global"])[:24]
+            spec["options"]["registry_source_id"] = sid
+            rows[sid] = dict(source_id=sid, source_name=spec["employer"],
+                source_type="employer_direct", base_url=_DYNAMIC_PROVIDERS[provider],
+                access_mode="official_ats", status="active")
+            selected.append(spec)
     def identity(spec):
         return (spec.get("adapter"), str(spec.get("account", "")).casefold(),
                 spec.get("options", {}).get("api_region", "global"))
@@ -660,7 +686,7 @@ def prepare_registered_review(report, *, prior_role_urls, candidate_evidence, co
             "verified_count": 0, "register_writes": 0, "network_requests": 0}
 
 
-def registered_scan(plan, directory, *, target=5, batches=20, batch_size=32,
+def registered_scan(plan, directory, *, target=5, batches=20, batch_size=8,
                     page_cap=6, retry_transient=False, reader=None, on_batch=None):
     """Trusted caller's bounded registered-only scan using one private checkpoint.
 
@@ -691,7 +717,8 @@ def registered_scan(plan, directory, *, target=5, batches=20, batch_size=32,
     prior_digest = None
     for _ in range(batches):
         state = run_batch(plan, directory / "checkpoint.json", reader=reader,
-                          limit=batch_size, page_cap=page_cap, resume_partial=True,
+                          limit=min(batch_size, 8) if plan.get("source_strategy") == "api_ats_feed_first" else batch_size,
+                          page_cap=page_cap, resume_partial=True,
                           retry_transient=retry_transient)
         result = build_report(plan, state, target=target)
         if plan.get("source_strategy") == "api_ats_feed_first":
@@ -1126,7 +1153,7 @@ def main(argv=None):
     if args.phase in {"plan", "hydrate", "review"} or (args.phase == "data-plan" and "today" in data):
         data["today"] = date.fromisoformat(data["today"])
     if args.phase == "data-plan":
-        if set(data) - {"config", "bindings", "today"}:
+        if set(data) - {"config", "bindings", "today", "include_release_candidates"}:
             parser.error("Only policy and reviewed current bindings are accepted")
         data["specs"] = _load(Path(__file__).resolve().parents[2] / "source-specs.deploy.json")
     action = {"data-plan": data_first_plan, "plan": external_query_plan, "prepare": prepare_external_hits,

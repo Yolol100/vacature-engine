@@ -12,11 +12,15 @@ Nine accounts were checked against their public JSON/XML job endpoints (HTTP 200
 - Personio: `verdure` (German), `mtr-rechtsanwaltsgesellschaft-mbh` (German).
 - Workable: `ebeacon`, `kanopi`.
 
+The manifest stages the exact nine sources with a 1 MiB response cap, 1,000 records, 7-second timeout, zero retries and a maximum of eight tasks per data-first batch. The default 41-task plan remains unchanged; explicit candidate planning produces 50 tasks. The candidate flag is not an egress authorization.
+
 Some returned WordPress-titled roles; this does **not** prove Dutch eligibility or salary. Existing Greenhouse, Lever and Ashby adapters remain in place. Each employer is a distinct source instance and must be deduplicated by exact role URL or stable ATS role ID, not company name.
 
 ## Local search provider
 
 `provider_chain.advance(..., searxng={"port": 18080, "engines": ["bing"]})` opts into local-only search and skips Exa/ChatGPT browser stages. Without this explicit argument, legacy behavior is preserved. The Google provider remains retired; Google is not reintroduced through the local SearXNG adapter. Only approved independent upstreams (`bing`, `brave`, `mojeek`) may be requested; a local listener and upstream terms must be verified before enabling.
+
+The candidate handoff module provides explicit controller collect and offline worker import phases. The envelope binds to the exact fixed public query round with a digest, permits only the fixed loopback endpoint and Bing, and uses bounded request time, pacing, input size and hit count. It is not a signature or a new authorization mechanism. Keep the files private and pass them only via the existing trusted controller boundary. The isolated worker must never connect to SearXNG itself. Snippets with explicit foreign-residency restrictions or without material WordPress hints are held, not verified.
 
 The SearXNG process on NovaCloud currently binds `127.0.0.1:18080`. This is not sufficient proof that the isolated vacancy worker can reach it. Never weaken the worker's DNS/egress gate or reuse the n8n SSRF exception for the vacancy worker. Establish an explicitly approved local-only transport and test it separately before promotion.
 
@@ -26,7 +30,7 @@ The SearXNG process on NovaCloud currently binds `127.0.0.1:18080`. This is not 
 2. Validate every new feed's source ownership, parser response, stable job identity, geographic relevance and terms; exclude non-NL roles at final review.
 3. Reconcile the 18 pinned egress hosts with each new source endpoint and authorize only necessary exact hosts through the existing owner-gated release mechanism.
 4. Rebuild the fixed data-first plan, inspect source/task/host diffs, and run a network-free plan check before any live run.
-5. Confirm local SearXNG connectivity from the **actual** worker sandbox; use bounded queries and no unapproved upstream rotation.
+5. Confirm local SearXNG connectivity on the controller and prove the worker imports only the bounded handoff under its unchanged network isolation. Integrate with the existing owner-gated runtime before promotion.
 6. Activate via the existing verified release path with rollback and readback. Never directly patch the active worker, its allowlist, or the live Register.
 
 This document does not authorize or claim a production deployment.

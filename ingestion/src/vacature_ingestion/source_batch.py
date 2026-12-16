@@ -26,7 +26,7 @@ from html.parser import HTMLParser
 from html import unescape
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree as ET
 
@@ -717,6 +717,26 @@ def routes_for(rows, specs, policy):
         adapter, account = spec.get("adapter"), spec.get("account")
         if not isinstance(account, str):
             continue
+        staged = (policy.get("data_only") is True
+                  and spec.get("options", {}).get("release_candidate") == "free-ats-20261216")
+        if staged:
+            staged_ids = [sid for sid in ids if re.fullmatch(r"data-tenant-[a-f0-9]{24}", sid)]
+            if len(staged_ids) != 1:
+                continue
+            # Only these fixed, previously reviewed tenants; no arbitrary paths.
+            if adapter == "ashby" and account in {"seon", "devsavant", "onhires", "hirehangar", "scale army careers"}:
+                add(ids, "https://api.ashbyhq.com/posting-api/job-board/" + quote(account, safe=""),
+                    "ashby", {"includeCompensation": "true"}, "tenant_listing")
+            elif adapter == "personio" and account in {"verdure", "mtr-rechtsanwaltsgesellschaft-mbh"}:
+                add(ids, f"https://{account}.jobs.personio.de/xml", "personio",
+                    {"language": "de"}, "tenant_language_listing")
+            elif adapter == "workable" and account in {"ebeacon", "kanopi"}:
+                add(ids, f"https://apply.workable.com/api/v1/widget/accounts/{account}",
+                    "workable", {"details": "true"}, "tenant_listing")
+            for key in source_tasks.get(staged_ids[0], []):
+                tasks[key]["max_response_bytes"] = 1048576
+                tasks[key]["max_records"] = 1000
+            continue
         if not ACCOUNT.fullmatch(account):
             opts = spec.get("options", {})
             if (policy.get("data_only") is not True
@@ -984,7 +1004,9 @@ class PublicReader:
             con.close()
             sock.close()
 
-    def get(self,url):
+    def get(self,url, *, max_response_bytes=MAX_BYTES):
+        if type(max_response_bytes) is not int or not 1 <= max_response_bytes <= MAX_BYTES:
+            raise ValueError("Invalid response cap")
         u = safe_url(url)
         host = u.hostname
         # 4dayweek terms authorize the documented API, not automated site
@@ -1024,7 +1046,7 @@ class PublicReader:
             if pause>0:
                 time.sleep(pause)
             try:
-                meta,raw = self._raw(url)
+                meta,raw = self._raw(url,max_response_bytes)
             finally:
                 self.last[host] = time.monotonic()
             status = meta["status"]
@@ -1826,12 +1848,13 @@ def parse_page(task,url,raw,meta,state):
                         raise ValueError("gitlab_full_listing_identity_total_or_content")
                 if kind=="greenhouse" and isinstance(data.get("meta"),dict) and data["meta"].get("total") not in (None,len(records)):
                     complete=False
-    if len(records)>20000 or any(not isinstance(x,dict) for x in records):
+    if len(records)>task.get("max_records", 20000) or any(not isinstance(x,dict) for x in records):
         raise ValueError("invalid_record_shape")
     if kind in {"ashby", "lever"}:
         account = safe_url(task["base_url"]).path.rstrip("/").rsplit("/", 1)[-1]
-        if "." in account:
-            if not valid_board_account(kind, account):
+        if "." in account or account == "scale%20army%20careers":
+            if not (valid_board_account(kind, account)
+                    or (kind == "ashby" and account == "scale%20army%20careers")):
                 raise ValueError("invalid_dotted_board_account")
             board_host = "jobs.ashbyhq.com" if kind == "ashby" else (
                 "jobs.eu.lever.co" if safe_url(task["base_url"]).hostname == "api.eu.lever.co" else "jobs.lever.co")
@@ -2066,7 +2089,13 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
             while len(s["pages"])<page_limit:
                 url=task_url(task,s)
                 s["attempted_at"]=now()
-                meta,raw=reader.get(url)
+                cap=task.get("max_response_bytes")
+                if cap is not None and isinstance(reader, PublicReader):
+                    meta,raw=reader.get(url,max_response_bytes=cap)
+                else:
+                    meta,raw=reader.get(url)
+                if cap is not None and len(raw)>cap:
+                    raise StopScan("response_cap","unavailable")
                 obs=parse_page(task,url,raw,meta,s)
                 s["page_keys"].append(obs["page_key"])
                 if teamtailor_paged(task):
@@ -2175,6 +2204,8 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
 
 
 def run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_partial=False,retry_transient=False,recover_interrupted=True):
+    if isinstance(plan, dict) and plan.get("source_strategy") == "api_ats_feed_first" and type(limit) is int:
+        limit = min(limit, 8)
     # The private checkpoint has exactly one writer. An interrupted lock is
     # deliberately not removed automatically; inspect ownership before recovery.
     path=Path(path)
@@ -2197,7 +2228,7 @@ def job_key(c):
         ({"boards.greenhouse.io","job-boards.greenhouse.io","boards.eu.greenhouse.io","job-boards.eu.greenhouse.io"},r"^/([A-Za-z0-9_-]+)/jobs/([0-9]+)(?:/apply)?$","greenhouse"),
         ({"jobs.lever.co","jobs.eu.lever.co"},r"^/([A-Za-z0-9_.-]+)/([a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})(?:/apply)?$","lever"),
         ({"apply.workable.com"},r"^/(?:[A-Za-z0-9_-]+/)?j/([A-Za-z0-9_-]+)(?:/apply)?$","workable"),
-        ({"jobs.ashbyhq.com"},r"^/([A-Za-z0-9_.-]+)/([a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})(?:/application)?$","ashby"),
+        ({"jobs.ashbyhq.com"},r"^/([A-Za-z0-9_.-]+|scale%20army%20careers)/([a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})(?:/application)?$","ashby"),
         ({"join.com"},r"^/companies/([A-Za-z0-9_-]+)/([0-9]+)-[A-Za-z0-9-]+$","join"),
     ]
     for candidate_url in (url,c.get("apply_url_hint")):
