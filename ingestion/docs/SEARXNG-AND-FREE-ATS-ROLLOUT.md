@@ -8,12 +8,12 @@ The existing connector-first vacancy worker and the live Vacature Register remai
 
 Four accounts were checked against their public JSON/XML job endpoints (HTTP 200 and a parseable jobs collection) on 2026-12-16:
 
-- - Personio: `verdure` (German), `mtr-rechtsanwaltsgesellschaft-mbh` (German).
+- Personio: `verdure` (German), `mtr-rechtsanwaltsgesellschaft-mbh` (German).
 - Workable: `ebeacon`, `kanopi`.
 
-The manifest stages the exact four sources with a 1 MiB response cap, 1,000 records, 7-second timeout, zero retries and a maximum of eight tasks per data-first batch. The default 41-task plan remains unchanged; explicit candidate planning produces 50 tasks. The candidate flag is not an egress authorization.
+The manifest stages the exact four sources with a 1 MiB response cap, 1,000 records, 7-second timeout, zero retries and a maximum of eight tasks per data-first batch. The default 41-task plan remains unchanged; explicit candidate planning produces 45 tasks. The candidate flag is not an egress authorization.
 
-Some returned WordPress-titled roles; this does **not** prove Dutch eligibility or salary. Existing Greenhouse, Lever and Existing Ashby adapters remain in place, but Ashby candidate tenants are excluded from this rollout. Each employer is a distinct source instance and must be deduplicated by exact role URL or stable ATS role ID, not company name.
+Some returned WordPress-titled roles; this does **not** prove Dutch eligibility or salary. Existing Greenhouse and Lever adapters remain in place, but Ashby candidate tenants are excluded from this rollout. Each employer is a distinct source instance and must be deduplicated by exact role URL or stable ATS role ID, not company name.
 
 ## Local search provider
 
@@ -36,7 +36,7 @@ This document does not authorize or claim a production deployment.
 
 ## Isolated candidate entry point
 
-The existing discovery CLI adds the candidate controller phase `searxng-handoff --input PLAN --out RECEIPT`, which accepts only the bounded current external plan. The integrated ATS/systemd acceptance command `scripts/accept_free_ats_candidate.py controller` calls that same runtime dispatch. It accepts a local owner-reviewed test policy and optionally a completed registered-phase receipt. Without a receipt it first closes the bounded nine-source candidate scan and derives its gap list from the observed source outcomes. The production broker and its live policy are not changed by this entry point.
+The existing discovery CLI adds the candidate controller phase `searxng-handoff --input PLAN --out RECEIPT`, which accepts only the bounded current external plan. The integrated ATS/systemd acceptance command `scripts/accept_free_ats_candidate.py controller` calls that same runtime dispatch. It accepts a local owner-reviewed test policy and optionally a completed registered-phase receipt. Without a receipt it first closes the bounded four-source candidate scan and derives its gap list from the observed source outcomes. The production broker and its live policy are not changed by this entry point.
 
 Run from a readable, root-owned candidate checkout outside the systemd private temporary mounts. The trusted controller calls SearXNG on 127.0.0.1:18080, then uses a bounded stdin pipe to distribute the plan-bound handoff. The importer runs as the vacancy service user with only AF_UNIX and IPAddressDeny=any. It checks that creating an AF_INET socket fails before processing the handoff. The ATS unit retains IPAddressDeny=any and permits only the four exact host pins and the local DNS stub; the HTTPS reader validates the hostname, DNS pin and TLS identity independently. Shared CDN addresses never authorize other hostnames.
 
