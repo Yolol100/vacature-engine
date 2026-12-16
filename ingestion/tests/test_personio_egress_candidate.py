@@ -2,7 +2,7 @@ import json
 import unittest
 import socket
 from unittest.mock import patch
-from vacature_ingestion.free_ats_candidate import ipv4_pin, scoped_plan
+from vacature_ingestion.free_ats_candidate import completed, ipv4_pin, scoped_plan
 from vacature_ingestion.source_batch import StopScan
 from test_current_discovery import config
 from pathlib import Path
@@ -34,3 +34,12 @@ class CandidateEgressTests(unittest.TestCase):
         self.assertEqual(len(scoped_plan(config(), specs)["tasks"]), 9)
         with self.assertRaises(ValueError):
             scoped_plan({**config(), "allowed_work_locations": "DE"}, specs)
+
+    def test_returned_partial_receipt_is_not_acceptance(self):
+        r = {"register_writes": 0, "verified_count": 0}
+        self.assertFalse(completed("searxng", dict(r, status="blocked")))
+        self.assertTrue(completed("searxng", dict(r, status="completed")))
+        tasks = [{"url": str(i), "status": "complete_query", "pages": 1} for i in range(9)]
+        self.assertTrue(completed("ats", dict(r, tasks=tasks)))
+        tasks[4].update(status="blocked", pages=0)
+        self.assertFalse(completed("ats", dict(r, tasks=tasks)))

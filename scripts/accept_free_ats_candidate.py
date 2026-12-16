@@ -16,7 +16,7 @@ sys.path[:0] = [str(ROOT / "ingestion/src"), str(ROOT / "src")]
 
 from vacature_ingestion.controller_handoff import controller_to_worker, worker_main
 from vacature_ingestion.current_discovery import external_query_plan
-from vacature_ingestion.free_ats_candidate import EXACT, MAX_BATCH, ipv4_pin, scoped_plan, scoped_reader
+from vacature_ingestion.free_ats_candidate import EXACT, MAX_BATCH, completed, ipv4_pin, scoped_plan, scoped_reader
 from vacature_ingestion.source_batch import report, run_batch
 
 
@@ -108,8 +108,7 @@ def main():
                 or row.get("pagination_complete") is not True}
         result = search_launch(receipt, gaps)
         print(json.dumps({"stage": "searxng", **result}), flush=True)
-        if (not all(task["pages"] > 0 for task in ats["tasks"])
-                or result["status"] != "completed"):
+        if not completed("ats", ats) or not completed("searxng", result):
             raise SystemExit(2)
         return
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -120,6 +119,8 @@ def main():
             try:
                 result = future.result()
                 result.pop("registered_receipt", None)
+                if not completed(name, result):
+                    errors.append(name)
                 print(json.dumps({"stage": name, **result}), flush=True)
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 errors.append(name)

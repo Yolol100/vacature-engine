@@ -64,3 +64,17 @@ def scoped_reader(pins):
             return super()._raw(url, min(limit, MAX_BYTES))
 
     return CandidateReader(timeout=TIMEOUT)
+
+
+def completed(stage, receipt):
+    """A returned receipt is not success unless the actual stage closed."""
+    if receipt.get("verified_count") != 0 or receipt.get("register_writes") != 0:
+        return False
+    if stage == "searxng":
+        return receipt.get("status") == "completed"
+    if stage != "ats":
+        return False
+    tasks = receipt.get("tasks", ())
+    return (len(tasks) == 9 and len({item["url"] for item in tasks}) == 9
+            and all(item.get("pages", 0) > 0 and item.get("status") == "complete_query"
+                    for item in tasks))
