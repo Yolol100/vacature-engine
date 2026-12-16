@@ -11,6 +11,7 @@ import json
 import os
 import re
 import sqlite3
+import time
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -21,7 +22,7 @@ from .source_batch import (TERMS, MATCH, PublicReader, atomic_json, credential_q
 
 ORDER = ("exa", "chatgpt_web_browser", "google", "searxng", "direct_sources", "local_index")
 EXTERNAL = ORDER[:3]  # Historical evidence attribution; no retired provider execution.
-RETIRED_PROVIDERS = frozenset({"google", "searxng"})
+RETIRED_PROVIDERS = frozenset({"google"})
 STATUSES = {"completed", "blocked", "unavailable", "not_reached"}
 MAX_HITS = 2000
 
@@ -167,8 +168,12 @@ def _checked_result(value, planned):
                    visited_urls=urls, hits=hits)
 
 
-def searxng_search(queries, port, engines, *, excluded=(), timeout=8):
+def searxng_search(queries, port, engines, *, excluded=(), timeout=8, min_interval=0):
     """Only an operator-approved local instance; no public instance rotation."""
+    if (type(timeout) not in (int, float) or not 0 < timeout <= 12
+            or type(min_interval) not in (int, float) or not 0 <= min_interval <= 8):
+        raise ValueError("Invalid search time or rate limit")
+    queries = _queries(queries)
     if type(port) is not int or not 1024 <= port <= 65535:
         raise ValueError("Invalid local SearXNG port")
     if (not isinstance(engines, (list, tuple)) or not 1 <= len(engines) <= 8
@@ -177,7 +182,7 @@ def searxng_search(queries, port, engines, *, excluded=(), timeout=8):
         raise ValueError("Explicit approved upstream engines required")
     # Never route a blocked Google provider through a metasearch wrapper.
     # Known independent web-index choices only; operator still confirms terms.
-    if any(e not in {"mojeek", "brave"} for e in engines):
+    if any(e not in {"mojeek", "brave", "bing"} for e in engines):
         raise ValueError("Only explicitly authorized independent search engines are supported")
     if any("!" in q for q in queries):
         raise ValueError("SearXNG engine-selection query syntax is not allowed")
@@ -185,7 +190,7 @@ def searxng_search(queries, port, engines, *, excluded=(), timeout=8):
     if len(engines)>1:
         outcomes = []
         for engine in engines:
-            part = searxng_search(queries, port, [engine], excluded=excluded, timeout=timeout)
+            part = searxng_search(queries, port, [engine], excluded=excluded, timeout=timeout, min_interval=min_interval)
             hits.extend(part["hits"])
             attempted.extend(part["queries"])
             urls.extend(part.get("result_urls", []))
@@ -198,10 +203,16 @@ def searxng_search(queries, port, engines, *, excluded=(), timeout=8):
                           queries=list(dict.fromkeys(attempted)), hits=hits[:MAX_HITS],
                           result_urls=urls),
                 "engine_outcomes":outcomes}
+    last_request = None
     for query in queries:
         attempted.append(query)
         seen = set()
         for page in range(1, 4):
+            if last_request is not None:
+                remaining = min_interval - (time.monotonic() - last_request)
+                if remaining > 0:
+                    time.sleep(remaining)
+            last_request = time.monotonic()
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
             try:
                 conn.request("GET", "/search?" + urlencode({"q": query, "format": "json",
@@ -407,6 +418,20 @@ def advance(plan, directory, queries, *, excluded=(), response=None,
             start = pending["started_at"] if pending else now()
             if provider in RETIRED_PROVIDERS:
                 value = _result("not_reached", "retired_by_user")
+            elif searxng is not None and provider in {"exa", "chatgpt_web_browser"}:
+                # The free local search provider supersedes paid/browser discovery.
+                # This does not bypass caller exclusions or alter direct ATS reads.
+                value = _result("not_reached", "local_searxng_selected")
+            elif provider == "searxng" and searxng is None:
+                value = _result("not_reached", "local_searxng_not_configured")
+            elif provider == "searxng" and provider not in excluded:
+                if not isinstance(searxng, dict) or set(searxng) != {"port", "engines"}:
+                    raise ValueError("Explicit local SearXNG port and approved engines required")
+                try:
+                    value = searxng_search(queries, searxng["port"], searxng["engines"])
+                except (ValueError, OSError, TypeError) as exc:
+                    value = _result("unavailable", "local_searxng_" + type(exc).__name__)
+                # Search hits are discovery hints, never verified employer evidence.
             elif provider in excluded:
                 value = _result("not_reached", "excluded_by_caller")
             elif provider in EXTERNAL:

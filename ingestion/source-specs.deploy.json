@@ -874,5 +874,71 @@
       "registry_source_id": "company-storyblok",
       "original_date_detail_limit": 8
     }
+  },
+  {
+    "source_id": "personio",
+    "source_type": "ats",
+    "adapter": "personio",
+    "account": "verdure",
+    "employer": "VERDURE GmbH",
+    "listing_language": "de",
+    "max_jobs": 1000,
+    "options": {
+      "language": "de",
+      "release_candidate": "free-ats-20261216",
+      "registry_source_id": "company-free-ats-personio-verdure"
+    },
+    "max_response_bytes": 1048576,
+    "timeout_seconds": 7,
+    "retries": 0
+  },
+  {
+    "source_id": "personio",
+    "source_type": "ats",
+    "adapter": "personio",
+    "account": "mtr-rechtsanwaltsgesellschaft-mbh",
+    "employer": "MTR Rechtsanwaltsgesellschaft mbH",
+    "listing_language": "de",
+    "max_jobs": 1000,
+    "options": {
+      "language": "de",
+      "release_candidate": "free-ats-20261216",
+      "registry_source_id": "company-free-ats-personio-mtr-rechtsanwaltsgesellschaft-mbh"
+    },
+    "max_response_bytes": 1048576,
+    "timeout_seconds": 7,
+    "retries": 0
+  },
+  {
+    "source_id": "workable",
+    "source_type": "ats",
+    "adapter": "workable",
+    "account": "ebeacon",
+    "employer": "Ebeacon",
+    "listing_language": "en",
+    "max_jobs": 1000,
+    "max_response_bytes": 1048576,
+    "timeout_seconds": 7,
+    "retries": 0,
+    "options": {
+      "release_candidate": "free-ats-20261216",
+      "registry_source_id": "company-free-ats-workable-ebeacon"
+    }
+  },
+  {
+    "source_id": "workable",
+    "source_type": "ats",
+    "adapter": "workable",
+    "account": "kanopi",
+    "employer": "Kanopi Studios",
+    "listing_language": "en",
+    "max_jobs": 1000,
+    "max_response_bytes": 1048576,
+    "timeout_seconds": 7,
+    "retries": 0,
+    "options": {
+      "release_candidate": "free-ats-20261216",
+      "registry_source_id": "company-free-ats-workable-kanopi"
+    }
   }
 ]

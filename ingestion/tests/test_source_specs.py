@@ -88,7 +88,7 @@ _DEPLOY_OPTION_FIELDS = {
     "canonical_verification_required", "query", "sort",
     "refresh_semantics", "tag", "rss_fallback_url",
     "feed_delay_hours", "provider_date_not_original", "api_region",
-    "country", "max_pages",
+    "country", "max_pages", "release_candidate",
 }
 
 
@@ -113,9 +113,10 @@ def _validate_deploy_spec_contract(specs: object) -> None:
         if source_id not in _DEPLOY_SOURCE_IDS[adapter]:
             raise ValueError("Unapproved adapter to Register source binding")
         account = spec.get("account")
-        if not isinstance(account, str) or not re.fullmatch(
+        staged = (spec.get("options", {}).get("release_candidate") == "free-ats-20261216")
+        if not isinstance(account, str) or not (re.fullmatch(
             r"[A-Za-z0-9][A-Za-z0-9_-]{0,80}", account
-        ):
+        ) or (staged and adapter == "ashby" and account == "scale army careers")):
             raise ValueError("Unsafe ATS account name")
         key = (source_id, account)
         if key in seen:
@@ -132,9 +133,9 @@ def _validate_deploy_spec_contract(specs: object) -> None:
         )
         if spec.get("source_type") != expected_type:
             raise ValueError("Unexpected adapter/source-type combination")
-        if "listing_language" in spec and spec["listing_language"] not in {
-            "en", "nl"
-        }:
+        if "listing_language" in spec and spec["listing_language"] not in (
+            {"en", "nl", "de"} if staged and adapter == "personio" else {"en", "nl"}
+        ):
             raise ValueError("Unapproved listing language")
         jobs = spec.get("max_jobs")
         if type(jobs) is not int or not 1 <= jobs <= 20000:
@@ -172,6 +173,15 @@ def _validate_deploy_spec_contract(specs: object) -> None:
         options = spec.get("options", {})
         if not isinstance(options, dict) or set(options) - _DEPLOY_OPTION_FIELDS:
             raise ValueError("Unexpected nested source options")
+        if "release_candidate" in options:
+            allowed = {("ashby", a) for a in ("seon", "devsavant", "onhires", "hirehangar", "scale army careers")} | {
+                ("personio", "verdure"), ("personio", "mtr-rechtsanwaltsgesellschaft-mbh"),
+                ("workable", "ebeacon"), ("workable", "kanopi")}
+            if (not staged or (adapter, account) not in allowed
+                or options.get("registry_source_id") != "company-free-ats-" + adapter + "-" + account.replace(" ", "-")
+                or spec.get("max_response_bytes") != 1048576 or spec.get("timeout_seconds") != 7
+                or spec.get("retries") != 0 or spec.get("max_jobs") != 1000):
+                raise ValueError("Invalid staged source identity or limits")
         if "country" in options and (adapter != "himalayas" or options["country"] != "NL"):
             raise ValueError("Unapproved country filter")
         if "max_pages" in options and (

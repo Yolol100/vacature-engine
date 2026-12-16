@@ -378,8 +378,9 @@ class DataFirstTests(unittest.TestCase):
         r=Reader()
         with tempfile.TemporaryDirectory() as td, \
              patch("vacature_ingestion.current_discovery.run_batch", wraps=run_batch) as batch:
-            out=registered_scan(p,td,batches=4,batch_size=64,reader=r)
-            self.assertEqual(batch.call_count,1)
+            out=registered_scan(p,td,batches=10,batch_size=64,reader=r)
+            self.assertEqual(batch.call_count,6)
+            self.assertTrue(all(c.kwargs["limit"] <= 8 for c in batch.call_args_list))
         self.assertEqual(len(r.urls),41)
         self.assertEqual(out["source_counts"],{"blocked":25})
         self.assertEqual(out["task_counts"],{"blocked":41})
@@ -399,12 +400,12 @@ class DataFirstTests(unittest.TestCase):
                 if url == "https://authenticjobs.com/job-feed.xml":
                     raise StopScan("bounded_feed_or_unproven_listing_end", "partial")
                 raise StopScan("http_403", http_status=403)
-        for size, expected_batches in ((64, 1), (32, 2)):
+        for size, expected_batches in ((64, 6), (32, 6), (8, 6), (4, 11)):
             with self.subTest(size=size), tempfile.TemporaryDirectory() as td, \
                  patch("vacature_ingestion.current_discovery.run_batch", wraps=run_batch) as batch:
                 reader = Reader()
                 callbacks = []
-                out = registered_scan(p, td, batches=4, batch_size=size,
+                out = registered_scan(p, td, batches=20, batch_size=size,
                                       reader=reader, on_batch=callbacks.append)
                 self.assertEqual(batch.call_count, expected_batches)
                 self.assertEqual(len(callbacks), expected_batches)
@@ -429,9 +430,10 @@ class DataFirstTests(unittest.TestCase):
             with self.subTest(retry=retry), tempfile.TemporaryDirectory() as td, \
                  patch("vacature_ingestion.current_discovery.run_batch", wraps=run_batch) as batch:
                 reader = Reader()
-                out = registered_scan(p, td, batches=4, batch_size=64,
+                out = registered_scan(p, td, batches=10, batch_size=64,
                                       reader=reader, retry_transient=retry)
-                self.assertEqual(batch.call_count, 2 if retry else 1)
+                self.assertEqual(batch.call_count, 6)
+                self.assertTrue(all(c.kwargs["limit"] <= 8 for c in batch.call_args_list))
                 self.assertEqual(reader.urls.count("https://authenticjobs.com/job-feed.xml"), 2 if retry else 1)
                 self.assertEqual(reader.urls.count("https://trulyremotework.com/feed.json"), 1)
                 self.assertEqual(out["task_counts"], {"blocked": 39, "unavailable": 2})
