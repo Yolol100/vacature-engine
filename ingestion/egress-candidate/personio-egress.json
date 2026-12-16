@@ -1,7 +1,10 @@
 {
-  "status": "candidate_owner_approval_required",
-  "hosts": ["verdure.jobs.personio.de", "mtr-rechtsanwaltsgesellschaft-mbh.jobs.personio.de"],
-  "dns_validation": "exact_host_ipv4_preflight_required_before_approval",
+  "status": "candidate_only_no_production_activation",
+  "hosts": {
+    "verdure.jobs.personio.de": "18.238.243.111",
+    "mtr-rechtsanwaltsgesellschaft-mbh.jobs.personio.de": "18.238.243.111"
+  },
+  "dns_validation": "exact_host_and_global_answers_existing_pin_required",
   "systemd_policy": {"IPAddressDeny": "any", "dynamic_dns_pinning": false},
   "limits": {"max_response_bytes": 1048576, "max_records": 1000, "timeout_seconds": 7, "max_batch": 8, "retry_count": 0, "netherlands_eligibility": "verified_explicit_NL_remote_only"},
   "activation": false

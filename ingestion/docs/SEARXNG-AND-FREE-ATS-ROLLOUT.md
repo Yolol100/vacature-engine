@@ -34,3 +34,11 @@ The SearXNG process on NovaCloud currently binds `127.0.0.1:18080`. This is not 
 6. Activate via the existing verified release path with rollback and readback. Never directly patch the active worker, its allowlist, or the live Register.
 
 This document does not authorize or claim a production deployment.
+
+## Isolated candidate entry point
+
+The candidate controller entry point is `scripts/accept_free_ats_candidate.py controller`. It accepts a local owner-reviewed test policy and optionally a completed registered-phase receipt. Without a receipt it first closes the bounded nine-source candidate scan and derives its gap list from the observed source outcomes. The production broker and its live policy are not changed by this entry point.
+
+Run from a readable, root-owned candidate checkout outside the systemd private temporary mounts. The trusted controller calls SearXNG on 127.0.0.1:18080, then uses a bounded stdin pipe to distribute the plan-bound handoff. The importer runs as the vacancy service user with only AF_UNIX and IPAddressDeny=any. It checks that creating an AF_INET socket fails before processing the handoff. The ATS unit retains IPAddressDeny=any and permits only the four exact host pins and the local DNS stub; the HTTPS reader validates the hostname, DNS pin and TLS identity independently. Shared CDN addresses never authorize other hostnames.
+
+The ATS phase uses no retries, source batches of no more than eight, 7-second socket timeout, 1 MiB response cap and 1,000-record cap. The selected policy must constrain applicant work location to NL. All output is provisional: no role is verified and no register write is allowed. A provider exceeding the byte cap remains blocked; do not raise the cap or silently retry.

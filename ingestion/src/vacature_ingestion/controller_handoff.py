@@ -1,65 +1,58 @@
-"""Controller-owned SearXNG collection and isolated, network-free worker import.
-
-The controller writes a private bounded handoff; the worker receives only the
-serialized plan and handoff, never a network endpoint or credential.
-"""
+"""Controller-only collection; a private, bounded pipe to the isolated worker."""
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from .searxng_handoff import MAX_FILE_BYTES, collect, import_handoff
-from .source_batch import atomic_json
+
+
+def _encode(obj):
+    raw = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
+    if len(raw) > MAX_FILE_BYTES:
+        raise ValueError("Handoff exceeds byte budget")
+    return raw
+
+
+def worker_import(raw):
+    if not isinstance(raw, bytes) or len(raw) > MAX_FILE_BYTES:
+        raise ValueError("Handoff exceeds byte budget")
+    packet = json.loads(raw)
+    if not isinstance(packet, dict) or set(packet) != {"plan", "handoff"}:
+        raise ValueError("Invalid controller packet")
+    return import_handoff(**packet, registered_role_urls=[], prior_role_urls=[],
+                          seen_external_urls=[])
 
 
 def controller_to_worker(plan, *, worker_command=None):
-    """Collect on controller, then import in a separately invoked worker.
+    """Collect on the trusted controller and import through an inherited pipe.
 
-    worker_command must be a trusted local executable configured by the owner;
-    it receives only file paths, and must run under the worker's isolation.
+    The configured systemd command is supplied by the deployment, never by a
+    request or by provider output. Workers receive no files or credentials.
     """
-    if not worker_command or not isinstance(worker_command, (list, tuple)):
-        raise ValueError('Explicit isolated worker command required')
+    if (not isinstance(worker_command, (list, tuple)) or not worker_command
+            or not all(isinstance(arg, str) and arg for arg in worker_command)
+            or not worker_command[0].startswith("/")):
+        raise ValueError("Explicit isolated worker command required")
     handoff = collect(plan)
-    if len(json.dumps(handoff).encode('utf-8')) > MAX_FILE_BYTES:
-        raise ValueError('Controller handoff too large')
-    with TemporaryDirectory(prefix='wa-controller-handoff-') as directory:
-        root = Path(directory)
-        os.chmod(root, 0o700)
-        plan_path, handoff_path, output_path = (root / x for x in ('plan.json', 'handoff.json', 'result.json'))
-        atomic_json(plan_path, plan)
-        atomic_json(handoff_path, handoff)
-        for path in (plan_path, handoff_path):
-            os.chmod(path, 0o600)
-        command = [*worker_command, str(plan_path), str(handoff_path), str(output_path)]
-        subprocess.run(command, check=True, timeout=90, env={'PATH': '/usr/bin:/bin'})
-        with output_path.open('rb') as f:
-            raw = f.read(MAX_FILE_BYTES + 1)
-        if len(raw) > MAX_FILE_BYTES:
-            raise ValueError('Worker result too large')
-        result = json.loads(raw)
-        if result.get('controller_plan_sha256') != handoff['plan_sha256'] or result.get('register_writes') != 0 or result.get('verified_count') != 0:
-            raise ValueError('Worker violated discovery-only handoff contract')
-        return result
+    packet = _encode({"plan": plan, "handoff": handoff})
+    p = subprocess.run(worker_command, check=True, timeout=90, input=packet,
+                       stdout=subprocess.PIPE, env={"PATH": "/usr/bin:/bin"})
+    if len(p.stdout) > MAX_FILE_BYTES:
+        raise ValueError("Worker result exceeds byte budget")
+    result = json.loads(p.stdout)
+    if (not isinstance(result, dict)
+            or result.get("controller_plan_sha256") != handoff["plan_sha256"]
+            or result.get("register_writes") != 0 or result.get("verified_count") != 0
+            or result.get("provider_status") != handoff["status"]):
+        raise ValueError("Worker violated discovery-only handoff contract")
+    return result
 
 
-def worker_main(argv=None):
-    args = sys.argv[1:] if argv is None else argv
-    if len(args) != 3:
-        raise ValueError('Expected plan, handoff and output paths')
-    plan_path, handoff_path, out = map(Path, args)
-    for path in (plan_path, handoff_path):
-        if path.stat().st_size > MAX_FILE_BYTES:
-            raise ValueError('Input exceeds bound')
-    plan = json.loads(plan_path.read_text())
-    handoff = json.loads(handoff_path.read_text())
-    result = import_handoff(plan, handoff, registered_role_urls=[], prior_role_urls=[], seen_external_urls=[])
-    atomic_json(out, result)
+def worker_main():
+    sys.stdout.buffer.write(_encode(worker_import(sys.stdin.buffer.read(MAX_FILE_BYTES + 1))))
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     worker_main()
