@@ -1134,9 +1134,14 @@ def _load(path):
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
+def run_controller_handoff(plan):
+    """Run SearXNG only on the trusted controller for an approved fixed plan."""
+    from .controller_handoff import dispatch_systemd
+    return dispatch_systemd(plan)
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Private on-demand external discovery worklist")
-    parser.add_argument("phase", choices=["data-plan", "catalog", "plan", "prepare", "hydrate", "review"])
+    parser.add_argument("phase", choices=["data-plan", "catalog", "plan", "prepare", "hydrate", "review", "searxng-handoff"])
     parser.add_argument("--input", type=Path, required=True,
                         help="Trusted private input JSON, or local public CSV for catalog phase")
     parser.add_argument("--out", type=Path, required=True)
@@ -1147,6 +1152,13 @@ def main(argv=None):
         print(json.dumps({"schema": result["schema"], "batches": result["batches"],
                           "counts": result["counts"], "verified_count": 0, "register_writes": 0}))
         return 0
+    if args.phase == "searxng-handoff":
+        from .searxng_handoff import load
+        result = run_controller_handoff(load(args.input))
+        atomic_json(args.out, result)
+        print(json.dumps({"status": result["provider_status"], "queue_count": len(result["queue"]),
+                          "verified_count": 0, "register_writes": 0}))
+        return 0 if result["provider_status"] == "completed" else 2
     data = _load(args.input)
     if not isinstance(data, dict):
         parser.error("Input must be an object")

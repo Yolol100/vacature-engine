@@ -37,7 +37,7 @@ This document does not authorize or claim a production deployment.
 
 ## Isolated candidate entry point
 
-The candidate controller entry point is `scripts/accept_free_ats_candidate.py controller`. It accepts a local owner-reviewed test policy and optionally a completed registered-phase receipt. Without a receipt it first closes the bounded nine-source candidate scan and derives its gap list from the observed source outcomes. The production broker and its live policy are not changed by this entry point.
+The existing discovery CLI adds the candidate controller phase `searxng-handoff --input PLAN --out RECEIPT`, which accepts only the bounded current external plan. The integrated ATS/systemd acceptance command `scripts/accept_free_ats_candidate.py controller` calls that same runtime dispatch. It accepts a local owner-reviewed test policy and optionally a completed registered-phase receipt. Without a receipt it first closes the bounded nine-source candidate scan and derives its gap list from the observed source outcomes. The production broker and its live policy are not changed by this entry point.
 
 Run from a readable, root-owned candidate checkout outside the systemd private temporary mounts. The trusted controller calls SearXNG on 127.0.0.1:18080, then uses a bounded stdin pipe to distribute the plan-bound handoff. The importer runs as the vacancy service user with only AF_UNIX and IPAddressDeny=any. It checks that creating an AF_INET socket fails before processing the handoff. The ATS unit retains IPAddressDeny=any and permits only the four exact host pins and the local DNS stub; the HTTPS reader validates the hostname, DNS pin and TLS identity independently. Shared CDN addresses never authorize other hostnames.
 

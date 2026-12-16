@@ -14,24 +14,21 @@ from zoneinfo import ZoneInfo
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "ingestion/src"), str(ROOT / "src")]
 
-from vacature_ingestion.controller_handoff import controller_to_worker, worker_main
-from vacature_ingestion.current_discovery import external_query_plan
+from vacature_ingestion.controller_handoff import worker_main
+from vacature_ingestion.current_discovery import external_query_plan, run_controller_handoff
 from vacature_ingestion.free_ats_candidate import EXACT, MAX_BATCH, completed, ipv4_pin, scoped_plan, scoped_reader
 from vacature_ingestion.source_batch import report, run_batch
 
 
-def unit(mode, pins=None):
+def unit(pins):
     command = ["/usr/bin/systemd-run", "--quiet", "--pipe", "--wait", "--collect",
                "-p", "User=novacloud-vacancy", "-p", "NoNewPrivileges=yes",
                "-p", "ProtectSystem=strict", "-p", "ProtectHome=yes",
                "-p", "PrivateTmp=yes", "-p", "WorkingDirectory=/",
                "-p", "IPAddressDeny=any", "-p", "RuntimeMaxSec=80s"]
-    if pins is None:
-        command += ["-p", "RestrictAddressFamilies=AF_UNIX"]
-    else:
-        command += ["-p", "RestrictAddressFamilies=AF_INET AF_UNIX",
-                    "-p", "IPAddressAllow=" + " ".join(sorted({*pins.values(), "127.0.0.53"}))]
-    return [*command, "/usr/bin/python3", "-IB", str(Path(__file__).resolve()), mode]
+    command += ["-p", "RestrictAddressFamilies=AF_INET AF_UNIX",
+                "-p", "IPAddressAllow=" + " ".join(sorted({*pins.values(), "127.0.0.53"}))]
+    return [*command, "/usr/bin/python3", "-IB", str(Path(__file__).resolve()), "ats"]
 
 
 def ats_main():
@@ -59,7 +56,7 @@ def ats_main():
 
 def ats_launch(config, pins):
     preflight = {name: ipv4_pin(name, ip) for name, ip in pins.items()}
-    proc = subprocess.run(unit("ats", pins), input=json.dumps({"config": config, "pins": pins}).encode(),
+    proc = subprocess.run(unit(pins), input=json.dumps({"config": config, "pins": pins}).encode(),
                           stdout=subprocess.PIPE, check=True, timeout=90)
     return {"dns_pins": preflight, **json.loads(proc.stdout)}
 
@@ -67,7 +64,7 @@ def ats_launch(config, pins):
 def search_launch(report, gaps):
     plan = external_query_plan(report, reviewed_role_urls=[], registered_phase_closed=True,
                                documented_gaps=gaps, today=datetime.now(ZoneInfo("Europe/Amsterdam")).date())
-    result = controller_to_worker(plan, worker_command=unit("import"))
+    result = run_controller_handoff(plan)
     return {"status": result["provider_status"], "reason": result["provider_reason"],
             "queue": len(result["queue"]), "held": len(result["held_discovery_only"]),
             "plan_sha256": result["controller_plan_sha256"],

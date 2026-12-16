@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import subprocess
 import sys
 
@@ -49,6 +50,20 @@ def controller_to_worker(plan, *, worker_command=None):
         raise ValueError("Worker violated discovery-only handoff contract")
     return result
 
+
+def dispatch_systemd(plan):
+    """Existing discovery CLI's fixed, candidate-only isolated import route."""
+    app = Path(__file__).resolve().parents[3] / "scripts/accept_free_ats_candidate.py"
+    if not app.is_file():
+        raise ValueError("Candidate systemd worker entrypoint is not installed")
+    command = ["/usr/bin/systemd-run", "--quiet", "--pipe", "--wait", "--collect",
+               "-p", "User=novacloud-vacancy", "-p", "NoNewPrivileges=yes",
+               "-p", "ProtectSystem=strict", "-p", "ProtectHome=yes",
+               "-p", "PrivateTmp=yes", "-p", "WorkingDirectory=/",
+               "-p", "IPAddressDeny=any", "-p", "RuntimeMaxSec=80s",
+               "-p", "RestrictAddressFamilies=AF_UNIX",
+               "/usr/bin/python3", "-IB", str(app), "import"]
+    return controller_to_worker(plan, worker_command=command)
 
 def worker_main():
     sys.stdout.buffer.write(_encode(worker_import(sys.stdin.buffer.read(MAX_FILE_BYTES + 1))))

@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -43,3 +44,20 @@ class ControllerWorkerTests(unittest.TestCase):
         for raw in (b" " * (MAX_FILE_BYTES + 1), b'{"endpoint":"x"}'):
             with self.assertRaises(ValueError):
                 worker_import(raw)
+
+    def test_existing_discovery_cli_uses_isolated_dispatch(self):
+        from vacature_ingestion.current_discovery import main
+        p = plan()
+        r = {"provider_status": "completed", "queue": [], "register_writes": 0, "verified_count": 0}
+        with TemporaryDirectory() as td:
+            src, out = Path(td) / "plan.json", Path(td) / "out.json"
+            src.write_text(json.dumps(p))
+            with patch("vacature_ingestion.controller_handoff.controller_to_worker", return_value=r) as send:
+                self.assertEqual(main(["searxng-handoff", "--input", str(src), "--out", str(out)]), 0)
+                send.assert_called_once()
+                self.assertEqual(send.call_args.args[0], p)
+                cmd = send.call_args.kwargs["worker_command"]
+                self.assertIn("IPAddressDeny=any", cmd)
+                self.assertIn("RestrictAddressFamilies=AF_UNIX", cmd)
+                self.assertNotIn("IPAddressAllow", " ".join(cmd))
+                self.assertEqual(json.loads(out.read_text()), r)
