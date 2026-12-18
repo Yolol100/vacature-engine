@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools==84.1.0"]
+requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -9,7 +9,7 @@ description = "Policy-free bulk ingestion runner producing JobObservation 1.1 co
 requires-python = ">=3.11"
 dependencies = [
   "extruct==0.18.0",
-  "trafilatura==2.2.0",
+  "trafilatura==2.4.0",
 ]
 
 [tool.setuptools]
