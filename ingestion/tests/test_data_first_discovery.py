@@ -30,11 +30,15 @@ class DataFirstTests(unittest.TestCase):
     def test_primary_plan_independent_of_legacy_source_register(self):
         p = data_first_plan(config(), SPECS, today=TODAY)
         self.assertGreaterEqual(len(p["sources"]), 30)
-        self.assertGreaterEqual(len(p["tasks"]), 69)
+        self.assertGreaterEqual(len(p["tasks"]), 68)
         source_ids = {s["source_id"] for s in p["sources"]}
         self.assertTrue({"himalayas", "jobicy-api", "we-work-remotely", "remotive",
                          "arbeitnow-api", "wordpress-jobs", "remote-ok",
-                         "working-nomads", "remote-landers-api", "remotejobs-org", "wp-careers-jobs"} <= source_ids)
+                         "working-nomads", "remote-landers-api", "remotejobs-org"} <= source_ids)
+        wp_careers = [s for s in SPECS if s.get("source_id") == "wp-careers-jobs"]
+        self.assertEqual(len(wp_careers), 1)
+        self.assertEqual(wp_careers[0]["options"]["release_candidate"], "v219-wp-careers-egress-review")
+        self.assertNotIn("wp-careers-jobs", source_ids)
         self.assertEqual(p["source_strategy"], "api_ats_feed_first")
         self.assertFalse(p["legacy_register_used_for_primary"])
         self.assertTrue(all(s["task_ids"] for s in p["sources"]))
