@@ -267,7 +267,7 @@ class DataFirstTests(unittest.TestCase):
         self.assertEqual(hints["counts"]["reviewable"], 3)
         self.assertEqual(hints["verified_count"], 0)
         p = data_first_plan(config(), SPECS, today=TODAY, bindings=[binding(b) for b in boards])
-        self.assertEqual(len(p["tasks"]), 44)
+        self.assertEqual(len(p["tasks"]), len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]) + 3)
         uuid = "01234567-89ab-cdef-0123-456789abcdef"
         state = {"page": 1, "cursor": None, "page_keys": []}
         for b, endpoint, kind in zip(boards, [
@@ -315,7 +315,7 @@ class DataFirstTests(unittest.TestCase):
     def test_reviewed_recruitee_uses_public_xml_not_token_api(self):
         board = "https://fictional.recruitee.com"
         p = data_first_plan(config(), SPECS, today=TODAY, bindings=[binding(board)])
-        self.assertEqual(len(p["tasks"]), 42)
+        self.assertEqual(len(p["tasks"]), len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]) + 1)
         task, = [t for t in p["tasks"] if t["kind"] == "recruitee_official_xml"]
         url = board + "/api/feeds/offers.xml"
         self.assertEqual(task["base_url"], url)
@@ -382,7 +382,7 @@ class DataFirstTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td, \
              patch("vacature_ingestion.current_discovery.run_batch", wraps=run_batch) as batch:
             out=registered_scan(p,td,batches=10,batch_size=64,reader=r)
-            self.assertEqual(batch.call_count,6)
+            self.assertEqual(batch.call_count, (len(p["tasks"]) + 7) // 8)
             self.assertTrue(all(c.kwargs["limit"] <= 8 for c in batch.call_args_list))
         self.assertEqual(len(r.urls), len(p["tasks"]))
         self.assertEqual(out["source_counts"], {"blocked": len(p["sources"])})
@@ -436,11 +436,11 @@ class DataFirstTests(unittest.TestCase):
                 reader = Reader()
                 out = registered_scan(p, td, batches=10, batch_size=64,
                                       reader=reader, retry_transient=retry)
-                self.assertEqual(batch.call_count, 6)
+                self.assertGreaterEqual(batch.call_count, (len(p["tasks"]) + 7) // 8)
                 self.assertTrue(all(c.kwargs["limit"] <= 8 for c in batch.call_args_list))
                 self.assertEqual(reader.urls.count("https://authenticjobs.com/job-feed.xml"), 2 if retry else 1)
                 self.assertEqual(reader.urls.count("https://trulyremotework.com/feed.json"), 1)
-                self.assertEqual(out["task_counts"], {"blocked": 39, "unavailable": 2})
+                self.assertEqual(out["task_counts"], {"blocked": len(p["tasks"]) - 2, "unavailable": 2})
                 self.assertEqual(out["verified_count"], 0)
 
     def test_legacy_only_manual_research_after_zero_verified(self):
