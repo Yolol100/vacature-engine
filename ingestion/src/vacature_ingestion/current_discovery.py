@@ -188,7 +188,6 @@ _DATA_SOURCE_ROWS = (
     ('remotejobs-org', 'RemoteJobs.org public API', 'discovery_api', 'https://remotejobs.org/api/v1/jobs', 'public_api+attribution'),
     ('personio', 'Personio public ATS', 'ats', 'https://www.personio.com/', 'official_ats'),
     ('teamtailor', 'Teamtailor public ATS', 'ats', 'https://www.teamtailor.com/', 'official_ats'),
-    ('smartrecruiters', 'SmartRecruiters public ATS', 'ats', 'https://jobs.smartrecruiters.com/', 'official_ats'),
     ('trulyremotework', 'TrulyRemoteWork', 'job_board', 'https://trulyremotework.com/', 'public_web'),
     ('we-work-remotely', 'We Work Remotely', 'job_board', 'https://weworkremotely.com/', 'public_feed+attribution'),
     ('wordpress-jobs', 'WordPress Jobs', 'job_board', 'https://jobs.wordpress.net/', 'public_web'),
@@ -197,7 +196,7 @@ _DATA_SOURCE_ROWS = (
 _DATA_ADAPTERS = frozenset({"greenhouse", "lever", "ashby", "workable",
                             "personio", "wordpressjobs", "weworkremotely", "teamtailor",
                             "himalayas", "jobicy", "remotive", "remoteok", "arbeitnow",
-                            "workingnomads", "remotelanders", "publicfeeds", "smartrecruiters"})
+                            "workingnomads", "remotelanders", "publicfeeds"})
 _WWR_FEEDS = frozenset({"programming", "design", "customer-support", "front-end"})
 _DYNAMIC_PROVIDERS = {
     "greenhouse": "https://boards.greenhouse.io/",
