@@ -323,17 +323,24 @@ def automated_ranking_blockers(candidate: dict[str, Any], page: dict[str, Any],
     if (exact_official_role_page(page)
             and _has_substantial_required_travel(page)):
         missing.append("substantial_required_travel")
-    if (exact_official_role_page(page)
-            and _has_exclusive_non_nl_residency(page)):
-        missing.append("exclusive_non_nl_residence_on_official_page")
-    if (exact_official_role_page(page)
-            and _has_explicit_nl_applicant_exclusion(page)):
-        missing.append("explicit_nl_applicant_exclusion_on_official_page")
     locations = info.get("applicant_locations")
-    if (checks.get("netherlands") != "allowed" or not isinstance(locations, list)
-            or not all(isinstance(x, str) for x in locations)
-            or geography_signal(", ".join(locations)) != "allowed"):
-        missing.append("netherlands_executable_from_employer")
+    if policy.remote_general:
+        # The new policy accepts fully remote roles regardless of country.
+        # Preserve the exact structured applicant-country list (including an
+        # empty list meaning "not stated") for Andrew; do not turn it into a gate.
+        if not isinstance(locations, list) or not all(isinstance(x, str) for x in locations):
+            missing.append("applicant_restriction_data_invalid")
+    else:
+        if (exact_official_role_page(page)
+                and _has_exclusive_non_nl_residency(page)):
+            missing.append("exclusive_non_nl_residence_on_official_page")
+        if (exact_official_role_page(page)
+                and _has_explicit_nl_applicant_exclusion(page)):
+            missing.append("explicit_nl_applicant_exclusion_on_official_page")
+        if (checks.get("netherlands") != "allowed" or not isinstance(locations, list)
+                or not all(isinstance(x, str) for x in locations)
+                or geography_signal(", ".join(locations)) != "allowed"):
+            missing.append("netherlands_executable_from_employer")
     if page.get("apply_http_status") != 200 or page.get("application_form_detected") is not True:
         missing.append("verified_application_form_at_exact_route")
     if policy.allowed_listing_languages is not None:
