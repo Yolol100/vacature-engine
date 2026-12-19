@@ -529,6 +529,8 @@ class OnePassTests(unittest.TestCase):
         t = tables()
         config = {**CONFIG, "policy_version": "andrew-2026-12-20-v3",
                   "vacancy_policy_revision": "andrew-2026-12-20-v3",
+                  "max_posting_age_days": "28", "min_monthly_salary_eur": "0",
+                  "max_output_roles": "5",
                   "allowed_work_locations": "REMOTE_GENERAL",
                   "vacancy_allowed_employer_regions": "rich_america_canada_europe",
                   "vacancy_income_classification_id": "world_bank_fy2027",
