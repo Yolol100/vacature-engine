@@ -35,6 +35,15 @@ class RemoteGeneralPolicyV3Tests(unittest.TestCase):
   out=eligibility(role,today=date(2026,12,20),policy=p)
   self.assertTrue(out['pass'],out)
   self.assertIn('SALARY_UNKNOWN',out['warnings'])
+ def test_v3_restricts_employer_country_to_rich_america_canada_europe(self):
+  cfg=dict(CONFIG, vacancy_policy_revision='andrew-2026-12-20-v3', vacancy_allowed_employer_regions='rich_america_canada_europe', allowed_work_locations='REMOTE_GENERAL')
+  p=policy_from_config(cfg)
+  base=dict(title='WordPress Developer',role_families=['wordpress_ecosystem'],posted_date='2026-12-10',fully_remote=True,geography_compatible=False,employment_type=['FULL_TIME'],listing_language='en',application_language='en',required_languages=['en'],role_open=True,authenticity='verified',canonical_url='https://example.org/job',hiring_market='United States only',employer_region_verified=True,hiring_market_verified=True,low_wage_targeted_offshore=False,geography_evidence_urls=['https://example.org/job'])
+  for country, expected in [('US', True), ('CA', True), ('DE', True), ('AU', False), ('IN', False)]:
+   with self.subTest(country=country):
+    out=eligibility({**base, 'employer_country_code':country},today=date(2026,12,20),policy=p)
+    self.assertEqual(out['pass'], expected, out)
+
  def test_v3_still_rejects_hybrid_low_wage_and_contract_only_roles(self):
   cfg=dict(CONFIG, vacancy_policy_revision='andrew-2026-12-20-v3', allowed_work_locations='REMOTE_GENERAL')
   p=policy_from_config(cfg)
