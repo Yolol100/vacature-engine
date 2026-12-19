@@ -15,6 +15,10 @@ def remote_general_policy(config):
     return config.get("vacancy_policy_revision") == REVIEW_POLICY_REVISION
 
 INCOME_CLASSIFICATION_ID = "world_bank_fy2027"
+RICH_AMERICA_CANADA_EUROPE_CODES = frozenset(
+    "AD AT BE CA CH CY CZ DE DK EE ES FI FR GB GR HR HU IE IS IT LI LT LU "
+    "LV MC MT NL NO PL PT RO SE SI SK SM US".split()
+)
 INCOME_SOURCE_URL = ("https://datahelpdesk.worldbank.org/knowledgebase/articles/"
                      "906519-world-bank-country-and-lending-groups")
 HIGH_INCOME_COUNTRY_CODES = frozenset(
@@ -68,7 +72,8 @@ def current_scope(config):
     version = str(config.get("policy_version", ""))
     if scope != "world_bank_high_income" and not classification and "high-income" not in version:
         return False
-    if scope != "world_bank_high_income" or classification != INCOME_CLASSIFICATION_ID:
+    expected_scope = "rich_america_canada_europe" if remote_general_policy(config) else "world_bank_high_income"
+    if scope != expected_scope or classification != INCOME_CLASSIFICATION_ID:
         raise ValueError("Current income classification must be reconciled")
     expected_location_scope = "REMOTE_GENERAL" if remote_general_policy(config) else "NL"
     if config.get("allowed_work_locations") != expected_location_scope:
@@ -82,8 +87,10 @@ def current_scope(config):
 
 def geography_errors(job, *, remote_general=False):
     urls = job.get("geography_evidence_urls")
+    allowed_employer_codes = (RICH_AMERICA_CANADA_EUROPE_CODES if remote_general
+                               else HIGH_INCOME_COUNTRY_CODES)
     employer_ok = (isinstance(job.get("employer_country_code"), str)
-                   and job["employer_country_code"] in HIGH_INCOME_COUNTRY_CODES)
+                   and job["employer_country_code"] in allowed_employer_codes)
     market = job.get("hiring_market")
     market_ok = (isinstance(market, str) and bool(market.strip())
                  and job.get("hiring_market_verified") is True)
