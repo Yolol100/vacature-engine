@@ -12,3 +12,14 @@ Sheet: Vacature Register, tab Config, columns A=key, B=value. Resolve rows by ke
 | vacancy_policy_revision | absent | andrew-2026-12-19-v2 | Opt-in revision gate for future approved rollout |
 
 Keep excluded hiring markets and marketplace exclusion active. Do not set low-wage status from salary unknown or country alone without verified evidence. The previous EUR 3000 preference existed in the prior policy; this is a requested supersession, not a claim that it was invented. Rollout requires versioned migration, full regression and rollback. No live Sheet update in this change set.
+
+
+---
+
+## Policy v3 proposal — 2026-12-20 (STAGED, NOT APPLIED)
+
+Andrew's new decision changes only the remote-country rule: fully remote roles can be anywhere; a named applicant-country restriction is recorded exactly and does not itself fail the role. Hybrid/office/on-site still fail. All other filters remain in force, including original official datePosted on/after 2026-11-22, WordPress central, direct application/current opening, regular employment, marketplace exclusion, duplicate/already-submitted exclusion, and explicit low-wage-targeting/clearly-too-low-pay exclusions. Unknown salary is recorded as `SALARY_UNKNOWN`.
+
+Proposed Config values: `policy_version=andrew-2026-12-20-v3`, `vacancy_policy_revision=andrew-2026-12-20-v3`, `allowed_work_locations=REMOTE_GENERAL`. Keep employer-country classification and explicit low-wage-targeted-offshore checks unchanged. Record structured `applicantLocationRequirements` plus exact visible restriction; use `not stated` only after inspecting the official role page.
+
+**Not applied to live Config:** changing the authoritative Config would activate production policy. This task explicitly forbids production activation. The v3 engine and source-query changes are staged in a draft PR; the live Config and installed skill remain unchanged pending safe approval/merge.
