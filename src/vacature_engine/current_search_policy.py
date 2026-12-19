@@ -5,6 +5,11 @@ from ipaddress import ip_address
 import re
 from urllib.parse import urlsplit
 
+REVIEW_POLICY_REVISION = "andrew-2026-12-19-v2"
+
+def revised_policy(config):
+    return config.get("vacancy_policy_revision") == REVIEW_POLICY_REVISION
+
 INCOME_CLASSIFICATION_ID = "world_bank_fy2027"
 INCOME_SOURCE_URL = ("https://datahelpdesk.worldbank.org/knowledgebase/articles/"
                      "906519-world-bank-country-and-lending-groups")
@@ -63,7 +68,7 @@ def current_scope(config):
         raise ValueError("Current income classification must be reconciled")
     if config.get("allowed_work_locations") != "NL":
         raise ValueError("Current high-income policy requires work from NL")
-    if str(config.get("vacancy_require_verified_salary_for_final", "")).upper() != "TRUE":
+    if not revised_policy(config) and str(config.get("vacancy_require_verified_salary_for_final", "")).upper() != "TRUE":
         raise ValueError("Current policy requires verified salary")
     if str(config.get("vacancy_browser_fallback_if_under_target", "")).upper() != "TRUE":
         raise ValueError("Current policy requires external browser fallback")
@@ -124,8 +129,12 @@ def salary_monthly(evidence, today):
     return monthly if monthly.is_finite() else None
 
 
-def current_role_errors(job, today, floor):
+def current_role_errors(job, today, floor, *, revised=False):
     errors = geography_errors(job)
+    if revised:
+        if job.get("clearly_too_low_wage") is True: errors.append("clearly_too_low_wage")
+        if job.get("low_wage_targeted_offshore") is True: errors.append("low_wage_country_targeted")
+        return errors
     monthly = salary_monthly(job.get("salary_evidence"), today)
     claimed = _number(job.get("salary_floor_monthly_eur"))
     if monthly is None or claimed is None or abs(monthly - claimed) > Decimal("0.01"):
@@ -135,7 +144,7 @@ def current_role_errors(job, today, floor):
     return errors
 
 
-def assessment_fields(proof, *, visible, employer_url, role_url, structured, today, floor):
+def assessment_fields(proof, *, visible, employer_url, role_url, structured, today, floor, revised=False):
     """Bind new specialist facts to the existing exact-role assessment."""
     if not isinstance(proof, dict):
         return {}, ["current_high_income_salary_assessment_required"]
@@ -151,6 +160,10 @@ def assessment_fields(proof, *, visible, employer_url, role_url, structured, tod
         errors.append("visible_nl_hiring_market_evidence_required")
     pay = proof.get("salary_evidence")
     quote = _text(proof.get("salary_quote"))
+    if revised and pay is None:
+        if errors: return {}, list(dict.fromkeys(errors))
+        fields["salary_status"] = "SALARY_UNKNOWN"
+        return fields, []
     if (not isinstance(pay, dict) or pay.get("source_url") != role_url
             or len(quote) < 5 or quote not in visible):
         errors.append("visible_official_actual_contract_salary_required")
@@ -176,7 +189,7 @@ def assessment_fields(proof, *, visible, employer_url, role_url, structured, tod
     monthly = salary_monthly(pay, today)
     if monthly is None:
         errors.append("verified_actual_monthly_salary_required")
-    elif monthly < Decimal(str(floor)):
+    elif not revised and monthly < Decimal(str(floor)):
         errors.append("verified_actual_salary_lower_bound_below_minimum")
     if errors:
         return {}, list(dict.fromkeys(errors))
