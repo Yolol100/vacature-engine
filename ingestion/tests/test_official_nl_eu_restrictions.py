@@ -176,3 +176,11 @@ class RemoteGeneralV3Tests(unittest.TestCase):
                 "structured": {**BASE_PAGE["structured"], "remote_signal": False}}
         candidate = {**CANDIDATE, "official_checks": {**CANDIDATE["official_checks"], "remote": "not_confirmed"}}
         self.assertIn("fully_remote_from_first_party", automated_ranking_blockers(candidate, page, policy, TODAY))
+
+
+class DiscoveryRemoteGeneralV3Tests(unittest.TestCase):
+    def test_foreign_country_restriction_is_not_a_discovery_blocker_in_v3(self):
+        from vacature_ingestion.official_review import discovery_region_conflict
+        row = {"source_type": "discovery", "location": "Remote US only",
+               "description": "Applicants must be based in the United States."}
+        self.assertIsNone(discovery_region_conflict(row, remote_general=True))
