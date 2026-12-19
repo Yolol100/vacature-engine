@@ -16,9 +16,9 @@ INCLUDE_ROOT_FILES = [
     "CHANGELOG.md",
     "SECURITY.md",
 ]
-INCLUDE_DIRS = ["src", "tests", "scripts"]
-EXCLUDED_NAMES = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}
-EXCLUDED_SUFFIXES = {".pyc", ".pyo", ".tmp", ".log"}
+INCLUDE_DIRS = ["src", "tests", "scripts", "ingestion", "application-assistant", ".github/workflows"]
+EXCLUDED_NAMES = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "node_modules", ".venv", ".git", "dist", "build"}
+EXCLUDED_SUFFIXES = {".pyc", ".pyo", ".tmp", ".log", ".sqlite", ".db"}
 
 
 def sha(path: Path, algorithm: str) -> str:
@@ -103,6 +103,18 @@ def main() -> int:
     bundle_path = output_dir / bundle_name
 
     files = source_files()
+    required = {
+        "ingestion/src/vacature_ingestion/vacancy_review_policy.py",
+        "ingestion/src/vacature_ingestion/joint_intake.py",
+        "ingestion/src/vacature_ingestion/secure_handoff_mock.py",
+        "ingestion/src/vacature_ingestion/handoff_replay_guard.py",
+        "ingestion/src/vacature_ingestion/application_dry_run_adapter.py",
+        "application-assistant/runner.cjs",
+    }
+    present = {path.relative_to(ROOT).as_posix() for path in files}
+    missing = sorted(required - present)
+    if missing:
+        raise RuntimeError("release runtime components missing: " + ", ".join(missing))
     build_zip(bundle_path, files, args.source_date_epoch)
     bundle_sha256 = sha(bundle_path, "sha256")
 
