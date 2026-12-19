@@ -72,12 +72,13 @@ FIXED = {
     "remotejobs-org": ("https://remotejobs.org/api/v1/jobs", "remotejobs"),
     "working-nomads": ("https://www.workingnomads.com/api/exposed_jobs/", "workingnomads"),
     "remote-landers-api": ("https://remotelanders.com/api/jobs", "remotelanders"),
+    "wp-careers-jobs": ("https://wp-careers.com/jobs.json", "wp_careers"),
 }
 FOURDAY_API = "https://4dayweek.io/api/v2/jobs"
 FOURDAY_SOURCE = "four-day-week"
 PAGED = {"himalayas", "jobicy", "remoshift", "remotejobs", "arbeitnow", "lever", "wpjson", "fourdayweek"}
 TERMINAL = {"complete_query", "partial", "blocked", "unavailable", "page_only"}
-FEEDS = {"rss", "jsonfeed", "remoteok", "remotive", "workingnomads", "remotelanders"}
+FEEDS = {"rss", "jsonfeed", "remoteok", "remotive", "workingnomads", "remotelanders", "wp_careers"}
 
 
 def now():
@@ -1248,6 +1249,10 @@ def candidate(record,task):
         except StopScan:
             return None
     ext=record.get("_job") if isinstance(record.get("_job"),dict) else {}
+    if kind == "wp_careers":
+        skills = record.get("skills") if isinstance(record.get("skills"), list) else []
+        record = {**record, "tags": " ".join(textval(x, 80) for x in skills)
+                  + (" WordPress" if record.get("wordpressRole") is True else "")}
     title=textval(record.get("jobTitle") or record.get("job_title") or record.get("position") or record.get("title") or record.get("text") or record.get("name"),240)
     if not title or not (ROLE.search(title) or MATCH.search(title)):
         return None
@@ -1296,8 +1301,10 @@ def candidate(record,task):
     listing["provider_record_id"] = rid
     return {"listing_evidence":listing,"identity":digest([kind,company,rid,title if kind=="html" else None]),"source_ids":task["source_ids"],"provider":kind,
         "title":title,"employer":company,"url":url or apply,"apply_url_hint":apply,
-        "provider_date":textval((date_hint(record.get("first_published")) if kind == "greenhouse" else "") or record.get("datePosted") or record.get("date_published") or record.get("pubDate") or record.get("pub_date") or record.get("publication_date") or record.get("posted_at") or record.get("published_at") or record.get("publishedAt") or record.get("created_at") or record.get("date"),80),
-        "location_hint":textval(record.get("jobGeo") or record.get("location") or record.get("locations") or record.get("locationRestrictions") or record.get("candidate_required_location") or record.get("region") or ext.get("location"),260),
+        "provider_date":textval((date_hint(record.get("first_published")) if kind == "greenhouse" else "") or record.get("datePosted") or record.get("date_published") or record.get("pubDate") or record.get("pub_date") or record.get("publication_date") or record.get("posted_at") or record.get("published_at") or record.get("publishedAt") or record.get("postedAt") or record.get("created_at") or record.get("date"),80),
+        "location_hint":textval(record.get("jobGeo") or record.get("location") or record.get("locations") or record.get("locationRestrictions") or record.get("candidate_required_location") or record.get("region") or ext.get("location") or ("Remote; " + ", ".join(record.get("regions", [])) if kind == "wp_careers" and record.get("remote") is True else None),260),
+        "employment_type_hint":textval(record.get("employmentType"),100),
+        "workplace_hint":({"remote":record.get("remote"),"hybrid":record.get("hybrid"),"regions":record.get("regions"),"openToAnywhere":record.get("openToAnywhere")} if kind == "wp_careers" else None),
         "salary_hint":textval(record.get("salary") or record.get("salary_text") or record.get("salaryRange") or record.get("annualSalaryMin") or record.get("baseSalary") or record.get("compensation") or ext.get("salary"),200),
         "wordpress_in_title":bool(MATCH.search(title)),"shopify_mentioned":bool(re.search(r"\bshopify\b",title+" "+body,re.I)),
         "verification_status":"discovery_only"}
@@ -1591,7 +1598,7 @@ def parse_page(task,url,raw,meta,state):
         else:
             if not isinstance(data,dict):
                 raise ValueError("expected_object")
-            key={"polymer":"items","smartrecruiters":"content","pinpoint":"data","workable":"jobs","greenhouse":"jobs","ashby":"jobs","himalayas":"jobs","jobicy":"jobs","remotive":"jobs","remoshift":"jobs","jsonfeed":"items","arbeitnow":"data","remotejobs":"data","remotelanders":"jobs"}.get(kind)
+            key={"polymer":"items","smartrecruiters":"content","pinpoint":"data","workable":"jobs","greenhouse":"jobs","ashby":"jobs","himalayas":"jobs","jobicy":"jobs","remotive":"jobs","remoshift":"jobs","jsonfeed":"items","arbeitnow":"data","remotejobs":"data","remotelanders":"jobs","wp_careers":"jobs"}.get(kind)
             if kind=="remoshift" and not isinstance(data.get("jobs"),list) and isinstance(data.get("data"),list):
                 key="data"
             records=data.get(key)
@@ -1599,6 +1606,26 @@ def parse_page(task,url,raw,meta,state):
                 raise ValueError("missing_expected_records")
             if kind=="jsonfeed" and not str(data.get("version","")).startswith("https://jsonfeed.org/version/"):
                 raise ValueError("jsonfeed_version")
+            if kind == "wp_careers":
+                if (not isinstance(data.get("generatedAt"), str)
+                        or not isinstance(data.get("count"), int)
+                        or data.get("count") != len(records)
+                        or len(records) > 500):
+                    raise ValueError("wp_careers_feed_shape")
+                for row in records:
+                    if (not isinstance(row, dict)
+                            or not textval(row.get("id"), 180)
+                            or not textval(row.get("title"), 240)
+                            or not textval(row.get("company"), 180)
+                            or not isinstance(row.get("url"), str)
+                            or type(row.get("remote")) is not bool
+                            or type(row.get("hybrid")) is not bool
+                            or type(row.get("wordpressRole")) is not bool):
+                        raise ValueError("wp_careers_record_shape")
+                    role_url = safe_url(row["url"])
+                    if role_url.hostname in {"wp-careers.com", "www.wp-careers.com"}:
+                        raise ValueError("wp_careers_employer_url_required")
+                complete = True
             if kind=="jsonfeed" and task["base_url"]=="https://trulyremotework.com/feed.json":
                 if task.get("source_ids")!=["trulyremotework"] or url!=task_url(task,state):
                     raise ValueError("trulyremotework_feed_binding")
