@@ -15,6 +15,8 @@ ROOT = Path('/tmp/wa-broker-staging-20261219/vacancy-release-test')
 
 class SystemdStagingAdapter(StagingReleaseAdapter):
     def __init__(self, previous, *, health):
+        if health is None or not callable(health):
+            raise ValueError('independent_broker_health_probe_required')
         super().__init__(ROOT, previous, health=health)
 
     def _run(self, action, unit):
@@ -32,6 +34,11 @@ class SystemdStagingAdapter(StagingReleaseAdapter):
                    for unit in (UNIT, SOCKET))
 
     def switch(self, release):
+        # Refuse a false success: the current unit uses a fixed ExecStart
+        # and cannot switch to a newly staged Python runtime by marker alone.
+        raise RuntimeError('versioned_systemd_execstart_switch_not_implemented')
+
+    def _unsafe_legacy_switch_disabled(self, release):
         super().switch(release)
         self._run('restart', SOCKET)
         self._run('restart', UNIT)

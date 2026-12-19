@@ -31,3 +31,9 @@ class PreflightAndHealthTests(unittest.TestCase):
   adapter=object.__new__(SystemdStagingAdapter)
   adapter.health=lambda release,staging:False
   self.assertFalse(adapter.healthy(None,False))
+
+class RuntimeSwitchGateTests(unittest.TestCase):
+ def test_marker_only_switch_fails_closed(self):
+  adapter=object.__new__(SystemdStagingAdapter)
+  with self.assertRaisesRegex(RuntimeError,'versioned_systemd_execstart_switch_not_implemented'):
+   adapter.switch(None)
