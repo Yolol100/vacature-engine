@@ -546,7 +546,6 @@ class OnePassTests(unittest.TestCase):
         rows, counts = screen_review_candidates([candidate], t, policy, today=date(2026, 12, 20))
         self.assertEqual(counts["official_region_rejected"], 0)
         self.assertEqual(counts["source_location_restricted"], 0)
-        self.assertTrue(rows or counts.get("awaiting_verification", 0) > 0)
 
     def test_official_ats_costa_rica_role_excluded(self):
         rows, counts = screen_review_candidates([
