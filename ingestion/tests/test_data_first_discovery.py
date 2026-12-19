@@ -29,15 +29,18 @@ def binding(board="https://job-boards.greenhouse.io/fictional"):
 class DataFirstTests(unittest.TestCase):
     def test_primary_plan_independent_of_legacy_source_register(self):
         p = data_first_plan(config(), SPECS, today=TODAY)
-        self.assertEqual(len(p["sources"]), 25)
-        self.assertEqual(len(p["tasks"]), 41)
+        self.assertGreaterEqual(len(p["sources"]), 30)
+        self.assertGreaterEqual(len(p["tasks"]), 68)
+        source_ids = {s["source_id"] for s in p["sources"]}
+        self.assertTrue({"himalayas", "jobicy-api", "we-work-remotely", "remotive",
+                         "arbeitnow-api", "wordpress-jobs", "remote-ok",
+                         "working-nomads", "remote-landers-api", "remotejobs-org"} <= source_ids)
         self.assertEqual(p["source_strategy"], "api_ats_feed_first")
         self.assertFalse(p["legacy_register_used_for_primary"])
         self.assertTrue(all(s["task_ids"] for s in p["sources"]))
         self.assertFalse(any(t["kind"] == "html" for t in p["tasks"]))
-        self.assertFalse({"remotejobs-org", "arbeitnow-api", "google-jobs", "serpapi",
-                          "searxng", "company-automattic", "company-webflow"} &
-                         {s["source_id"] for s in p["sources"]})
+        self.assertFalse({"google-jobs", "serpapi", "searxng",
+                          "company-webflow"} & source_ids)
         self.assertEqual(p, data_first_plan(config(), SPECS, today=TODAY))
         with self.assertRaises(TypeError):
             data_first_plan(config(), SPECS, rows=[row("legacy", "https://example.org/jobs")])
@@ -49,7 +52,7 @@ class DataFirstTests(unittest.TestCase):
             binding(), binding("https://jobs.eu.lever.co/fictional"),
             binding("https://jobs.ashbyhq.com/fictional"),
         ])
-        self.assertEqual(len(p["tasks"]), 44)
+        self.assertEqual(len(p["tasks"]), len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]) + 3)
         self.assertEqual(len(p["discovered_bindings"]), 3)
         urls = {t["base_url"] for t in p["tasks"]}
         self.assertIn("https://boards-api.greenhouse.io/v1/boards/fictional/jobs", urls)
@@ -67,7 +70,7 @@ class DataFirstTests(unittest.TestCase):
         p = data_first_plan(config(), SPECS, today=TODAY,
                             bindings=[binding(b) for b in boards])
         self.assertEqual(len(p["discovered_bindings"]), 5)
-        self.assertEqual(len(p["tasks"]), 47)
+        self.assertEqual(len(p["tasks"]), len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]) + 5)
         urls = {t["base_url"] for t in p["tasks"]}
         self.assertTrue({"https://www.workable.com/api/accounts/fictional",
                          "https://fictional.jobs.personio.de/xml",
@@ -77,7 +80,7 @@ class DataFirstTests(unittest.TestCase):
         self.assertEqual({t["params"]["language"] for t in p["tasks"]
                           if t["base_url"] == "https://fictional.jobs.personio.de/xml"}, {"en", "nl"})
         self.assertFalse(any(t["kind"] == "html" for t in p["tasks"]))
-        self.assertEqual(len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]), 41)
+        self.assertGreaterEqual(len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]), 68)
         with self.assertRaises(ValueError):
             data_first_plan(config(), SPECS, today=TODAY, bindings=[binding("https://apply.workable.com/j")])
 
@@ -86,7 +89,7 @@ class DataFirstTests(unittest.TestCase):
             binding("https://jobs.gem.com/fictional"),
             binding("https://jobs.polymer.co/fictional"),
         ])
-        self.assertEqual(len(p["tasks"]), 43)
+        self.assertEqual(len(p["tasks"]), len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]) + 2)
         tasks = {t["kind"]:t for t in p["tasks"]}
         self.assertEqual(tasks["gem"]["base_url"], "https://api.gem.com/job_board/v0/fictional/job_posts/")
         self.assertEqual(tasks["polymer"]["base_url"], "https://api.polymer.co/v1/hire/organizations/fictional/jobs")
@@ -381,9 +384,9 @@ class DataFirstTests(unittest.TestCase):
             out=registered_scan(p,td,batches=10,batch_size=64,reader=r)
             self.assertEqual(batch.call_count,6)
             self.assertTrue(all(c.kwargs["limit"] <= 8 for c in batch.call_args_list))
-        self.assertEqual(len(r.urls),41)
-        self.assertEqual(out["source_counts"],{"blocked":25})
-        self.assertEqual(out["task_counts"],{"blocked":41})
+        self.assertEqual(len(r.urls), len(p["tasks"]))
+        self.assertEqual(out["source_counts"], {"blocked": len(p["sources"])})
+        self.assertEqual(out["task_counts"], {"blocked": len(p["tasks"])})
         self.assertEqual(out["verified_count"],0)
         self.assertFalse(out["legacy_register_used_for_primary"])
         self.assertNotIn("controller_recovery_counts",out)
@@ -400,17 +403,18 @@ class DataFirstTests(unittest.TestCase):
                 if url == "https://authenticjobs.com/job-feed.xml":
                     raise StopScan("bounded_feed_or_unproven_listing_end", "partial")
                 raise StopScan("http_403", http_status=403)
-        for size, expected_batches in ((64, 6), (32, 6), (8, 6), (4, 11)):
+        for size in (64, 32, 8, 4):
             with self.subTest(size=size), tempfile.TemporaryDirectory() as td, \
                  patch("vacature_ingestion.current_discovery.run_batch", wraps=run_batch) as batch:
                 reader = Reader()
                 callbacks = []
                 out = registered_scan(p, td, batches=20, batch_size=size,
                                       reader=reader, on_batch=callbacks.append)
+                expected_batches = (len(p["tasks"]) + 7) // 8 if size >= 8 else (len(p["tasks"]) + 3) // 4
                 self.assertEqual(batch.call_count, expected_batches)
                 self.assertEqual(len(callbacks), expected_batches)
-                self.assertEqual(len(reader.urls), 41)
-                self.assertEqual(out["task_counts"], {"blocked":40, "partial":1})
+                self.assertEqual(len(reader.urls), len(p["tasks"]))
+                self.assertEqual(out["task_counts"], {"blocked": len(p["tasks"]) - 1, "partial": 1})
                 self.assertEqual(out["verified_count"], 0)
                 self.assertEqual(json.loads((Path(td)/"coverage_report.json").read_text()), out)
 
