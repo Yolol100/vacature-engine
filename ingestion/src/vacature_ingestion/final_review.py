@@ -514,7 +514,8 @@ def validate_assessment(
         pending.append("employer_fully_remote_confirmation")
         return result
     if policy.remote_general:
-        applicant_restrictions = facts.get("applicant_restrictions", {}).get("value")
+        applicant_fact = facts.get("applicant_restrictions")
+        applicant_restrictions = applicant_fact.get("value") if isinstance(applicant_fact, dict) else None
         official_restrictions = info.get("applicant_locations")
         if (not isinstance(applicant_restrictions, list)
                 or not all(isinstance(x, str) for x in applicant_restrictions)
