@@ -77,7 +77,7 @@ FOURDAY_API = "https://4dayweek.io/api/v2/jobs"
 FOURDAY_SOURCE = "four-day-week"
 PAGED = {"himalayas", "jobicy", "remoshift", "remotejobs", "arbeitnow", "lever", "wpjson", "fourdayweek"}
 TERMINAL = {"complete_query", "partial", "blocked", "unavailable", "page_only"}
-FEEDS = {"rss", "jsonfeed", "remoteok", "remotive", "workingnomads", "remotelanders"}
+FEEDS = {"rss", "jsonfeed", "remoteok", "remotive", "workingnomads", "remotelanders", "arbeitnow", "remotejobs"}
 
 
 def now():
