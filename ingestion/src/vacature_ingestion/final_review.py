@@ -20,7 +20,7 @@ from vacature_engine.simple import (
     CORE_FIT_ANCHORS, EVIDENCE_FIT_ANCHORS, WORKSTYLE_FIT_ANCHORS,
     VacancyPolicy, eligibility,
 )
-from vacature_engine.current_search_policy import assessment_fields
+from vacature_engine.current_search_policy import assessment_fields, revised_policy, remote_general_policy
 from .official_page import (
     verified_source_account, verified_direct_page, _DirectEmployerPage,
     exact_official_role_page, official_role_facts, _visible_direct_role,
@@ -645,7 +645,8 @@ def validate_assessment(
             assessment.get("search_policy_evidence"), visible=visible,
             employer_url=employer["employer_url"], role_url=row["canonical_url"],
             structured=info, today=today, floor=policy.min_monthly_salary_eur,
-            revised=(config.get("vacancy_policy_revision") == "andrew-2026-12-19-v2"),
+            revised=revised_policy(config),
+            remote_general=remote_general_policy(config),
         )
         if errors:
             result["missing"] = errors
