@@ -856,7 +856,7 @@ def screen_review_candidates(observations: list[dict[str, Any]],
             )
         if (verified_signals["official_role"] in {"confirmed_current_public_ats",
                                                 "confirmed_current_public_direct"}
-                and (verified_signals["netherlands"] == "restricted"
+                and ((not policy.remote_general and verified_signals["netherlands"] == "restricted")
                      or verified_signals["remote"] == "not_remote"
                      or verified_signals["original_publication"] == "too_old")):
             counted["official_region_rejected"] += 1
