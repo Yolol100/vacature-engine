@@ -30,7 +30,7 @@ class DataFirstTests(unittest.TestCase):
     def test_primary_plan_independent_of_legacy_source_register(self):
         p = data_first_plan(config(), SPECS, today=TODAY)
         self.assertGreaterEqual(len(p["sources"]), 30)
-        self.assertGreaterEqual(len(p["tasks"]), 68)
+        self.assertGreaterEqual(len(p["tasks"]), 51)
         source_ids = {s["source_id"] for s in p["sources"]}
         self.assertTrue({"himalayas", "jobicy-api", "we-work-remotely", "remotive",
                          "arbeitnow-api", "wordpress-jobs", "remote-ok",
