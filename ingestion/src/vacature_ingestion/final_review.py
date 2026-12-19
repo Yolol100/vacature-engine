@@ -664,7 +664,7 @@ def validate_assessment(
     normalized = {
         "title": row["title"], "employer": row["employer"],
         "canonical_url": row["canonical_url"], "posted_date": info.get("date_posted"),
-        "fully_remote": True, "geography_compatible": True, "role_families": families,
+        "fully_remote": True, "geography_compatible": True, "employment_type": info.get("employment_type"), "role_families": families,
         "central_hard_mismatch": False, "listing_language": page.get("page_language"),
         "low_wage_targeted_offshore": (salary_fields.get("low_wage_targeted_offshore") if salary_fields else None),
         "clearly_too_low_wage": (assessment.get("search_policy_evidence") or {}).get("clearly_too_low_wage") is True,
