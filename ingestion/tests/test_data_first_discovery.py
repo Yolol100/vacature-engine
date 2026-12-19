@@ -47,6 +47,18 @@ class DataFirstTests(unittest.TestCase):
         new = dict(config(), vacancy_search_mode="api_ats_feed_first")
         self.assertEqual(data_first_plan(new,SPECS,today=TODAY)["tasks"],p["tasks"])
 
+    def test_v3_public_api_routes_do_not_filter_himalayas_or_remoshift_to_nl(self):
+        cfg = dict(config(), vacancy_policy_revision="andrew-2026-12-20-v3",
+                   allowed_work_locations="REMOTE_GENERAL",
+                   vacancy_allowed_employer_regions="rich_america_canada_europe")
+        p = data_first_plan(cfg, SPECS, today=TODAY)
+        scoped = [t for t in p["tasks"] if t["kind"] in {"himalayas", "remoshift"}]
+        self.assertTrue(scoped)
+        self.assertTrue(all("country" not in t["params"] for t in scoped))
+        legacy = data_first_plan(config(), SPECS, today=TODAY)
+        legacy_himalayas = [t for t in legacy["tasks"] if t["kind"] == "himalayas"]
+        self.assertTrue(all(t["params"].get("country") == "NL" for t in legacy_himalayas))
+
     def test_verified_dynamic_tenant_does_not_require_register_row(self):
         p = data_first_plan(config(), SPECS, today=TODAY, bindings=[
             binding(), binding("https://jobs.eu.lever.co/fictional"),
