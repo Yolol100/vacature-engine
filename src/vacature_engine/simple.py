@@ -7,7 +7,7 @@ import math
 import re
 from typing import Any
 
-from .current_search_policy import current_scope, current_role_errors
+from .current_search_policy import current_scope, current_role_errors, revised_policy
 
 CORE_FIT_ANCHORS = {0.0, 25.0, 40.0, 50.0}
 EVIDENCE_FIT_ANCHORS = {0.0, 10.0, 18.0, 25.0}
@@ -37,6 +37,7 @@ class VacancyPolicy:
     allowed_listing_languages: frozenset[str] | None = None
     target_role_families: frozenset[str] = DEFAULT_TARGET_ROLE_FAMILIES
     high_income_required: bool = False
+    revised_review_policy: bool = False
 
 
 def _number(value: Any) -> float | None:
@@ -152,11 +153,13 @@ def policy_from_config(config: Mapping[str, Any]) -> VacancyPolicy:
         allowed_listing_languages=_policy_languages(config, "allowed_listing_languages"),
         target_role_families=target_role_families,
         high_income_required=current_scope(config),
+        revised_review_policy=revised_policy(config),
     )
     if policy.high_income_required:
-        if (policy.min_monthly_salary_eur < 3000
-                or not 1 <= policy.max_posting_age_days <= 14 or policy.max_output_roles < 5):
-            raise ValueError("Current policy requires EUR 3000, at most 14 days and five roles")
+        if ((not revised_policy(config) and (policy.min_monthly_salary_eur < 3000 or not 1 <= policy.max_posting_age_days <= 14))
+                or (revised_policy(config) and (policy.min_monthly_salary_eur != 0 or policy.max_posting_age_days != 28))
+                or policy.max_output_roles < 5):
+            raise ValueError("Current policy age/salary revision and five roles mismatch")
         if (policy.target_role_families != DEFAULT_TARGET_ROLE_FAMILIES
                 or not policy.allowed_listing_languages
                 or not policy.allowed_listing_languages <= {"nl", "en"}):
@@ -341,10 +344,20 @@ def eligibility(
         elif required_languages - runtime_policy.allowed_listing_languages:
             reasons.append("required_language_not_allowed")
 
+    if runtime_policy.revised_review_policy:
+        from vacature_ingestion.source_batch import is_marketplace
+        if is_marketplace(vacancy.get("canonical_url", "")):
+            reasons.append("freelance_marketplace")
+        if vacancy.get("clearly_too_low_wage") is True:
+            reasons.append("clearly_too_low_wage")
+        if vacancy.get("low_wage_targeted_offshore") is True:
+            reasons.append("low_wage_country_targeted")
+        if vacancy.get("already_applied") is True:
+            reasons.append("already_applied")
     if runtime_policy.high_income_required:
         if posted is None:
             reasons.append("original_publication_date_required")
-        reasons.extend(current_role_errors(vacancy, today, runtime_policy.min_monthly_salary_eur))
+        reasons.extend(current_role_errors(vacancy, today, runtime_policy.min_monthly_salary_eur, revised=runtime_policy.revised_review_policy))
         if re.search(r"\bshopify\b", str(vacancy.get("title", "")), re.I):
             reasons.append("excluded_shopify_role")
     salary_known, salary_status = _salary_status(vacancy, runtime_policy.min_monthly_salary_eur)
@@ -353,6 +366,8 @@ def eligibility(
     elif salary_status is not None:
         warnings.append(salary_status)
 
+    if runtime_policy.revised_review_policy and not salary_known and salary_status == "salary_unknown":
+        warnings.append("SALARY_UNKNOWN")
     return {
         "pass": not reasons,
         "reasons": reasons,
@@ -434,3 +449,5 @@ def choose_language(
 ) -> str:
     value = explicit_language or form_language or vacancy_language or "English"
     return _normalize_language(value) or "en"
+
+[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

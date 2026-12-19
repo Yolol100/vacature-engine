@@ -5,6 +5,7 @@ Only the trusted controller may attest source access, prior application history
 and verified results. A search hit or structured page is never a final match.
 """
 from __future__ import annotations
+from vacature_engine.current_search_policy import revised_policy
 
 import argparse
 import copy
@@ -131,7 +132,9 @@ def registered_plan(rows, specs, config, *, _data_only=False):
     except (KeyError, InvalidOperation, ValueError, OverflowError) as exc:
         raise ValueError("Invalid minimum salary Config") from exc
     if (not 5 <= target <= 50 or max_output < target
-            or not 1 <= age <= 14 or not math.isfinite(salary) or exact_salary < 3000
+            or not math.isfinite(salary)
+            or (not revised_policy(config) and (not 1 <= age <= 14 or exact_salary < 3000))
+            or (revised_policy(config) and (age != 28 or exact_salary != 0))
             or config.get("vacancy_search_mode") not in ({"exhaustive_all_active_sources", "api_ats_feed_first"} if _data_only else {"exhaustive_all_active_sources"})
             or config.get("vacancy_search_stop_when_target_verified") != "FALSE"
             or config.get("target_role_families") != "wordpress_ecosystem"):
@@ -1184,3 +1187,5 @@ def main(argv=None):
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

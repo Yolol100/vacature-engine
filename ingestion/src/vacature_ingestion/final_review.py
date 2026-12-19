@@ -638,6 +638,7 @@ def validate_assessment(
             assessment.get("search_policy_evidence"), visible=visible,
             employer_url=employer["employer_url"], role_url=row["canonical_url"],
             structured=info, today=today, floor=policy.min_monthly_salary_eur,
+            revised=(config.get("vacancy_policy_revision") == "andrew-2026-12-19-v2"),
         )
         if errors:
             result["missing"] = errors
@@ -657,6 +658,8 @@ def validate_assessment(
         "canonical_url": row["canonical_url"], "posted_date": info.get("date_posted"),
         "fully_remote": True, "geography_compatible": True, "role_families": families,
         "central_hard_mismatch": False, "listing_language": page.get("page_language"),
+        "low_wage_targeted_offshore": (salary_fields.get("low_wage_targeted_offshore") if salary_fields else None),
+        "clearly_too_low_wage": (assessment.get("search_policy_evidence") or {}).get("clearly_too_low_wage") is True,
         "application_language": application_language, "required_languages": languages,
         "authenticity": "verified", "role_open": True, **values,
         # Strictly first-party EUR salary only when the live policy opts in;
@@ -675,3 +678,5 @@ def validate_assessment(
     # The dict subtype remains JSON-serializable for existing test/report callers.
     result.update(status="verified", missing=[], engine_input=_ValidatedRankingInput(normalized))
     return result
+
+[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]
