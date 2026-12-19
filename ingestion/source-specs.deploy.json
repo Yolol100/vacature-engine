@@ -946,7 +946,8 @@
       "max_jobs": 500,
       "attribution_required": true,
       "canonical_verification_required": true,
-      "discovery_only": true
+      "discovery_only": true,
+      "release_candidate": "v219-wp-careers-egress-review"
     }
   }
 ]
