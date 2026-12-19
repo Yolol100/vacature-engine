@@ -51,3 +51,12 @@ class StagingTransactionTests(unittest.TestCase):
    self.assertTrue(adapter.matches(old))
    activate(new,adapter,expected_hosts=frozenset(),policy_loader=lambda *a,**kw:{'hosts':{}})
    self.assertTrue(adapter.matches(new))
+
+class StagingPathSecurityTests(unittest.TestCase):
+ def test_symlinked_staging_root_rejected(self):
+  from deployment.novacloud.staging_release_adapter import StagingReleaseAdapter
+  with tempfile.TemporaryDirectory() as td:
+   actual=Path(td)/'vacancy-release-test';actual.mkdir();(actual/'TEST_ONLY').touch()
+   alias=Path(td)/'alias';alias.symlink_to(actual,target_is_directory=True)
+   with self.assertRaisesRegex(PermissionError,'staging_root_symlink_forbidden'):
+    StagingReleaseAdapter(alias,None,health=lambda *a:True)

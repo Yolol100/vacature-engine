@@ -9,7 +9,10 @@ import zipfile
 
 class StagingReleaseAdapter:
     def __init__(self, root, previous, *, health):
-        self.root = Path(root).resolve()
+        original_root = Path(root)
+        if original_root.is_symlink():
+            raise PermissionError('staging_root_symlink_forbidden')
+        self.root = original_root.resolve()
         if self.root.name != 'vacancy-release-test' or not (self.root/'TEST_ONLY').is_file():
             raise PermissionError('isolated_staging_root_required')
         self.current = previous
@@ -33,11 +36,13 @@ class StagingReleaseAdapter:
         # Stage a complete, validated archive beside the active test release.
         # Refuse symlinks, hardlinks and unexpected archive entries.
         destination = self.root / 'releases' / release.commit
+        if destination.is_symlink():
+            raise ValueError('staging_release_path_unsafe')
         if destination.exists():
-            if not destination.is_dir() or destination.is_symlink():
+            if not destination.is_dir():
                 raise ValueError('staging_release_path_unsafe')
             marker = destination / 'ENGINE_COMMIT'
-            if not marker.is_file() or marker.read_text().strip() != release.commit:
+            if marker.is_symlink() or not marker.is_file() or marker.read_text().strip() != release.commit:
                 raise ValueError('staging_release_collision')
         else:
             destination.mkdir(parents=True)
