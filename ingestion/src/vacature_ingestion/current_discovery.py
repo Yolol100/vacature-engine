@@ -55,7 +55,7 @@ QUERY_ROUNDS = (
     ("WooCommerce WordPress engineer remote employee not freelance",
      "WordPress plugin QA engineer remote full time employer careers",
      "WordPress CMS support specialist remote full time ATS",
-     "WordPress developer remote full time original datePosted"),
+     "WordPress vacature remote fulltime official employer"),
 )
 MAX_QUERY_ROUNDS = len(QUERY_ROUNDS)
 MAX_HITS = 400
