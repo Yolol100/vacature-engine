@@ -32,6 +32,30 @@ class FixtureReader:
         return {"status":200,"content_type":"application/json"},encoded(r) if not isinstance(r,bytes) else r
 
 class SourceBatchTests(unittest.TestCase):
+    def test_wp_careers_json_feed_is_discovery_only_and_schema_checked(self):
+        task = {"task_id":"wp-careers-task","source_ids":["wp-careers-jobs"],
+                "base_url":"https://wp-careers.com/jobs.json","kind":"wp_careers","params":{}}
+        state = initial_state({"tasks":[task]})["tasks"][task["task_id"]]
+        job = {"id":"sample-1","title":"WordPress Developer","company":"Example SaaS",
+               "url":"https://jobs.example.com/wordpress-developer","remote":True,
+               "hybrid":False,"regions":["north-america"],"openToAnywhere":False,
+               "role":"engineering","wordpressRole":True,"skills":["wordpress","php"],
+               "employmentType":"Full Time","postedAt":"2026-12-10T00:00:00.000Z",
+               "description":"Develop and maintain the company's WordPress platform."}
+        payload = {"generatedAt":"2026-12-19T11:00:28.928Z","count":1,"jobs":[job]}
+        parsed = parse_page(task, task["base_url"], encoded(payload), {"status":200}, state)
+        self.assertTrue(parsed["complete"])
+        self.assertEqual(len(parsed["candidates"]),1)
+        candidate = parsed["candidates"][0]
+        self.assertEqual(candidate["verification_status"],"discovery_only")
+        self.assertEqual(candidate["provider_date"],"2026-12-10T00:00:00.000Z")
+        self.assertEqual(candidate["employment_type_hint"],"Full Time")
+        self.assertEqual(candidate["workplace_hint"]["regions"],["north-america"])
+        with self.assertRaises(ValueError):
+            parse_page(task,task["base_url"],encoded({**payload,"count":2}),{"status":200},state)
+        with self.assertRaises(ValueError):
+            parse_page(task,task["base_url"],encoded({**payload,"jobs":[{**job,"url":"https://wp-careers.com/jobs/sample"}]}),{"status":200},state)
+
     def test_plan_all_active_and_user_excluded(self):
         p=plan_for(row("himalayas","https://himalayas.app/jobs"),row("google-jobs","https://www.google.com/search"),row("retired","https://old.example.com",status="retired"),row("generic-ats","https://ats.example.com","ats","official_ats"))
         self.assertEqual(len(p["sources"]),3)
