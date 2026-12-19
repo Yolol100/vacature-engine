@@ -16,7 +16,7 @@ INCLUDE_ROOT_FILES = [
     "CHANGELOG.md",
     "SECURITY.md",
 ]
-INCLUDE_DIRS = ["src", "tests", "scripts", "ingestion", "application-assistant", ".github/workflows"]
+INCLUDE_DIRS = ["src", "tests", "scripts", "ingestion", "application-assistant", ".github/workflows", "deployment/novacloud"]
 EXCLUDED_NAMES = {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", "node_modules", ".venv", ".git", "dist", "build"}
 EXCLUDED_SUFFIXES = {".pyc", ".pyo", ".tmp", ".log", ".sqlite", ".db"}
 
@@ -110,6 +110,10 @@ def main() -> int:
         "ingestion/src/vacature_ingestion/handoff_replay_guard.py",
         "ingestion/src/vacature_ingestion/application_dry_run_adapter.py",
         "application-assistant/runner.cjs",
+        "deployment/novacloud/vacancy_broker.py",
+        "deployment/novacloud/connector_task.py",
+        "deployment/novacloud/connector_egress.py",
+        "deployment/novacloud/freehire_guest.py",
     }
     present = {path.relative_to(ROOT).as_posix() for path in files}
     missing = sorted(required - present)
