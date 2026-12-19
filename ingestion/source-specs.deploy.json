@@ -164,7 +164,8 @@
     "employer": "New Variable",
     "max_jobs": 20000,
     "options": {
-      "page_size": 100
+      "page_size": 100,
+      "release_candidate": "v219-smartrecruiters-tenant-review"
     }
   },
   {
