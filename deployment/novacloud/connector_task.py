@@ -45,7 +45,10 @@ def validate_snapshot(raw, sha, run_id, *, check_fresh=True):
     if stamp.tzinfo is None or (check_fresh and not -60 <= (datetime.now(timezone.utc)-stamp).total_seconds() <= 600):
         raise ValueError('stale_snapshot')
     config = data['config']
-    if not isinstance(config, dict) or set(config) != CONFIG_KEYS or any(not isinstance(v, str) or not 0 < len(v) <= 500 for v in config.values()):
+    required = CONFIG_KEYS
+    allowed = required | {'vacancy_policy_revision'}
+    if (not isinstance(config, dict) or not required <= set(config) <= allowed
+            or any(not isinstance(v, str) or not 0 < len(v) <= 500 for v in config.values())):
         raise ValueError('invalid_policy_fields')
     bindings = data['bindings']
     if not isinstance(bindings, list) or len(bindings) > 50:
