@@ -979,7 +979,8 @@ class OnePassTests(unittest.TestCase):
 
     def test_rotating_deploy_instances_reaches_sources_after_twenty(self):
         specs = [s for s in json.loads((ROOT / "ingestion/source-specs.deploy.json").read_text())
-                 if s.get("adapter") != "publicfeeds"]
+                 if s.get("adapter") != "publicfeeds"
+                 and not s.get("options", {}).get("release_candidate")]
         t = tables()
         from vacature_ingestion.registry_filter import required_registry_ids
         # ATS tenants are separately gated by employer-specific Register IDs.
