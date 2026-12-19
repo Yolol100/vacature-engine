@@ -31,7 +31,7 @@ class RemoteGeneralPolicyV3Tests(unittest.TestCase):
   p=policy_from_config(cfg)
   self.assertTrue(p.remote_general)
   self.assertTrue(p.revised_review_policy)
-  role=dict(title='Senior WordPress Developer',role_families=['wordpress_ecosystem'],posted_date='2026-12-10',fully_remote=True,geography_compatible=False,listing_language='en',application_language='en',required_languages=['en'],role_open=True,authenticity='verified',canonical_url='https://example.org/job',employer_country_code='US',hiring_market='United States only',employer_region_verified=True,hiring_market_verified=True,low_wage_targeted_offshore=False,geography_evidence_urls=['https://example.org/job'])
+  role=dict(title='Senior WordPress Developer',role_families=['wordpress_ecosystem'],posted_date='2026-12-10',fully_remote=True,geography_compatible=False,listing_language='en',application_language='en',required_languages=['en'],role_open=True,authenticity='verified',canonical_url='https://example.org/job',employment_type='FULL_TIME',employer_country_code='US',hiring_market='United States only',employer_region_verified=True,hiring_market_verified=True,low_wage_targeted_offshore=False,geography_evidence_urls=['https://example.org/job'])
   out=eligibility(role,today=date(2026,12,20),policy=p)
   self.assertTrue(out['pass'],out)
   self.assertIn('SALARY_UNKNOWN',out['warnings'])
