@@ -8,7 +8,9 @@ class FullRuntimeBundleTests(unittest.TestCase):
                      'ingestion/src/vacature_ingestion/vacancy_review_policy.py',
                      'ingestion/src/vacature_ingestion/joint_intake.py',
                      'ingestion/src/vacature_ingestion/handoff_replay_guard.py',
-                     'application-assistant/runner.cjs'):
+                     'application-assistant/runner.cjs',
+                     'deployment/novacloud/vacancy_broker.py',
+                     'deployment/novacloud/connector_egress.py'):
             with self.subTest(path=path): self.assertIn(path, paths)
     def test_no_test_environment_artifacts(self):
         for p in source_files():
