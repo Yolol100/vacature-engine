@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 import hashlib
 import re
+import json
+import zipfile
 
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 SHA256 = re.compile(r"[0-9a-f]{64}\Z")
@@ -26,6 +28,27 @@ def validate(release: Release, *, expected_hosts: frozenset, policy_loader):
         raise ValueError('invalid_release_identity')
     if not release.bundle.is_file() or hashlib.sha256(release.bundle.read_bytes()).hexdigest() != release.checksum:
         raise ValueError('release_bundle_checksum_mismatch')
+    # Reject incomplete bundles before any adapter can stage or switch.
+    required = {
+        'deployment/novacloud/vacancy_broker.py',
+        'deployment/novacloud/connector_task.py',
+        'deployment/novacloud/connector_egress.py',
+        'deployment/novacloud/freehire_guest.py',
+        'ingestion/src/vacature_ingestion/vacancy_review_policy.py',
+        'ingestion/src/vacature_ingestion/joint_intake.py',
+        'application-assistant/runner.cjs',
+    }
+    try:
+        with zipfile.ZipFile(release.bundle) as archive:
+            members = archive.namelist()
+            if len(members) != len(set(members)) or not required <= set(members):
+                raise ValueError('release_runtime_incomplete')
+            if any(name.startswith('/') or '..' in Path(name).parts for name in members):
+                raise ValueError('release_bundle_unsafe_path')
+            if archive.testzip() is not None:
+                raise ValueError('release_bundle_corrupt')
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise ValueError('release_bundle_invalid') from exc
     policy = policy_loader(release.policy_checksum, release.policy, running_commit=release.commit)
     if frozenset(policy['hosts']) != expected_hosts:
         raise ValueError('egress_scope_changed')
