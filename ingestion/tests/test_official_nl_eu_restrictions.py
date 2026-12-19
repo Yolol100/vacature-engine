@@ -152,7 +152,8 @@ class RemoteGeneralV3Tests(unittest.TestCase):
         page = {**BASE_PAGE,
                 "visible_text": "WordPress Developer. Fully remote. Applicants must be based in the United States.",
                 "structured": {**BASE_PAGE["structured"], "applicant_locations": ["United States"]}}
-        missing = automated_ranking_blockers(CANDIDATE, page, policy, TODAY)
+        candidate = {**CANDIDATE, "official_checks": {**CANDIDATE["official_checks"], "netherlands": "restricted"}}
+        missing = automated_ranking_blockers(candidate, page, policy, TODAY)
         self.assertNotIn("exclusive_non_nl_residence_on_official_page", missing)
         self.assertNotIn("explicit_nl_applicant_exclusion_on_official_page", missing)
         self.assertNotIn("netherlands_executable_from_employer", missing)
