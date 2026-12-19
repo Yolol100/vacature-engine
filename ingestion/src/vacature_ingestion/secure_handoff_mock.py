@@ -16,5 +16,3 @@ def verify_mock(headers, body, expected_token):
     if type(n) is not int or n<0:
         return {"status":"rejected","reason":"invalid_count"}
     return {"status":"accepted_dry_run","trigger_search":n<5,"send":False}
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

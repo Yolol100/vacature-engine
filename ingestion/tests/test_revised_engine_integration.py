@@ -23,5 +23,3 @@ class RevisedEngineIntegration(unittest.TestCase):
   ok=eligibility(base,today=date(2026,12,19),policy=p)
   self.assertTrue(ok['pass'],ok)
   self.assertIn('SALARY_UNKNOWN',ok['warnings'])
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

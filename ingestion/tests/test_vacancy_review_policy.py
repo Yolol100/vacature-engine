@@ -33,5 +33,3 @@ class PolicyTests(unittest.TestCase):
     def test_not_nl_confirmed(self):
         self.assertEqual(review_listing({**BASE,"netherlands_allowed":False})["status"],"pending")
 if __name__ == "__main__": unittest.main()
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

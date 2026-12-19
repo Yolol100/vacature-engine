@@ -44,5 +44,3 @@ def dry_run_handoff(row, prior_ids=()):
             "draft_packet": {"status": "DRAFT_ONLY", "cv": "canonical_profile_only", "cover_letter": "requires_verified_facts"},
             "send_allowed": False,
             "followup": {"status": "SIMULATED", "role_id": row.get("role_id")}}
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

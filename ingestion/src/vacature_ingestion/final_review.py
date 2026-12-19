@@ -678,5 +678,3 @@ def validate_assessment(
     # The dict subtype remains JSON-serializable for existing test/report callers.
     result.update(status="verified", missing=[], engine_input=_ValidatedRankingInput(normalized))
     return result
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

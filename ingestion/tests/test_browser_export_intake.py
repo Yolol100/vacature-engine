@@ -9,5 +9,3 @@ class BrowserExportTests(unittest.TestCase):
   self.assertEqual(out['browser']['marketplace_output'],0)
  def test_invalid_export(self):
   with self.assertRaises(ValueError):import_browser_export('{}')
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

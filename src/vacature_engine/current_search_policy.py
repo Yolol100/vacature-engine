@@ -222,5 +222,3 @@ def external_browser_handoff(verified_rows, target, *, all_active_attempted):
             if required else "Finish or document blocked registered pagination; validate final report."
         ),
     }
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

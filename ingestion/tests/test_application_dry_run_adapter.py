@@ -27,5 +27,3 @@ class AssessmentToApplicationTests(unittest.TestCase):
     self.assertIsNone(r['packet'])
  def test_duplicate(self):
   self.assertEqual(prepare(BASE,prior_ids={'synthetic-a'})['status'],'HOLD')
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

@@ -12,5 +12,3 @@ Sheet: Vacature Register, tab Config, columns A=key, B=value. Resolve rows by ke
 | vacancy_policy_revision | absent | andrew-2026-12-19-v2 | Opt-in revision gate for future approved rollout |
 
 Keep excluded hiring markets and marketplace exclusion active. Do not set low-wage status from salary unknown or country alone without verified evidence. The previous EUR 3000 preference existed in the prior policy; this is a requested supersession, not a claim that it was invented. Rollout requires versioned migration, full regression and rollback. No live Sheet update in this change set.
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

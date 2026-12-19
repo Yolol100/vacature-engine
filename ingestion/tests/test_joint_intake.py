@@ -14,5 +14,3 @@ class JointTests(unittest.TestCase):
   self.assertFalse(r["send_allowed"])
   self.assertEqual(r["followup"]["status"],"SIMULATED_NOT_SCHEDULED")
   self.assertEqual(r["register_after"],"draft_prepared_local_only")
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

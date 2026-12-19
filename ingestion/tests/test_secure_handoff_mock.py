@@ -11,5 +11,3 @@ class MockTests(unittest.TestCase):
   self.assertEqual(verify_mock({"X-Vacancy-Review-Token":TOKEN},{**BODY,"report_sha256":"x"},TOKEN)["reason"],"invalid_report_hash")
  def test_unfinished(self):
   self.assertEqual(verify_mock({"X-Vacancy-Review-Token":TOKEN},{**BODY,"review_complete":False},TOKEN)["reason"],"unfinished_review")
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

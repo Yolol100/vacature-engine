@@ -12,5 +12,3 @@ def import_browser_export(raw, vps_rows=(), *, prior_ids=()):
             raise ValueError('invalid_result')
         rows.append({'url':item['url'],'title':item.get('title'),'source_official':False})
     return evaluate_routes({'vps':list(vps_rows),'browser':rows},prior_ids=prior_ids)
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

@@ -14,5 +14,3 @@ Owner: vacancy-search. Canonical live policy: Google Sheets Vacature Register / 
 ## Conflicts requiring an approved migration
 
 Current live Config: `max_posting_age_days=14`, `min_monthly_salary_eur=3000`, `vacancy_require_verified_salary_for_final=TRUE`, and related salary gate. The EUR 3000 floor was present in earlier user-selected criteria but the latest explicit instruction supersedes it for this search. This review-only change set does NOT modify those production values. The current production engine in `src/vacature_engine/current_search_policy.py`, `src/vacature_engine/simple.py`, `ingestion/src/vacature_ingestion/current_discovery.py`, and `ingestion/src/vacature_ingestion/final_review.py` still enforces them. Do not deploy the adapter alone.
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

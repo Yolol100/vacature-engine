@@ -38,5 +38,3 @@ def dry_run_lifecycle(assessment):
             "packet":{"status":"DRAFT_ONLY","facts":"verified_only"},
             "send_allowed":False,
             "followup":{"status":"SIMULATED_NOT_SCHEDULED"}}
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

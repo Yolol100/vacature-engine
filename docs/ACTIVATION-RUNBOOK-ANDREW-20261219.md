@@ -14,5 +14,3 @@ Owner approval required before ANY production mutation. Source of truth: Vacatur
 Approval checklist: [ ] GitHub PR reviewed; [ ] full regression; [ ] exact register diff approved; [ ] authenticated webhook and replay persistence; [ ] reviewed report signature/provenance; [ ] rollback proven; [ ] Andrew explicitly authorizes production.
 
 This document is a proposed runbook only. No production changes authorized.
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

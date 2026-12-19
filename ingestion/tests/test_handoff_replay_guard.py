@@ -16,5 +16,3 @@ class ReplayTests(unittest.TestCase):
    self.assertEqual(g.accept(h,body,token,now=110)['reason'],'duplicate_or_replay')
    self.assertEqual(g.accept(h,{**body,'report_sha256':'c'*64},token,now=200)['reason'],'duplicate_or_replay')
    self.assertEqual(g.cleanup(now=999999),0)
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

@@ -449,5 +449,3 @@ def choose_language(
 ) -> str:
     value = explicit_language or form_language or vacancy_language or "English"
     return _normalize_language(value) or "en"
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

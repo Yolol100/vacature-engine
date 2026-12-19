@@ -34,5 +34,3 @@ class ReplayGuard:
         # No automatic deletion of run IDs: retention/archival must preserve replay protection.
         # Cleanup is deliberately a no-op until durable archival is approved.
         return 0
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]

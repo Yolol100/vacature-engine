@@ -7,5 +7,3 @@ class MigrationProposalTests(unittest.TestCase):
   self.assertEqual(p.max_posting_age_days,28)
   self.assertEqual(p.min_monthly_salary_eur,0)
   self.assertTrue(p.revised_review_policy)
-
-[executed on device: aUvLo0MaFvMGdQOhqHhY (60c8f066-f4f6-4f8a-bebc-3437168fded5)]
