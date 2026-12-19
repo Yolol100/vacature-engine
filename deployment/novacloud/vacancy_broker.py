@@ -363,7 +363,9 @@ def serve():
     # Explicit separate admin deployment gate. Default remains isolated/no network.
     broker.connector_scan_enabled = False
     broker.retention_archive_enabled = os.environ.get('NOVA_VACANCY_RETENTION_ARCHIVE') == '1'
-    if os.environ.get('NOVA_VACANCY_CONNECTOR_SCAN')=='1' and os.environ.get('NOVA_VACANCY_EGRESS_VERIFIED')=='1':
+    if (enabled and pin == REVISIONS[ACTIVE_REVISION]
+            and os.environ.get('NOVA_VACANCY_CONNECTOR_SCAN')=='1'
+            and os.environ.get('NOVA_VACANCY_EGRESS_VERIFIED')=='1'):
         try:
             sys.path.insert(0,str(Path(__file__).resolve().parent))
             from connector_egress import load_policy
