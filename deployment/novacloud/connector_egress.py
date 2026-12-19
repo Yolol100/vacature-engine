@@ -55,6 +55,8 @@ def select_approved_ipv4(host, approved_ip, stop_scan):
 
 
 def scoped_reader(plan, policy):
+    if plan.get('plan_sha256') != policy.get('plan_sha256'):
+        raise ValueError('egress_plan_hash_mismatch')
     from vacature_ingestion.source_batch import PublicReader, StopScan, safe_url
     approved=dict(policy['hosts'])
     current={safe_url(t['base_url']).hostname for t in plan['tasks']}

@@ -1,9 +1,13 @@
 import hashlib,json,tempfile,unittest
 from pathlib import Path
 from unittest.mock import patch
-from deployment.novacloud.connector_egress import load_policy
+from deployment.novacloud.connector_egress import load_policy, scoped_reader
 
 class EgressRevisionTests(unittest.TestCase):
+ def test_plan_hash_mismatch(self):
+  with self.assertRaisesRegex(ValueError, "egress_plan_hash_mismatch"):
+   scoped_reader({"plan_sha256":"a"*64,"tasks":[]},{"plan_sha256":"b"*64,"hosts":{}})
+
  def test_revision_bound_and_unapproved_host(self):
   with tempfile.TemporaryDirectory() as td:
    p=Path(td)/'policy.json'
