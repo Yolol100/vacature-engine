@@ -27,3 +27,27 @@ class StagingAdapterTests(unittest.TestCase):
  def test_reject_nonisolated_root(self):
   with tempfile.TemporaryDirectory() as td:
    with self.assertRaises(PermissionError):StagingReleaseAdapter(td,None,health=lambda *a:True)
+
+class StagingTransactionTests(unittest.TestCase):
+ def test_staged_runtime_and_coherent_markers(self):
+  from deployment.novacloud.release_manager import Release,activate
+  from deployment.novacloud.staging_release_adapter import StagingReleaseAdapter
+  with tempfile.TemporaryDirectory() as td:
+   root=Path(td)/'vacancy-release-test';root.mkdir();(root/'TEST_ONLY').touch()
+   b=root/'bundle.zip'
+   with zipfile.ZipFile(b,'w') as z:
+    for name in ('deployment/novacloud/vacancy_broker.py','deployment/novacloud/connector_task.py',
+                 'deployment/novacloud/connector_egress.py','deployment/novacloud/freehire_guest.py',
+                 'ingestion/src/vacature_ingestion/vacancy_review_policy.py',
+                 'ingestion/src/vacature_ingestion/joint_intake.py','application-assistant/runner.cjs'):
+     z.writestr(name,'fixture')
+   sha=hashlib.sha256(b.read_bytes()).hexdigest()
+   old=Release('a'*40,b,sha,b,'b'*64);new=Release('c'*40,b,sha,b,'d'*64)
+   adapter=StagingReleaseAdapter(root,old,health=lambda *args:True)
+   activate(new,adapter,expected_hosts=frozenset(),policy_loader=lambda *a,**kw:{'hosts':{}})
+   self.assertTrue((root/'releases'/new.commit/'deployment/novacloud/vacancy_broker.py').is_file())
+   self.assertTrue(adapter.matches(new))
+   adapter.restore(old)
+   self.assertTrue(adapter.matches(old))
+   activate(new,adapter,expected_hosts=frozenset(),policy_loader=lambda *a,**kw:{'hosts':{}})
+   self.assertTrue(adapter.matches(new))

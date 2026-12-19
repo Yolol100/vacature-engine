@@ -4,6 +4,8 @@ This is not a production deployment adapter; systemd authorization remains separ
 """
 from pathlib import Path
 import os
+import hashlib
+import zipfile
 
 class StagingReleaseAdapter:
     def __init__(self, root, previous, *, health):
@@ -16,7 +18,9 @@ class StagingReleaseAdapter:
 
     def _write_state(self, release):
         for filename, value in (('ENGINE_COMMIT', release.commit), ('ACTIVE_REVISION', release.commit),
-                                ('EGRESS_POLICY_SHA256', release.policy_checksum)):
+                                ('EGRESS_POLICY_SHA256', release.policy_checksum),
+                                ('ACTIVE_RELEASE', release.commit), ('RUNTIME_RELEASE', release.commit),
+                                ('EGRESS_POLICY_PATH', str(release.policy))):
             target = self.root/filename
             temp = self.root/(filename+'.next')
             temp.write_text(value+'\n')
@@ -26,6 +30,35 @@ class StagingReleaseAdapter:
     def existing(self):return self.current
     def preflight(self, previous, release):return (self.root/'TEST_ONLY').is_file()
     def stage(self, release):
+        # Stage a complete, validated archive beside the active test release.
+        # Refuse symlinks, hardlinks and unexpected archive entries.
+        destination = self.root / 'releases' / release.commit
+        if destination.exists():
+            if not destination.is_dir() or destination.is_symlink():
+                raise ValueError('staging_release_path_unsafe')
+            marker = destination / 'ENGINE_COMMIT'
+            if not marker.is_file() or marker.read_text().strip() != release.commit:
+                raise ValueError('staging_release_collision')
+        else:
+            destination.mkdir(parents=True)
+            try:
+                with zipfile.ZipFile(release.bundle) as archive:
+                    for member in archive.infolist():
+                        if member.is_dir():
+                            continue
+                        if member.filename.startswith('/') or '..' in Path(member.filename).parts:
+                            raise ValueError('unsafe_archive_path')
+                        if (member.external_attr >> 16) & 0o170000 not in (0, 0o100000):
+                            raise ValueError('unsafe_archive_type')
+                        target = destination / member.filename
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(archive.read(member))
+                (destination / 'ENGINE_COMMIT').write_text(release.commit + '\n')
+            except Exception:
+                # This is a test-only newly created release directory, not a backup.
+                import shutil
+                shutil.rmtree(destination)
+                raise
         self.staged = release
     def healthy(self, release, staging):return self.health(release,staging)
     def switch(self, release):self._write_state(release)
@@ -33,4 +66,6 @@ class StagingReleaseAdapter:
     def matches(self, release):
         return all((self.root/name).read_text().strip()==value for name,value in
                    (('ENGINE_COMMIT',release.commit),('ACTIVE_REVISION',release.commit),
-                    ('EGRESS_POLICY_SHA256',release.policy_checksum)))
+                    ('EGRESS_POLICY_SHA256',release.policy_checksum),
+                    ('ACTIVE_RELEASE',release.commit), ('RUNTIME_RELEASE',release.commit),
+                    ('EGRESS_POLICY_PATH',str(release.policy))))
