@@ -23,6 +23,14 @@ class SystemdStagingAdapter(StagingReleaseAdapter):
         return subprocess.run(['/usr/bin/systemctl', action, unit], check=True,
                               capture_output=True, text=True, timeout=15)
 
+    def preflight(self, previous, release):
+        if not super().preflight(previous, release):
+            return False
+        # A release must not start unless the isolated service and socket are
+        # already active. No production service may be substituted.
+        return all(self._run('is-active', unit).stdout.strip() == 'active'
+                   for unit in (UNIT, SOCKET))
+
     def switch(self, release):
         super().switch(release)
         self._run('restart', SOCKET)
@@ -32,6 +40,13 @@ class SystemdStagingAdapter(StagingReleaseAdapter):
         super().restore(previous)
         self._run('restart', SOCKET)
         self._run('restart', UNIT)
+
+    def healthy(self, release, staging):
+        if staging:
+            return self.health(release, True)
+        # A successful restart is not sufficient: require the caller's actual
+        # broker/socket health probe for the requested release.
+        return self.health(release, False) and self.matches(release)
 
     def matches(self, release):
         return super().matches(release) and all(

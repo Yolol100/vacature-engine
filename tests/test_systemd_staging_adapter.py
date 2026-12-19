@@ -17,3 +17,17 @@ class RestrictedSystemdAdapterTests(unittest.TestCase):
    args,kwargs=call.call_args
    self.assertEqual(args[0],['/usr/bin/systemctl','is-active',UNIT])
    self.assertNotIn('shell',kwargs)
+
+class PreflightAndHealthTests(unittest.TestCase):
+ def test_preflight_refuses_inactive_socket(self):
+  from unittest.mock import patch
+  adapter=object.__new__(SystemdStagingAdapter)
+  adapter.root=__import__('pathlib').Path('/tmp/wa-broker-staging-20261219/vacancy-release-test')
+  with patch.object(SystemdStagingAdapter,'_run') as command:
+   command.return_value.stdout='inactive\n'
+   with patch('deployment.novacloud.staging_release_adapter.StagingReleaseAdapter.preflight',return_value=True):
+    self.assertFalse(adapter.preflight(None,None))
+ def test_post_switch_requires_broker_health(self):
+  adapter=object.__new__(SystemdStagingAdapter)
+  adapter.health=lambda release,staging:False
+  self.assertFalse(adapter.healthy(None,False))
