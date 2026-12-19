@@ -36,8 +36,9 @@ from .source_batch import (
     routes_for, run_batch, task_ready, textval, safe_url, RETIRED_SOURCE_IDS, is_marketplace,
 )
 
-# Discovery queries, not eligibility conditions. Vary language and geography
-# here; verify NL remote, original date and pay only against the exact role.
+# Discovery queries, not eligibility conditions. Search fully remote roles
+# without geography filters; verify original date, employer, exact applicant
+# restriction, employment type and pay only against the exact official role.
 QUERY_ROUNDS = (
     ("WordPress developer fully remote official careers full time",
      "WooCommerce developer remote anywhere official employer jobs",
