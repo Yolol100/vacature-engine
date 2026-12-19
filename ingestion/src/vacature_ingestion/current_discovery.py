@@ -178,8 +178,14 @@ _DATA_SOURCE_ROWS = (
     ('company-wpmu-dev', 'WPMU DEV', 'employer_direct', 'https://wpmudev.com/careers/', 'official_careers'),
     ('four-day-week', '4dayweek.io', 'job_board', 'https://4dayweek.io/jobs', 'public_web+account_optional'),
     ('greenhouse', 'Greenhouse public ATS', 'ats', 'https://boards.greenhouse.io/', 'official_ats'),
-    ('himalayas', 'Himalayas', 'job_board', 'https://himalayas.app/jobs', 'public_web'),
+    ('himalayas', 'Himalayas', 'discovery_api', 'https://himalayas.app/jobs/api/search', 'public_api+attribution'),
     ('jobicy-api', 'Jobicy Remote Jobs API', 'discovery_api', 'https://jobicy.com/api/jobs', 'public_api+attribution'),
+    ('remotive', 'Remotive Remote Jobs API', 'discovery_api', 'https://remotive.com/api/remote-jobs', 'public_api+attribution'),
+    ('remote-ok', 'RemoteOK public API', 'job_board', 'https://remoteok.com/api', 'public_api+attribution'),
+    ('arbeitnow-api', 'Arbeitnow public API', 'discovery_api', 'https://www.arbeitnow.com/api/job-board-api', 'public_api+attribution'),
+    ('working-nomads', 'Working Nomads public feed', 'job_board', 'https://www.workingnomads.com/api/exposed_jobs/', 'public_api+attribution'),
+    ('remote-landers-api', 'RemoteLanders public API', 'discovery_api', 'https://remotelanders.com/api/jobs', 'public_api+attribution'),
+    ('remotejobs-org', 'RemoteJobs.org public API', 'discovery_api', 'https://remotejobs.org/api/v1/jobs', 'public_api+attribution'),
     ('personio', 'Personio public ATS', 'ats', 'https://www.personio.com/', 'official_ats'),
     ('teamtailor', 'Teamtailor public ATS', 'ats', 'https://www.teamtailor.com/', 'official_ats'),
     ('trulyremotework', 'TrulyRemoteWork', 'job_board', 'https://trulyremotework.com/', 'public_web'),
@@ -188,7 +194,9 @@ _DATA_SOURCE_ROWS = (
     ('workable', 'Workable public ATS', 'ats', 'https://apply.workable.com/', 'public_api'),
 )
 _DATA_ADAPTERS = frozenset({"greenhouse", "lever", "ashby", "workable",
-                            "personio", "wordpressjobs", "weworkremotely", "teamtailor"})
+                            "personio", "wordpressjobs", "weworkremotely", "teamtailor",
+                            "himalayas", "jobicy", "remotive", "remoteok", "arbeitnow",
+                            "workingnomads", "remotelanders", "publicfeeds", "smartrecruiters"})
 _WWR_FEEDS = frozenset({"programming", "design", "customer-support", "front-end"})
 _DYNAMIC_PROVIDERS = {
     "greenhouse": "https://boards.greenhouse.io/",
