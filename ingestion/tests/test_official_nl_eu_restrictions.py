@@ -138,7 +138,7 @@ class RemoteGeneralV3Tests(unittest.TestCase):
     def test_explicit_foreign_country_restriction_is_recorded_not_rejected(self):
         policy = policy_from_config({
             "vacancy_policy_revision": "andrew-2026-12-20-v3",
-            "vacancy_allowed_employer_regions": "world_bank_high_income",
+            "vacancy_allowed_employer_regions": "rich_america_canada_europe",
             "vacancy_income_classification_id": "world_bank_fy2027",
             "allowed_work_locations": "REMOTE_GENERAL",
             "vacancy_require_verified_salary_for_final": "FALSE",
