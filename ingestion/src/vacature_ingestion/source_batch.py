@@ -697,11 +697,15 @@ def routes_for(rows, specs, policy):
             if kind in {"himalayas","jobicy","remoshift","remotejobs","jsonfeed"}:
                 for term in TERMS:
                     if kind == "himalayas":
-                        params = {"q":term,"country":"NL","sort":"recent"}
+                        params = {"q":term,"sort":"recent"}
+                        if policy.get("vacancy_policy_revision") != "andrew-2026-12-20-v3":
+                            params["country"] = "NL"
                     elif kind == "jobicy":
                         params = {"tag":term,"count":100}
                     elif kind == "remoshift":
-                        params = {"q":term,"country":"NL","per":25}
+                        params = {"q":term,"per":25}
+                        if policy.get("vacancy_policy_revision") != "andrew-2026-12-20-v3":
+                            params["country"] = "NL"
                     elif kind == "remotejobs":
                         params = {"q":term,"sort":"recent","limit":50}
                     else:
