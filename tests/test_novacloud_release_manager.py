@@ -54,3 +54,25 @@ class ReleaseManagerGuardTests(unittest.TestCase):
    with self.assertRaisesRegex(RuntimeError,'release_preflight_blocked'):
     activate(x,a,expected_hosts=frozenset(),policy_loader=lambda *args,**kwargs:{'hosts':{}})
    self.assertEqual(a.switched,[])
+
+class StageFailureRollbackTests(unittest.TestCase):
+ def test_stage_exception_restores_previous(self):
+  with tempfile.TemporaryDirectory() as td:
+   p=Path(td)/'bundle';p.write_bytes(b'fixture');sha=hashlib.sha256(p.read_bytes()).hexdigest()
+   old=Release('a'*40,p,sha,p,'b'*64);new=Release('c'*40,p,sha,p,'d'*64)
+   adapter=Adapter(old)
+   def broken_stage(release):
+    adapter.current=release
+    raise RuntimeError('staging_install_failed')
+   adapter.stage=broken_stage
+   with self.assertRaisesRegex(RuntimeError,'staging_install_failed'):
+    activate(new,adapter,expected_hosts=frozenset(),policy_loader=lambda *args,**kw:{'hosts':{}})
+   self.assertEqual(adapter.current,old)
+ def test_failed_rollback_is_reported(self):
+  with tempfile.TemporaryDirectory() as td:
+   p=Path(td)/'bundle';p.write_bytes(b'fixture');sha=hashlib.sha256(p.read_bytes()).hexdigest()
+   old=Release('a'*40,p,sha,p,'b'*64);new=Release('c'*40,p,sha,p,'d'*64)
+   adapter=Adapter(old,fail=True)
+   adapter.restore=lambda previous:None
+   with self.assertRaisesRegex(RuntimeError,'rollback_verification_failed'):
+    activate(new,adapter,expected_hosts=frozenset(),policy_loader=lambda *args,**kw:{'hosts':{}})

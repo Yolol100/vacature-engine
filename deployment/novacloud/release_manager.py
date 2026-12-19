@@ -42,16 +42,21 @@ def activate(release: Release, adapter, *, expected_hosts: frozenset, policy_loa
     previous = adapter.existing()
     if not adapter.preflight(previous, release):
         raise RuntimeError('release_preflight_blocked')
-    adapter.stage(release)
-    if not adapter.healthy(release, staging=True):
-        raise RuntimeError('staging_health_failed')
+    # Staging may have already changed mutable state when it fails. Restore
+    # the existing release on every failure after the preflight boundary.
     try:
+        adapter.stage(release)
+        if not adapter.healthy(release, staging=True):
+            raise RuntimeError('staging_health_failed')
         adapter.switch(release)
         if not adapter.healthy(release, staging=False) or not adapter.matches(release):
             raise RuntimeError('production_readback_failed')
-    except BaseException:
-        adapter.restore(previous)
-        if not adapter.healthy(previous, staging=False) or not adapter.matches(previous):
-            raise RuntimeError('rollback_verification_failed')
+    except Exception:
+        try:
+            adapter.restore(previous)
+            if not adapter.healthy(previous, staging=False) or not adapter.matches(previous):
+                raise RuntimeError('rollback_verification_failed')
+        except Exception as recovery_error:
+            raise RuntimeError('rollback_verification_failed') from recovery_error
         raise
     return {'state': 'active', 'commit': release.commit, 'previous_commit': previous.commit}
