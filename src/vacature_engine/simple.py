@@ -318,6 +318,16 @@ def eligibility(
 
     if vacancy.get("fully_remote") is not True:
         reasons.append("not_remote")
+    if runtime_policy.remote_general:
+        employment = vacancy.get("employment_type")
+        if isinstance(employment, str):
+            employment_values = {x.strip().upper().replace("-", "_") for x in re.split(r"[,/|]", employment) if x.strip()}
+        elif isinstance(employment, (list, tuple, set, frozenset)):
+            employment_values = {str(x).strip().upper().replace("-", "_") for x in employment if str(x).strip()}
+        else:
+            employment_values = set()
+        if not employment_values.intersection({"FULL_TIME", "PART_TIME", "PERMANENT", "EMPLOYEE", "REGULAR"}):
+            reasons.append("non_regular_employment")
     if not runtime_policy.remote_general and vacancy.get("geography_compatible") is not True:
         reasons.append("country_restriction")
     vacancy_role_families = _vacancy_role_families(vacancy)
