@@ -183,7 +183,7 @@ class CurrentDiscoveryTests(unittest.TestCase):
         self.assertEqual(result["queries"][0]["startPublishedDate"], "2026-11-24T00:00:00Z")
         self.assertFalse(result["paid_api_allowed"])
 
-    def test_external_query_plan_varies_language_and_region_without_legacy_provider(self):
+    def test_external_query_plan_varies_language_and_remote_geography_without_legacy_provider(self):
         queries = []
         for i in range(4):
             result = plan(round_index=i)
@@ -200,9 +200,10 @@ class CurrentDiscoveryTests(unittest.TestCase):
         self.assertEqual(len(set(queries)), 16)
         self.assertTrue(any("vacature" in x for x in queries))
         self.assertTrue(any("worldwide" in x for x in queries))
-        self.assertTrue(any("Europe" in x for x in queries))
-        self.assertTrue(any("EMEA" in x for x in queries))
-        self.assertFalse(any("job opening fully remote from Netherlands" in x for x in queries))
+        self.assertTrue(any("US" in x for x in queries))
+        self.assertTrue(any("UK" in x for x in queries))
+        self.assertTrue(any("worldwide" in x for x in queries))
+        self.assertFalse(any("Netherlands" in x or "Nederland" in x for x in queries))
 
     def test_unresolved_registry_never_requests_external_stage(self):
         for kwargs in ({"registered_phase_closed": False}, {"documented_gaps": {}}):
