@@ -27,7 +27,7 @@ class RevisedEngineIntegration(unittest.TestCase):
 
 class RemoteGeneralPolicyV3Tests(unittest.TestCase):
  def test_v3_allows_fully_remote_us_only_role_and_records_restriction(self):
-  cfg=dict(CONFIG, vacancy_policy_revision='andrew-2026-12-20-v3', allowed_work_locations='REMOTE_GENERAL')
+  cfg=dict(CONFIG, vacancy_policy_revision='andrew-2026-12-20-v3', vacancy_allowed_employer_regions='rich_america_canada_europe', allowed_work_locations='REMOTE_GENERAL')
   p=policy_from_config(cfg)
   self.assertTrue(p.remote_general)
   self.assertTrue(p.revised_review_policy)
