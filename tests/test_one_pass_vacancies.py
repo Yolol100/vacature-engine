@@ -527,7 +527,6 @@ class OnePassTests(unittest.TestCase):
 
     def test_v3_does_not_reject_us_only_official_ats_on_netherlands_signal(self):
         t = tables()
-        t["Bronnen"].append({"source_id": "ashby", "status": "active", "source_type": "ats", "priority": "high"})
         config = {**CONFIG, "policy_version": "andrew-2026-12-20-v3",
                   "vacancy_policy_revision": "andrew-2026-12-20-v3",
                   "allowed_work_locations": "REMOTE_GENERAL",
