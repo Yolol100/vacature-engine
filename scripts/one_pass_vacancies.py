@@ -799,6 +799,7 @@ def screen_review_candidates(observations: list[dict[str, Any]],
         # US-only location, and a positive location hint still proves nothing.
         if discovery_region_conflict(
             row, include_ats=verified_source_account(row, active_ids=active_ids) is None,
+            remote_general=policy.remote_general,
         ) is not None:
             counted["source_location_restricted"] += 1
             continue
