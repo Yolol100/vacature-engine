@@ -936,5 +936,17 @@
       "release_candidate": "free-ats-20261216",
       "registry_source_id": "company-free-ats-workable-kanopi"
     }
+  },
+  {
+    "source_id": "wp-careers-jobs",
+    "adapter": "publicfeeds",
+    "account": "global",
+    "employer": "WP Careers",
+    "options": {
+      "max_jobs": 500,
+      "attribution_required": true,
+      "canonical_verification_required": true,
+      "discovery_only": true
+    }
   }
 ]
