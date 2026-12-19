@@ -186,7 +186,6 @@ _DATA_SOURCE_ROWS = (
     ('working-nomads', 'Working Nomads public feed', 'job_board', 'https://www.workingnomads.com/api/exposed_jobs/', 'public_api+attribution'),
     ('remote-landers-api', 'RemoteLanders public API', 'discovery_api', 'https://remotelanders.com/api/jobs', 'public_api+attribution'),
     ('remotejobs-org', 'RemoteJobs.org public API', 'discovery_api', 'https://remotejobs.org/api/v1/jobs', 'public_api+attribution'),
-    ('wp-careers-jobs', 'WP Careers Jobs JSON', 'discovery_api', 'https://wp-careers.com/jobs.json', 'public_api+attribution'),
     ('personio', 'Personio public ATS', 'ats', 'https://www.personio.com/', 'official_ats'),
     ('teamtailor', 'Teamtailor public ATS', 'ats', 'https://www.teamtailor.com/', 'official_ats'),
     ('smartrecruiters', 'SmartRecruiters public ATS', 'ats', 'https://jobs.smartrecruiters.com/', 'official_ats'),
