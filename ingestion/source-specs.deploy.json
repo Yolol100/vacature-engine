@@ -457,7 +457,6 @@
       "query": "wordpress",
       "sort": "recent",
       "refresh_semantics": "provider data refreshes every 24h",
-      "country": "NL",
       "max_pages": 5,
       "attribution_required": true,
       "canonical_verification_required": true
@@ -473,7 +472,6 @@
       "query": "shopify",
       "sort": "recent",
       "refresh_semantics": "provider data refreshes every 24h",
-      "country": "NL",
       "max_pages": 4,
       "attribution_required": true,
       "canonical_verification_required": true
@@ -489,7 +487,6 @@
       "query": "web designer",
       "sort": "recent",
       "refresh_semantics": "provider data refreshes every 24h",
-      "country": "NL",
       "max_pages": 4,
       "attribution_required": true,
       "canonical_verification_required": true
@@ -505,7 +502,6 @@
       "query": "frontend developer",
       "sort": "recent",
       "refresh_semantics": "provider data refreshes every 24h",
-      "country": "NL",
       "max_pages": 6,
       "attribution_required": true,
       "canonical_verification_required": true
