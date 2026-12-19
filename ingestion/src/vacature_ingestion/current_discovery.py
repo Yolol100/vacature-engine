@@ -39,22 +39,22 @@ from .source_batch import (
 # Discovery queries, not eligibility conditions. Vary language and geography
 # here; verify NL remote, original date and pay only against the exact role.
 QUERY_ROUNDS = (
-    ("WordPress ontwikkelaar webdesigner vacature remote thuiswerken salaris",
-     "WooCommerce developer jobs remote Europe salary",
-     "WordPress plugin engineer Gutenberg ACF careers worldwide remote",
-     "WordPress technical support website engineer remote EMEA careers"),
-    ("WordPress developer Canada United States international remote careers",
-     "WordPress web developer Netherlands EU remote careers",
-     "WooCommerce WordPress Australia New Zealand international remote jobs",
-     "WordPress developer Japan Singapore South Korea international remote"),
-    ("WordPress development agency remote careers PHP themes",
-     "WordPress hosting support migration performance QA remote jobs",
-     "WordPress WooCommerce remote contract freelance developer careers",
-     "Elementor Gutenberg ACF vacature webontwikkelaar op afstand"),
-    ("WordPress custom block developer international remote",
-     "WordPress web design CMS accessibility remote careers",
-     "WordPress developer worldwide remote full time part time",
-     "WooCommerce WordPress onderhoud support vacature Nederland thuiswerken"),
+    ("WordPress developer fully remote official careers full time",
+     "WooCommerce developer remote anywhere official employer jobs",
+     "WordPress plugin engineer fully remote global careers",
+     "WordPress technical support fully remote employee vacancy"),
+    ("remote WordPress developer full time Ashby Greenhouse Lever Workable",
+     "remote WooCommerce developer full time Teamtailor Recruitee Personio",
+     "WordPress Gutenberg PHP engineer remote full time job posting",
+     "WordPress theme plugin developer work from anywhere careers"),
+    ("WordPress developer remote US full time official ATS",
+     "WordPress developer remote UK full time official ATS",
+     "WordPress developer remote Canada Australia official careers",
+     "WordPress developer remote worldwide full time salary"),
+    ("WooCommerce WordPress engineer remote employee not freelance",
+     "WordPress plugin QA engineer remote full time employer careers",
+     "WordPress CMS support specialist remote full time ATS",
+     "WordPress developer remote full time original datePosted"),
 )
 MAX_QUERY_ROUNDS = len(QUERY_ROUNDS)
 MAX_HITS = 400
