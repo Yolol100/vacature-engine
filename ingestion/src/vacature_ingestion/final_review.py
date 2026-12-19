@@ -651,7 +651,7 @@ def validate_assessment(
         if errors:
             result["missing"] = errors
             return result
-    elif config.get("vacancy_require_verified_salary_for_final", "").strip().upper() == "TRUE":
+    elif not revised_policy(config) and config.get("vacancy_require_verified_salary_for_final", "").strip().upper() == "TRUE":
         salary_status, salary_fields = _verified_first_party_salary(
             page, policy.min_monthly_salary_eur,
         )
