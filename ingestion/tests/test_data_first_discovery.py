@@ -83,7 +83,7 @@ class DataFirstTests(unittest.TestCase):
                   "https://fictional.jobs.personio.de",
                   "https://fictional.teamtailor.com",
                   "https://jobs.smartrecruiters.com/Fictional",
-                  "https://fictional.pinpointhq.com"
+                  "https://fictional.pinpointhq.com"]
         p = data_first_plan(config(), SPECS, today=TODAY,
                             bindings=[binding(b) for b in boards])
         self.assertEqual(len(p["discovered_bindings"]), 5)
