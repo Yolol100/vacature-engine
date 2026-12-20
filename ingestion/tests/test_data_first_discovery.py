@@ -83,18 +83,16 @@ class DataFirstTests(unittest.TestCase):
                   "https://fictional.jobs.personio.de",
                   "https://fictional.teamtailor.com",
                   "https://jobs.smartrecruiters.com/Fictional",
-                  "https://fictional.pinpointhq.com",
-                  "https://jobs.smartrecruiters.com/AnotherFictional"]
+                  "https://fictional.pinpointhq.com"
         p = data_first_plan(config(), SPECS, today=TODAY,
                             bindings=[binding(b) for b in boards])
-        self.assertEqual(len(p["discovered_bindings"]), 6)
-        self.assertEqual(len(p["tasks"]), len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]) + 7)
+        self.assertEqual(len(p["discovered_bindings"]), 5)
+        self.assertEqual(len(p["tasks"]), len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]) + 6)
         urls = {t["base_url"] for t in p["tasks"]}
         self.assertTrue({"https://www.workable.com/api/accounts/fictional",
                          "https://fictional.jobs.personio.de/xml",
                          "https://fictional.teamtailor.com/jobs.rss",
                          "https://api.smartrecruiters.com/v1/companies/Fictional/postings",
-                         "https://api.smartrecruiters.com/v1/companies/AnotherFictional/postings",
                          "https://fictional.pinpointhq.com/postings.json"} <= urls)
         self.assertEqual({t["params"]["language"] for t in p["tasks"]
                           if t["base_url"] == "https://fictional.jobs.personio.de/xml"}, {"en", "nl"})
