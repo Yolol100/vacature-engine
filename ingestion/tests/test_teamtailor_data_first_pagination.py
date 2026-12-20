@@ -43,8 +43,8 @@ def url(task, offset):
 class TeamtailorDataFirstPaginationTests(unittest.TestCase):
     def test_exact_three_routes_plan(self):
         full = data_first_plan(config(), SPECS, today=TODAY)
-        self.assertEqual(len(full["tasks"]), 41)
-        self.assertEqual(len(full["sources"]), 25)
+        self.assertEqual(len(full["tasks"]), 51)
+        self.assertEqual(len(full["sources"]), 31)
         tasks = plan_for()["tasks"]
         self.assertEqual({t["base_url"] for t in tasks}, set(TEAMTAILOR_FEEDS))
         self.assertFalse(teamtailor_paged(dict(tasks[0], source_ids=["teamtailor"])))
