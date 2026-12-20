@@ -36,6 +36,26 @@ class OfficialPageTests(unittest.TestCase):
                     "https://jobs.ashbyhq.com@evil.example/acme/job-123","http://jobs.ashbyhq.com/acme/job-123"):
             with self.subTest(url=url):
                 self.assertFalse(_trusted_tenant_url(url,provider="ashby",account="acme"))
+    def test_visible_only_employment_type_is_normalized_and_conservative(self):
+        from vacature_ingestion.official_page import _DirectMarkup, _visible_role_facts
+        markup = _DirectMarkup()
+        markup._visible = ["Employment type: Full-time employee"]
+        facts = _visible_role_facts(markup, date(2026, 12, 20))
+        self.assertEqual(facts["employment_types"], ["FULL_TIME", "EMPLOYEE"])
+        self.assertEqual(facts["employment_quote"], "Employment type: Full-time employee")
+
+        markup._visible = ["Employment type: Freelance"]
+        facts = _visible_role_facts(markup, date(2026, 12, 20))
+        self.assertEqual(facts["employment_types"], ["CONTRACTOR"])
+
+        markup._visible = ["Employment type: Internship"]
+        facts = _visible_role_facts(markup, date(2026, 12, 20))
+        self.assertEqual(facts["employment_types"], ["INTERN"])
+
+        markup._visible = ["Employment type: Contractor", "Employment type: Full-time employee"]
+        facts = _visible_role_facts(markup, date(2026, 12, 20))
+        self.assertIsNone(facts["employment_types"])
+
     def test_structured_same_employer_and_title(self):
         result=extract_ats_page_signals(HTML,title="WordPress Developer",employer="Acme",today=TODAY)
         self.assertEqual(result["status"],"matching_first_party_jobposting")
