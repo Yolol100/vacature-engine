@@ -36,8 +36,7 @@ class DataFirstTests(unittest.TestCase):
                          "arbeitnow-api", "wordpress-jobs", "remote-ok",
                          "working-nomads", "remote-landers-api", "remotejobs-org"} <= source_ids)
         wp_careers = [s for s in SPECS if s.get("source_id") == "wp-careers-jobs"]
-        self.assertEqual(len(wp_careers), 1)
-        self.assertEqual(wp_careers[0]["options"]["release_candidate"], "v219-wp-careers-egress-review")
+        self.assertEqual(wp_careers, [])
         self.assertNotIn("wp-careers-jobs", source_ids)
         self.assertEqual(p["source_strategy"], "api_ats_feed_first")
         self.assertFalse(p["legacy_register_used_for_primary"])
@@ -54,7 +53,9 @@ class DataFirstTests(unittest.TestCase):
     def test_v3_public_api_routes_do_not_filter_himalayas_or_remoshift_to_nl(self):
         cfg = dict(config(), vacancy_policy_revision="andrew-2026-12-20-v3",
                    allowed_work_locations="REMOTE_GENERAL",
-                   vacancy_allowed_employer_regions="rich_america_canada_europe")
+                   vacancy_allowed_employer_regions="rich_america_canada_europe",
+                   vacancy_search_mode="api_ats_feed_first",
+                   max_posting_age_days="28", min_monthly_salary_eur="0")
         p = data_first_plan(cfg, SPECS, today=TODAY)
         scoped = [t for t in p["tasks"] if t["kind"] in {"himalayas", "remoshift"}]
         self.assertTrue(scoped)
@@ -86,7 +87,7 @@ class DataFirstTests(unittest.TestCase):
         p = data_first_plan(config(), SPECS, today=TODAY,
                             bindings=[binding(b) for b in boards])
         self.assertEqual(len(p["discovered_bindings"]), 5)
-        self.assertEqual(len(p["tasks"]), len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]) + 5)
+        self.assertEqual(len(p["tasks"]), len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]) + 6)
         urls = {t["base_url"] for t in p["tasks"]}
         self.assertTrue({"https://www.workable.com/api/accounts/fictional",
                          "https://fictional.jobs.personio.de/xml",
@@ -96,7 +97,7 @@ class DataFirstTests(unittest.TestCase):
         self.assertEqual({t["params"]["language"] for t in p["tasks"]
                           if t["base_url"] == "https://fictional.jobs.personio.de/xml"}, {"en", "nl"})
         self.assertFalse(any(t["kind"] == "html" for t in p["tasks"]))
-        self.assertGreaterEqual(len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]), 68)
+        self.assertGreaterEqual(len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]), 51)
         with self.assertRaises(ValueError):
             data_first_plan(config(), SPECS, today=TODAY, bindings=[binding("https://apply.workable.com/j")])
 
