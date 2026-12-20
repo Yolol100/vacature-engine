@@ -57,6 +57,7 @@ class _BoardParser(HTMLParser):
         self._card: dict[str, Any] | None = None
         self._anchor: dict[str, Any] | None = None
         self.jobs: list[dict[str, Any]] = []
+        self._seen_ids: set[str] = set()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         values = dict(attrs)
@@ -88,11 +89,16 @@ class _BoardParser(HTMLParser):
                     title = clean_text(" ".join(link["text"]))
                     if accepted and title:
                         role_url, job_id = accepted
+                        if job_id in self._seen_ids:
+                            continue
+                        self._seen_ids.add(job_id)
+                        employment = re.search(r"\\b(Full-Time|Part-Time|Contract|Other|Internship)\\b", card_text, re.I)
                         self.jobs.append({
                             "id": job_id,
                             "title": title,
                             "url": role_url,
                             "location": card_text,
+                            "employment_type": employment.group(1) if employment else None,
                         })
                 self._card = None
 
