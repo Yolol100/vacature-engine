@@ -194,7 +194,7 @@ class HighIncomePolicyTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 policy_from_config({r["key"]: r["value"] for r in t["Config"]})
 
-    def test_current_policy_cross_product_of_200_prelabelled_synthetic_cases(self):
+    def test_current_policy_cross_product_of_240_prelabelled_synthetic_cases(self):
         # Independent hand-written pass/fail labels for each scenario dimension.
         # Synthetic gate regression, not empirical precision/recall or live evidence.
         geo = (
