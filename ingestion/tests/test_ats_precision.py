@@ -177,5 +177,44 @@ class ATSPrecisionTests(unittest.TestCase):
             ADAPTERS["greenhouse"].fetch(Client(), spec)
 
 
+    def test_smartrecruiters_public_postings_route_and_original_date(self):
+        class Client:
+            def __init__(self):
+                self.urls = []
+
+            def get_json(self, url):
+                self.urls.append(url)
+                return {
+                    "totalFound": 1,
+                    "content": [{
+                        "id": "12345",
+                        "name": "WordPress Developer",
+                        "company": {"identifier": "acme", "name": "Acme"},
+                        "location": {"city": "London", "country": "United Kingdom", "remote": True},
+                        "ref": "https://api.smartrecruiters.com/v1/companies/acme/postings/12345",
+                        "applyUrl": "https://jobs.smartrecruiters.com/acme/12345-wordpress-developer",
+                        "releasedDate": "2026-12-01T10:00:00Z",
+                        "updatedDate": "2026-12-15T10:00:00Z",
+                        "typeOfEmployment": {"label": "Full-time"},
+                        "jobAd": {"sections": {"jobDescription": {"text": "<p>WordPress development</p>"}}},
+                    }],
+                }
+
+        spec = SourceSpec("smartrecruiters", "ats", "smartrecruiters", "acme",
+                          options={"page_size": 100})
+        client = Client()
+        jobs = ADAPTERS["smartrecruiters"].fetch(client, spec)
+        self.assertEqual(len(jobs), 1)
+        self.assertTrue(client.urls[0].startswith(
+            "https://api.smartrecruiters.com/v1/companies/acme/postings?limit=100&offset=0"
+        ))
+        result = ADAPTERS["smartrecruiters"].normalize_records(jobs, spec)[0]
+        self.assertEqual(result["published_at"], "2026-12-01T10:00:00Z")
+        self.assertEqual(result["updated_at"], "2026-12-15T10:00:00Z")
+        self.assertEqual(result["employment_type"], "Full-time")
+        self.assertEqual(result["apply_url"], "https://jobs.smartrecruiters.com/acme/12345-wordpress-developer")
+        self.assertIn("WordPress development", result["description"])
+
+
 if __name__ == "__main__":
     unittest.main()
