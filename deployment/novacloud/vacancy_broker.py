@@ -43,7 +43,17 @@ def validate(request):
     if not isinstance(request, dict) or not isinstance(request.get('action'), str):
         raise ValueError('invalid_request')
     action = request['action']
-    if action not in FIELDS or set(request) != FIELDS[action]:
+    if action not in FIELDS:
+        raise ValueError('invalid_request')
+    keys = set(request)
+    expected = FIELDS[action]
+    # The published connector schema makes compare optional. Normalize omission
+    # to the only safe value (False) instead of rejecting an otherwise valid
+    # offline plan before the broker can create its status/receipt record.
+    if action == 'connector_plan':
+        if keys not in (expected, expected - {'compare'}):
+            raise ValueError('invalid_request')
+    elif keys != expected:
         raise ValueError('invalid_request')
     if action != 'probe' and (not isinstance(request['run_id'], str) or not ID.fullmatch(request['run_id'])):
         raise ValueError('invalid_run_id')
@@ -54,7 +64,7 @@ def validate(request):
     if action in ('connector_plan','connector_start'):
         if not isinstance(request['sha256'],str) or not isinstance(request['snapshot_json'],str):
             raise ValueError('invalid_connector_snapshot')
-        if action == 'connector_plan' and request['compare'] is not False:
+        if action == 'connector_plan' and request.get('compare', False) is not False:
             raise ValueError('invalid_comparison_flag')
         validate_snapshot(request['snapshot_json'].encode('utf-8'),request['sha256'],request['run_id'])
     if action == 'freehire_search':
