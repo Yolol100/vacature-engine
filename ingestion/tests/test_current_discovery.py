@@ -198,12 +198,13 @@ class CurrentDiscoveryTests(unittest.TestCase):
                 self.assertEqual(item["numResults"], 10)
                 queries.append(item["query"])
         self.assertEqual(len(set(queries)), 16)
-        self.assertTrue(any("vacature" in x for x in queries))
-        self.assertTrue(any("worldwide" in x for x in queries))
+        self.assertTrue(any("WordPress" in x for x in queries))
+        self.assertTrue(any("WooCommerce" in x for x in queries))
+        self.assertTrue(any("fully remote" in x for x in queries))
         self.assertTrue(any("US" in x for x in queries))
         self.assertTrue(any("UK" in x for x in queries))
-        self.assertTrue(any("worldwide" in x for x in queries))
-        self.assertFalse(any("Netherlands" in x or "Nederland" in x for x in queries))
+        self.assertFalse(any("Netherlands" in x or "Nederland" in x
+                            or "Europe" in x or "EMEA" in x for x in queries))
 
     def test_unresolved_registry_never_requests_external_stage(self):
         for kwargs in ({"registered_phase_closed": False}, {"documented_gaps": {}}):
