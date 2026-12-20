@@ -1,4 +1,5 @@
 from .ashby import AshbyAdapter
+from .breezy import BreezyAdapter
 from .greenhouse import GreenhouseAdapter
 from .himalayas import HimalayasAdapter
 from .jobicy import JobicyAdapter
@@ -19,6 +20,7 @@ from .workable import WorkableAdapter
 
 ADAPTERS = {
     "ashby": AshbyAdapter(),
+    "breezy": BreezyAdapter(),
     "greenhouse": GreenhouseAdapter(),
     "himalayas": HimalayasAdapter(),
     "jobicy": JobicyAdapter(),
