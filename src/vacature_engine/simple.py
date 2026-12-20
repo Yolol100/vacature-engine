@@ -236,6 +236,17 @@ def _salary_status(vacancy: Mapping[str, Any], minimum: float) -> tuple[bool, st
     return False, "salary_unknown"
 
 
+def _guaranteed_monthly_salary(vacancy: Mapping[str, Any]) -> float | None:
+    exact = _number(vacancy.get("salary_monthly_eur"))
+    if exact is not None:
+        return exact
+    minimum_raw = vacancy.get("salary_min_monthly_eur")
+    if minimum_raw is None:
+        return None
+    minimum = _number(minimum_raw)
+    return minimum if minimum is not None and minimum >= 0 else None
+
+
 def _required_languages(value: Any) -> tuple[bool, set[str]]:
     if value is None:
         return False, set()
@@ -383,6 +394,12 @@ def eligibility(
         reasons.append(salary_status)
     elif salary_status is not None:
         warnings.append(salary_status)
+    if runtime_policy.revised_review_policy:
+        guaranteed_salary = _guaranteed_monthly_salary(vacancy)
+        if guaranteed_salary is not None and guaranteed_salary < 2500:
+            reasons.append("salary_below_hard_floor")
+        elif guaranteed_salary is not None and guaranteed_salary < 3000:
+            warnings.append("salary_exception_requires_strong_fit")
 
     if runtime_policy.revised_review_policy and not salary_known and salary_status == "salary_unknown":
         warnings.append("SALARY_UNKNOWN")
@@ -441,6 +458,20 @@ def top_vacancies(
             continue
         if evidence_fit < runtime_policy.min_evidence_fit:
             continue
+        if runtime_policy.revised_review_policy:
+            guaranteed_salary = _guaranteed_monthly_salary(item)
+            if guaranteed_salary is None:
+                ranked["salary_known"] = False
+                if "SALARY_UNKNOWN" not in ranked["warnings"]:
+                    ranked["warnings"] = [*ranked["warnings"], "SALARY_UNKNOWN"]
+                unknown_salary.append(ranked)
+                continue
+            if guaranteed_salary < 2500:
+                continue
+            if guaranteed_salary < 3000 and not (
+                ranked["score"] >= 75 and core_fit >= 40 and evidence_fit >= 18
+            ):
+                continue
         (known_salary if gate["salary_known"] else unknown_salary).append(ranked)
 
     def key(row: dict[str, Any]) -> tuple[float, float, float, int, str, str]:
