@@ -39,12 +39,24 @@ CONDITIONAL_SALARY_QUALIFICATION = ("standard_verified_actual_monthly_eur_gte_30
     "exclude_OTE_bonus_FTE_inflation_and_estimates")
 
 
+SUPPORTED_V3_SALARY_QUALIFICATION = (
+    "evidence_based_low_wage_exclusion; SALARY_UNKNOWN_separate; "
+    "no_undocumented_numeric_floor"
+)
+
+
 def conditional_salary_exception_policy(config):
-    """Recognize the current Config rule; reject partial or stale activation."""
+    """Recognize the v2 exception without rejecting the supported v3 rule."""
     if not isinstance(config, dict) or "vacancy_salary_qualification" not in config:
         return False
+    qualification = config.get("vacancy_salary_qualification")
+    if (
+        config.get("vacancy_policy_revision") == REVIEW_POLICY_REVISION
+        and qualification == SUPPORTED_V3_SALARY_QUALIFICATION
+    ):
+        return False
     current = (
-        config.get("vacancy_salary_qualification") == CONDITIONAL_SALARY_QUALIFICATION
+        qualification == CONDITIONAL_SALARY_QUALIFICATION
         and config.get("policy_version") == "andrew-2026-12-19-v2"
         and config.get("vacancy_policy_revision") == "andrew-2026-12-19-v2"
         and str(config.get("min_monthly_salary_eur")) == "0"
