@@ -94,7 +94,7 @@ class StrictV2SalaryAndRankingTests(unittest.TestCase):
     role = employer + "/jobs/wordpress-developer"
     market_quote = "Applicants may work from the Netherlands."
 
-    def assess(self, quote, **changes):
+    def assess(self, quote, *, official_text=None, structured_salary=None, **changes):
         pay = {"guaranteed_base_pay": True, "amount_is_actual_contract": True,
                "source_url": self.role, "lower_bound_amount": 3000, "currency": "EUR",
                "period": "month", "eur_per_currency_unit": 1}
@@ -104,11 +104,11 @@ class StrictV2SalaryAndRankingTests(unittest.TestCase):
                  "contracting_employer_evidence": "Legal employer statement reviewed.",
                  "offshore_review": "No low wage targeting in employer listing.",
                  "hiring_market_quote": self.market_quote, "salary_quote": quote, "salary_evidence": pay}
-        return assessment_fields(proof, visible=self.market_quote + " " + quote,
+        structured = structured_salary if structured_salary is not None else {"base_salary_present": True,
+            "base_salary_value": 3000, "base_salary_currency": "EUR", "base_salary_unit": "MONTH"}
+        return assessment_fields(proof, visible=self.market_quote + " " + (official_text or quote),
                                  employer_url=self.employer, role_url=self.role, today=TODAY, floor=3000,
-                                 structured={"base_salary_present": True, "base_salary_value": 3000,
-                                             "base_salary_currency": "EUR", "base_salary_unit": "MONTH"},
-                                 **changes)
+                                 structured=structured, **changes)
 
     def row(self, pay):
         return {"title": "WordPress developer", "canonical_url": self.role, "posted_date": "2026-12-20",
@@ -132,6 +132,39 @@ class StrictV2SalaryAndRankingTests(unittest.TestCase):
                 del fields["salary_evidence"]["gross_salary_quote"]
                 self.assertIn("verified_gross_salary_basis_required",
                               eligibility(self.row(fields), today=TODAY, policy=STRICT)["reasons"])
+
+    def test_strict_gross_quote_binds_amount_currency_period_and_whole_clause(self):
+        cases = [
+            ("€2.900 bruto per maand. Andere vergoeding €3.000 per maand.", None),
+            ("€3.000 bruto per maand, niet gegarandeerd.", None),
+            ("€3.000 bruto per maand", "€3.000 bruto per maand, niet gegarandeerd."),
+            ("€3.000 bruto per maand.", "€3.000 bruto per maand. Dit bedrag is niet gegarandeerd."),
+            ("€2.900 bruto per maand.", None),
+            ("USD 3000 gross per month.", None),
+            ("EUR 3000 gross per year.", None),
+            ("€3.000 bruto per maand.", "€3.000 bruto per maand. €2.900 bruto per maand."),
+        ]
+        for quote, visible in cases:
+            with self.subTest(quote=quote, visible=visible):
+                fields, reasons = self.assess(quote, official_text=visible, require_gross_salary=True)
+                self.assertFalse(fields)
+                self.assertIn("verified_gross_salary_basis_required", reasons)
+
+    def test_strict_gross_range_uses_exact_official_lower_bound(self):
+        quote = "Gegarandeerd bruto basissalaris voor dit contract: €3.000–€3.500 per maand."
+        structured = {"base_salary_present": True, "base_salary_min_value": 3000,
+                      "base_salary_max_value": 3500, "base_salary_currency": "EUR", "base_salary_unit": "MONTH"}
+        fields, reasons = self.assess(quote, structured_salary=structured, require_gross_salary=True)
+        self.assertFalse(reasons)
+        self.assertEqual(fields["salary_floor_monthly_eur"], 3000)
+        self.assertTrue(eligibility(self.row(fields), today=TODAY, policy=STRICT)["pass"])
+        fields["salary_evidence"]["gross_salary_quote"] = "€2.900–€3.500 bruto per maand."
+        self.assertIn("verified_gross_salary_basis_required",
+                      eligibility(self.row(fields), today=TODAY, policy=STRICT)["reasons"])
+        fields, reasons = self.assess(quote, structured_salary={**structured, "base_salary_max_value": 3400},
+                                      require_gross_salary=True)
+        self.assertFalse(fields)
+        self.assertIn("verified_gross_salary_basis_required", reasons)
 
     def test_strict_rank_excludes_history_marketplace_low_wage_and_duplicates(self):
         fields, reasons = self.assess("EUR 3000 gross base pay per month", require_gross_salary=True)

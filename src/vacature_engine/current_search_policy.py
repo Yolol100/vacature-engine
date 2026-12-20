@@ -192,14 +192,76 @@ def salary_monthly(evidence, today):
     return monthly if monthly.is_finite() else None
 
 
-def _verified_gross_quote(quote):
-    text = _text(quote)
-    gross = re.search(r"\b(?:gross|bruto)\b", text, re.I)
-    ambiguous = re.search(
-        r"\b(?:net(?:to)?|take[- ]home|after tax(?:es)?|na belasting(?:en)?|not gross|niet bruto)\b",
-        text, re.I,
-    )
-    return bool(gross and not ambiguous)
+_QUOTED_PAY_AMOUNT = (
+    r"(?:[0-9]{1,3}(?:\.[0-9]{3})+(?:,[0-9]{1,2})?|"
+    r"[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|"
+    r"[0-9]{1,9}(?:[.,][0-9]{1,2})?)"
+)
+_QUOTED_GROSS_PAY = re.compile(
+    r"(?:(?P<prefix>(?:guaranteed )?gross(?: actual contract base pay| base pay|"
+    r" base salary(?: for this contract)?)?|(?:gegarandeerd )?bruto"
+    r"(?: basissalaris(?: voor dit contract)?)?):?\s+)?"
+    r"(?P<currency>[A-Z]{3}|€)\s*(?P<low>" + _QUOTED_PAY_AMOUNT + r")"
+    r"(?:\s*[-–]\s*(?P<upper_currency>[A-Z]{3}|€)?\s*(?P<high>" + _QUOTED_PAY_AMOUNT + r"))?"
+    r"(?:\s+(?P<suffix>gross(?: base pay| base salary)?|bruto(?: basissalaris)?))?"
+    r"\s+per\s+(?P<period>year|month|week|hour|jaar|maand|uur)\.?",
+    re.I,
+)
+_CONTRARY_GROSS_PAY = re.compile(
+    r"\b(?:netto|net (?:salary|pay)|take[- ]home|after[- ]tax(?:es)?|"
+    r"na (?:aftrek van )?belasting(?:en)?|not gross|niet bruto|"
+    r"not guaranteed|non[- ]guaranteed|no guarantee(?:d)?|niet gegarandeerd|zonder garantie)\b",
+    re.I,
+)
+_QUOTED_PAY_PERIODS = {"year": "year", "jaar": "year", "month": "month", "maand": "month",
+                       "week": "week", "hour": "hour", "uur": "hour"}
+
+
+def _quoted_gross_terms(quote):
+    """Parse one explicit gross pay clause, not a keyword next to other pay."""
+    match = _QUOTED_GROSS_PAY.fullmatch(_text(quote))
+    if not match or not (match["prefix"] or match["suffix"]):
+        return None
+
+    def amount(text):
+        if not text:
+            return None
+        separator = max(text.rfind("."), text.rfind(","))
+        if separator >= 0 and len(text) - separator - 1 <= 2:
+            return Decimal(re.sub(r"[.,]", "", text[:separator]) + "." + text[separator + 1:])
+        return Decimal(re.sub(r"[.,]", "", text))
+
+    def currency(text):
+        return "EUR" if text == "€" else text.upper()
+
+    low, high = amount(match["low"]), amount(match["high"])
+    code = currency(match["currency"])
+    if (low <= 0 or (high is not None and high < low)
+            or (match["upper_currency"] and currency(match["upper_currency"]) != code)):
+        return None
+    return low, high, code, _QUOTED_PAY_PERIODS[match["period"].lower()]
+
+
+def _verified_gross_quote(quote, pay, *, visible=None, structured=None):
+    terms = _quoted_gross_terms(quote)
+    if terms is None:
+        return False
+    low, high, currency, period = terms
+    if (low != _number(pay.get("lower_bound_amount")) or currency != pay.get("currency")
+            or period != pay.get("period")):
+        return False
+    if visible is not None:
+        clauses = re.split(r"(?<=[.!?])\s+", _text(visible))
+        if (quote not in clauses or _CONTRARY_GROSS_PAY.search(visible)
+                or any(other != terms for clause in clauses
+                       if (other := _quoted_gross_terms(clause)) is not None)):
+            return False
+    if structured and structured.get("base_salary_present") is True:
+        stated_high = structured.get("base_salary_max_value")
+        if (stated_high is not None and _number(stated_high) != high
+                or structured.get("base_salary_value") is not None and high is not None):
+            return False
+    return True
 
 
 def current_role_errors(job, today, floor, *, revised=False, remote_general=False,
@@ -211,7 +273,7 @@ def current_role_errors(job, today, floor, *, revised=False, remote_general=Fals
         return errors
     evidence = job.get("salary_evidence")
     if require_gross_salary and (not isinstance(evidence, dict)
-                                 or not _verified_gross_quote(evidence.get("gross_salary_quote"))):
+                                 or not _verified_gross_quote(evidence.get("gross_salary_quote"), evidence)):
         errors.append("verified_gross_salary_basis_required")
     monthly = salary_monthly(evidence, today)
     claimed = _number(job.get("salary_floor_monthly_eur"))
@@ -256,7 +318,7 @@ def assessment_fields(proof, *, visible, employer_url, role_url, structured, tod
             or len(quote) < 5 or quote not in visible):
         errors.append("visible_official_actual_contract_salary_required")
         return {}, errors
-    if require_gross_salary and not _verified_gross_quote(quote):
+    if require_gross_salary and not _verified_gross_quote(quote, pay, visible=visible, structured=structured):
         errors.append("verified_gross_salary_basis_required")
     if pay.get("period") == "hour":
         hours_quote = _text(proof.get("guaranteed_hours_quote"))
