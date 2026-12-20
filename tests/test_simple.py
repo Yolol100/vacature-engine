@@ -46,6 +46,29 @@ class RemoteFirstPolicyTests(unittest.TestCase):
         self.assertTrue(gate["pass"])
         self.assertNotIn("older_than_max_age", gate["reasons"])
 
+    def test_remote_general_rejects_contractor_and_intern_even_with_hours_labels(self):
+        from vacature_engine.simple import VacancyPolicy
+        remote_general = VacancyPolicy(
+            min_monthly_salary_eur=0, max_posting_age_days=28, max_output_roles=5,
+            min_output_score=0, min_core_fit=0, min_evidence_fit=0,
+            allowed_listing_languages=frozenset({"en", "nl"}),
+            target_role_families=frozenset({"wordpress_ecosystem"}),
+            high_income_required=True, revised_review_policy=True, remote_general=True,
+        )
+        base = vacancy(posted_date="2026-08-20")
+        for employment, expected in (
+            (["FULL_TIME"], True),
+            (["PART_TIME"], True),
+            (["FULL_TIME", "CONTRACTOR"], False),
+            (["PART_TIME", "INTERN"], False),
+            (["PERMANENT", "EMPLOYEE"], True),
+            (["CONTRACTOR"], False),
+        ):
+            with self.subTest(employment=employment):
+                gate = eligibility({**base, "employment_type": employment},
+                                   today=TODAY, policy=remote_general)
+                self.assertEqual(gate["pass"], expected, gate)
+
     def test_positive_age_limit_still_works(self):
         limited = {**POLICY, "max_posting_age_days": 30}
         item = vacancy(posted_date=(TODAY - timedelta(days=31)).isoformat())
