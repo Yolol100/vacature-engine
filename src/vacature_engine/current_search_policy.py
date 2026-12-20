@@ -192,14 +192,28 @@ def salary_monthly(evidence, today):
     return monthly if monthly.is_finite() else None
 
 
+def _verified_gross_quote(quote):
+    text = _text(quote)
+    gross = re.search(r"\b(?:gross|bruto)\b", text, re.I)
+    ambiguous = re.search(
+        r"\b(?:net(?:to)?|take[- ]home|after tax(?:es)?|na belasting(?:en)?|not gross|niet bruto)\b",
+        text, re.I,
+    )
+    return bool(gross and not ambiguous)
+
+
 def current_role_errors(job, today, floor, *, revised=False, remote_general=False,
-                        conditional_salary_exception=False):
+                        conditional_salary_exception=False, require_gross_salary=False):
     errors = geography_errors(job, remote_general=remote_general)
     if revised and not conditional_salary_exception:
         if job.get("clearly_too_low_wage") is True: errors.append("clearly_too_low_wage")
         if job.get("low_wage_targeted_offshore") is True: errors.append("low_wage_country_targeted")
         return errors
-    monthly = salary_monthly(job.get("salary_evidence"), today)
+    evidence = job.get("salary_evidence")
+    if require_gross_salary and (not isinstance(evidence, dict)
+                                 or not _verified_gross_quote(evidence.get("gross_salary_quote"))):
+        errors.append("verified_gross_salary_basis_required")
+    monthly = salary_monthly(evidence, today)
     claimed = _number(job.get("salary_floor_monthly_eur"))
     if monthly is None or claimed is None or abs(monthly - claimed) > Decimal("0.01"):
         errors.append("verified_actual_monthly_salary_required")
@@ -211,7 +225,8 @@ def current_role_errors(job, today, floor, *, revised=False, remote_general=Fals
 
 
 def assessment_fields(proof, *, visible, employer_url, role_url, structured, today, floor,
-                      revised=False, remote_general=False, conditional_salary_exception=False):
+                      revised=False, remote_general=False, conditional_salary_exception=False,
+                      require_gross_salary=False):
     """Bind new specialist facts to the existing exact-role assessment."""
     if not isinstance(proof, dict):
         return {}, ["current_high_income_salary_assessment_required"]
@@ -241,6 +256,8 @@ def assessment_fields(proof, *, visible, employer_url, role_url, structured, tod
             or len(quote) < 5 or quote not in visible):
         errors.append("visible_official_actual_contract_salary_required")
         return {}, errors
+    if require_gross_salary and not _verified_gross_quote(quote):
+        errors.append("verified_gross_salary_basis_required")
     if pay.get("period") == "hour":
         hours_quote = _text(proof.get("guaranteed_hours_quote"))
         if len(hours_quote) < 5 or hours_quote not in visible:
@@ -272,6 +289,8 @@ def assessment_fields(proof, *, visible, employer_url, role_url, structured, tod
                "lower_bound_amount", "currency", "period", "eur_per_currency_unit",
                "guaranteed_hours_per_week", "fx_checked_on", "fx_source_url"}
     fields["salary_evidence"] = {k: v for k, v in pay.items() if k in allowed}
+    if require_gross_salary:
+        fields["salary_evidence"]["gross_salary_quote"] = quote
     fields["salary_floor_monthly_eur"] = float(monthly)
     fields["salary_min_monthly_eur"] = float(monthly)
     return fields, []

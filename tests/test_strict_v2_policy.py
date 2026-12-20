@@ -84,3 +84,68 @@ class StrictV2PolicyTests(unittest.TestCase):
         self.assertTrue(policy_from_config(v3).remote_general)
         self.assertFalse(policy_from_config(v3).conditional_salary_exception)
         self.assertEqual(plan(v3)["current_search_policy"]["salary_floor_eur"], 0)
+
+from vacature_engine.current_search_policy import assessment_fields
+from vacature_engine.simple import eligibility, top_vacancies
+
+
+class StrictV2SalaryAndRankingTests(unittest.TestCase):
+    employer = "https://company.example.com"
+    role = employer + "/jobs/wordpress-developer"
+    market_quote = "Applicants may work from the Netherlands."
+
+    def assess(self, quote, **changes):
+        pay = {"guaranteed_base_pay": True, "amount_is_actual_contract": True,
+               "source_url": self.role, "lower_bound_amount": 3000, "currency": "EUR",
+               "period": "month", "eur_per_currency_unit": 1}
+        proof = {"employer_country_code": "NL", "hiring_market": "nl", "employer_region_verified": True,
+                 "hiring_market_verified": True, "low_wage_targeted_offshore": False,
+                 "geography_evidence_urls": [self.employer, self.role],
+                 "contracting_employer_evidence": "Legal employer statement reviewed.",
+                 "offshore_review": "No low wage targeting in employer listing.",
+                 "hiring_market_quote": self.market_quote, "salary_quote": quote, "salary_evidence": pay}
+        return assessment_fields(proof, visible=self.market_quote + " " + quote,
+                                 employer_url=self.employer, role_url=self.role, today=TODAY, floor=3000,
+                                 structured={"base_salary_present": True, "base_salary_value": 3000,
+                                             "base_salary_currency": "EUR", "base_salary_unit": "MONTH"},
+                                 **changes)
+
+    def row(self, pay):
+        return {"title": "WordPress developer", "canonical_url": self.role, "posted_date": "2026-12-20",
+                "fully_remote": True, "geography_compatible": True, "role_families": ["wordpress_ecosystem"],
+                "listing_language": "en", "application_language": "en", "required_languages": [],
+                "core_fit": 50, "evidence_fit": 25, "workstyle_fit": 15, **pay}
+
+    def test_only_explicit_gross_amount_from_official_quote_passes(self):
+        for invalid in ("EUR 3000 netto per maand", "EUR 3000 base pay per month",
+                        "EUR 3000 gross or net per month", "EUR 3000 not gross per month"):
+            with self.subTest(invalid=invalid):
+                fields, reasons = self.assess(invalid, require_gross_salary=True)
+                self.assertFalse(fields)
+                self.assertIn("verified_gross_salary_basis_required", reasons)
+        for valid in ("EUR 3000 gross base pay per month", "EUR 3000 bruto per maand"):
+            with self.subTest(valid=valid):
+                fields, reasons = self.assess(valid, require_gross_salary=True)
+                self.assertFalse(reasons)
+                self.assertEqual(fields["salary_evidence"]["gross_salary_quote"], valid)
+                self.assertTrue(eligibility(self.row(fields), today=TODAY, policy=STRICT)["pass"])
+                del fields["salary_evidence"]["gross_salary_quote"]
+                self.assertIn("verified_gross_salary_basis_required",
+                              eligibility(self.row(fields), today=TODAY, policy=STRICT)["reasons"])
+
+    def test_strict_rank_excludes_history_marketplace_low_wage_and_duplicates(self):
+        fields, reasons = self.assess("EUR 3000 gross base pay per month", require_gross_salary=True)
+        self.assertFalse(reasons)
+        vacancy = self.row(fields)
+        examples = (
+            ({"already_applied": True}, "already_applied"),
+            ({"canonical_url": "https://www.upwork.com/jobs/wordpress-developer_"}, "freelance_marketplace"),
+            ({"clearly_too_low_wage": True}, "clearly_too_low_wage"),
+            ({"low_wage_targeted_offshore": True}, "low_wage_country_targeted"),
+        )
+        for extra, reason in examples:
+            with self.subTest(reason=reason):
+                self.assertIn(reason, eligibility({**vacancy, **extra}, today=TODAY, policy=STRICT)["reasons"])
+        duplicate = {**vacancy, "canonical_url": self.role + "?utm_source=example"}
+        distinct = {**vacancy, "canonical_url": self.role + "-2"}
+        self.assertEqual(len(top_vacancies([vacancy, duplicate, distinct], today=TODAY, policy=STRICT)), 2)
