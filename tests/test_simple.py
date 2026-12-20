@@ -295,6 +295,19 @@ class RemoteFirstPolicyTests(unittest.TestCase):
         self.assertTrue(policy.conditional_salary_exception)
         self.assertTrue(policy.revised_review_policy)
         self.assertTrue(policy.conditional_salary_exception)
+        v3 = {
+            **config,
+            "policy_version": "andrew-2026-12-20-v3",
+            "vacancy_policy_revision": "andrew-2026-12-20-v3",
+            "vacancy_allowed_employer_regions": "rich_america_canada_europe",
+            "allowed_work_locations": "REMOTE_GENERAL",
+            "vacancy_salary_qualification":
+                "evidence_based_low_wage_exclusion; SALARY_UNKNOWN_separate; "
+                "no_undocumented_numeric_floor",
+        }
+        v3_policy = policy_from_config(v3)
+        self.assertTrue(v3_policy.revised_review_policy)
+        self.assertFalse(v3_policy.conditional_salary_exception)
         for altered_config in (
             {**config, "vacancy_salary_qualification": "near match"},
             {**config, "min_monthly_salary_eur": "3000"},
