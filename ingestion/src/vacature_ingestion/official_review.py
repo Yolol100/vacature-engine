@@ -114,7 +114,7 @@ def europe_work_scope(value: Any) -> str:
     return "unknown"
 
 
-def discovery_region_conflict(row: dict[str, Any], *, include_ats: bool = False) -> str | None:
+def discovery_region_conflict(row: dict[str, Any], *, include_ats: bool = False, remote_general: bool = False) -> str | None:
     """Negative discovery evidence only; never a verified geographic pass.
 
     A third-party mistake must not change lifecycle state or establish fraud;
@@ -122,6 +122,8 @@ def discovery_region_conflict(row: dict[str, Any], *, include_ats: bool = False)
     Callers may apply this same negative-only check to ATS observations whose
     custom employer URL has not passed the independent official-role gate.
     """
+    if remote_general:
+        return None
     if row.get("source_type") == "ats" and not include_ats:
         return None
     metadata = row.get("source_metadata")

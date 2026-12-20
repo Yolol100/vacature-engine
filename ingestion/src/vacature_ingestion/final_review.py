@@ -20,7 +20,7 @@ from vacature_engine.simple import (
     CORE_FIT_ANCHORS, EVIDENCE_FIT_ANCHORS, WORKSTYLE_FIT_ANCHORS,
     VacancyPolicy, eligibility,
 )
-from vacature_engine.current_search_policy import assessment_fields
+from vacature_engine.current_search_policy import assessment_fields, revised_policy, remote_general_policy
 from .official_page import (
     verified_source_account, verified_direct_page, _DirectEmployerPage,
     exact_official_role_page, official_role_facts, _visible_direct_role,
@@ -323,17 +323,24 @@ def automated_ranking_blockers(candidate: dict[str, Any], page: dict[str, Any],
     if (exact_official_role_page(page)
             and _has_substantial_required_travel(page)):
         missing.append("substantial_required_travel")
-    if (exact_official_role_page(page)
-            and _has_exclusive_non_nl_residency(page)):
-        missing.append("exclusive_non_nl_residence_on_official_page")
-    if (exact_official_role_page(page)
-            and _has_explicit_nl_applicant_exclusion(page)):
-        missing.append("explicit_nl_applicant_exclusion_on_official_page")
     locations = info.get("applicant_locations")
-    if (checks.get("netherlands") != "allowed" or not isinstance(locations, list)
-            or not all(isinstance(x, str) for x in locations)
-            or geography_signal(", ".join(locations)) != "allowed"):
-        missing.append("netherlands_executable_from_employer")
+    if policy.remote_general:
+        # The new policy accepts fully remote roles regardless of country.
+        # Preserve the exact structured applicant-country list (including an
+        # empty list meaning "not stated") for Andrew; do not turn it into a gate.
+        if not isinstance(locations, list) or not all(isinstance(x, str) for x in locations):
+            missing.append("applicant_restriction_data_invalid")
+    else:
+        if (exact_official_role_page(page)
+                and _has_exclusive_non_nl_residency(page)):
+            missing.append("exclusive_non_nl_residence_on_official_page")
+        if (exact_official_role_page(page)
+                and _has_explicit_nl_applicant_exclusion(page)):
+            missing.append("explicit_nl_applicant_exclusion_on_official_page")
+        if (checks.get("netherlands") != "allowed" or not isinstance(locations, list)
+                or not all(isinstance(x, str) for x in locations)
+                or geography_signal(", ".join(locations)) != "allowed"):
+            missing.append("netherlands_executable_from_employer")
     if page.get("apply_http_status") != 200 or page.get("application_form_detected") is not True:
         missing.append("verified_application_form_at_exact_route")
     if policy.allowed_listing_languages is not None:
@@ -476,8 +483,12 @@ def validate_assessment(
     if not isinstance(facts, dict):
         pending.append("visible_employer_facts")
         return result
-    for key in ("fully_remote", "netherlands_execution", "original_publication",
-                "application_language", "required_languages"):
+    required_fact_keys = ["fully_remote", "original_publication", "application_language", "required_languages"]
+    if not policy.remote_general:
+        required_fact_keys.insert(1, "netherlands_execution")
+    else:
+        required_fact_keys.append("applicant_restrictions")
+    for key in required_fact_keys:
         fact = facts.get(key)
         if key == "original_publication" and isinstance(fact, dict) and fact.get("source") is not None:
             if not _structured_publication_fact(fact, page, visible):
@@ -491,15 +502,27 @@ def validate_assessment(
         return result
     info = official_role_facts(page)
     if _visible_direct_role(page):
-        for key, quote_key in (("fully_remote", "remote_quote"),
-                               ("netherlands_execution", "nl_quote"),
-                               ("original_publication", "date_quote")):
+        visible_fact_pairs = [("fully_remote", "remote_quote"), ("original_publication", "date_quote")]
+        if not policy.remote_general:
+            visible_fact_pairs.insert(1, ("netherlands_execution", "nl_quote"))
+        for key, quote_key in visible_fact_pairs:
             if not info.get(quote_key) or _text(facts[key].get("quote")) != info[quote_key]:
                 pending.append("explicit_visible_role_fact:" + key)
         if any(p.startswith("explicit_visible_role_fact:") for p in pending):
             return result
-    if (facts["fully_remote"].get("value") is not True
-            or facts["netherlands_execution"].get("value") is not True):
+    if facts["fully_remote"].get("value") is not True:
+        pending.append("employer_fully_remote_confirmation")
+        return result
+    if policy.remote_general:
+        applicant_fact = facts.get("applicant_restrictions")
+        applicant_restrictions = applicant_fact.get("value") if isinstance(applicant_fact, dict) else None
+        official_restrictions = info.get("applicant_locations")
+        if (not isinstance(applicant_restrictions, list)
+                or not all(isinstance(x, str) for x in applicant_restrictions)
+                or applicant_restrictions != (official_restrictions or [])):
+            pending.append("exact_applicant_restrictions_not_reconciled")
+            return result
+    elif facts["netherlands_execution"].get("value") is not True:
         pending.append("employer_remote_and_netherlands_confirmation")
         return result
     if facts["original_publication"].get("value") != info.get("date_posted"):
@@ -638,12 +661,13 @@ def validate_assessment(
             assessment.get("search_policy_evidence"), visible=visible,
             employer_url=employer["employer_url"], role_url=row["canonical_url"],
             structured=info, today=today, floor=policy.min_monthly_salary_eur,
-            revised=(config.get("vacancy_policy_revision") == "andrew-2026-12-19-v2"),
+            revised=revised_policy(config),
+            remote_general=remote_general_policy(config),
         )
         if errors:
             result["missing"] = errors
             return result
-    elif config.get("vacancy_require_verified_salary_for_final", "").strip().upper() == "TRUE":
+    elif not revised_policy(config) and config.get("vacancy_require_verified_salary_for_final", "").strip().upper() == "TRUE":
         salary_status, salary_fields = _verified_first_party_salary(
             page, policy.min_monthly_salary_eur,
         )
@@ -656,7 +680,8 @@ def validate_assessment(
     normalized = {
         "title": row["title"], "employer": row["employer"],
         "canonical_url": row["canonical_url"], "posted_date": info.get("date_posted"),
-        "fully_remote": True, "geography_compatible": True, "role_families": families,
+        "fully_remote": True, "geography_compatible": True,
+        "employment_type": info.get("employment_types"), "role_families": families,
         "central_hard_mismatch": False, "listing_language": page.get("page_language"),
         "low_wage_targeted_offshore": (salary_fields.get("low_wage_targeted_offshore") if salary_fields else None),
         "clearly_too_low_wage": (assessment.get("search_policy_evidence") or {}).get("clearly_too_low_wage") is True,

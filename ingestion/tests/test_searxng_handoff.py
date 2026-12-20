@@ -53,20 +53,21 @@ class HandoffTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             import_handoff(p,h,registered_role_urls=[],prior_role_urls=[],seen_external_urls=[])
 
-    def test_hold_explicit_foreign_residence_and_non_wordpress(self):
+    def test_keep_explicit_foreign_remote_role_and_hold_non_wordpress(self):
         p = plan()
         h = {"schema": "controller-searxng-handoff.v1", "plan_sha256": digest(p),
              "engine": "bing", "status": "completed", "reason": "fixture",
              "attempted_queries": [q["query"] for q in p["queries"]],
              "hits": [
-                 {"url": URL, "title": "WordPress Developer", "snippet": "Applicants must reside in Germany"},
+                 {"url": URL, "title": "WordPress Developer", "snippet": "Fully remote. Applicants must reside in Germany."},
                  {"url": URL + "/other", "title": "Accounting Assistant", "snippet": "Bookkeeping"},
              ]}
         r = import_handoff(p, h, registered_role_urls=[], prior_role_urls=[], seen_external_urls=[])
-        self.assertEqual(r["queue"], [])
+        self.assertEqual(len(r["queue"]), 1)
+        self.assertEqual(r["queue"][0]["url"], URL)
         self.assertEqual(r["verified_count"], 0)
-        self.assertEqual(len(r["held_discovery_only"]), 2)
-        self.assertEqual(r["held_discovery_only"][0]["reason"], "explicit_non_nl_restriction_hint")
+        self.assertEqual(len(r["held_discovery_only"]), 1)
+        self.assertNotIn("explicit_non_nl_restriction_hint", str(r["held_discovery_only"]))
 
     def test_input_size_limit(self):
         with tempfile.TemporaryDirectory() as td:
@@ -80,9 +81,9 @@ class HandoffTests(unittest.TestCase):
         b = data_first_plan(config(), SPECS, today=TODAY, include_release_candidates=True)
         old = {x["task_id"] for x in a["tasks"]}
         added = [t for t in b["tasks"] if t["task_id"] not in old]
-        self.assertEqual(len(a["tasks"]), 41)
+        self.assertEqual(len(a["tasks"]), 51)
         self.assertEqual(len(added), 4)
-        self.assertEqual(len(b["tasks"]), 45)
+        self.assertEqual(len(b["tasks"]), 55)
         self.assertTrue(all(t["max_response_bytes"] == 1048576 and t["max_records"] == 1000 for t in added))
         self.assertEqual({urlsplit(t["base_url"]).hostname for t in added},
             {"apply.workable.com", "verdure.jobs.personio.de",

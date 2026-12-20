@@ -25,8 +25,8 @@ MUTANTS = [
     ),
     (
         "geography-hard-gate",
-        'if vacancy.get("geography_compatible") is not True:',
-        'if vacancy.get("geography_compatible") is True:',
+        'if not runtime_policy.remote_general and vacancy.get("geography_compatible") is not True:',
+        'if not runtime_policy.remote_general and vacancy.get("geography_compatible") is True:',
     ),
     (
         "target-role-family-hard-gate",

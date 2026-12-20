@@ -72,8 +72,8 @@ class ExplicitFeedRepairTests(unittest.TestCase):
     def test_exact_thirteen_routes(self):
         p = data_first_plan(config(), SPECS, today=TODAY)
         self.assertEqual({t["base_url"] for t in p["tasks"] if explicit_feed_task(t)}, set(EXPLICIT_FEED_SOURCES))
-        self.assertEqual(len(p["tasks"]), 41)
-        self.assertEqual(len(p["sources"]), 25)
+        self.assertEqual(len(p["tasks"]), 51)
+        self.assertEqual(len(p["sources"]), 31)
 
     def test_rss_publisher_cursor_resume_no_catalog_claim(self):
         base = "https://jobs.wordpress.net/job_category/development/feed/"

@@ -5,12 +5,20 @@ from ipaddress import ip_address
 import re
 from urllib.parse import urlsplit
 
-REVIEW_POLICY_REVISION = "andrew-2026-12-19-v2"
+REVIEW_POLICY_REVISION = "andrew-2026-12-20-v3"
+LEGACY_REVIEW_POLICY_REVISIONS = frozenset({"andrew-2026-12-19-v2"})
 
 def revised_policy(config):
+    return config.get("vacancy_policy_revision") in ({REVIEW_POLICY_REVISION} | LEGACY_REVIEW_POLICY_REVISIONS)
+
+def remote_general_policy(config):
     return config.get("vacancy_policy_revision") == REVIEW_POLICY_REVISION
 
 INCOME_CLASSIFICATION_ID = "world_bank_fy2027"
+RICH_AMERICA_CANADA_EUROPE_CODES = frozenset(
+    "AD AT BE CA CH CY CZ DE DK EE ES FI FR GB GR HR HU IE IS IT LI LT LU "
+    "LV MC MT NL NO PL PT RO SE SI SK SM US".split()
+)
 INCOME_SOURCE_URL = ("https://datahelpdesk.worldbank.org/knowledgebase/articles/"
                      "906519-world-bank-country-and-lending-groups")
 HIGH_INCOME_COUNTRY_CODES = frozenset(
@@ -64,10 +72,12 @@ def current_scope(config):
     version = str(config.get("policy_version", ""))
     if scope != "world_bank_high_income" and not classification and "high-income" not in version:
         return False
-    if scope != "world_bank_high_income" or classification != INCOME_CLASSIFICATION_ID:
+    expected_scope = "rich_america_canada_europe" if remote_general_policy(config) else "world_bank_high_income"
+    if scope != expected_scope or classification != INCOME_CLASSIFICATION_ID:
         raise ValueError("Current income classification must be reconciled")
-    if config.get("allowed_work_locations") != "NL":
-        raise ValueError("Current high-income policy requires work from NL")
+    expected_location_scope = "REMOTE_GENERAL" if remote_general_policy(config) else "NL"
+    if config.get("allowed_work_locations") != expected_location_scope:
+        raise ValueError("Current policy work-location scope does not match its revision")
     if not revised_policy(config) and str(config.get("vacancy_require_verified_salary_for_final", "")).upper() != "TRUE":
         raise ValueError("Current policy requires verified salary")
     if str(config.get("vacancy_browser_fallback_if_under_target", "")).upper() != "TRUE":
@@ -75,18 +85,25 @@ def current_scope(config):
     return True
 
 
-def geography_errors(job):
+def geography_errors(job, *, remote_general=False):
     urls = job.get("geography_evidence_urls")
-    if (not isinstance(job.get("employer_country_code"), str)
-            or job["employer_country_code"] not in HIGH_INCOME_COUNTRY_CODES
-            or not isinstance(job.get("hiring_market"), str)
-            or job["hiring_market"] not in HIRING_MARKETS):
-        return ["high_income_employer_or_nl_hiring_market_unverified"]
+    allowed_employer_codes = (RICH_AMERICA_CANADA_EUROPE_CODES if remote_general
+                               else HIGH_INCOME_COUNTRY_CODES)
+    employer_ok = (isinstance(job.get("employer_country_code"), str)
+                   and job["employer_country_code"] in allowed_employer_codes)
+    market = job.get("hiring_market")
+    market_ok = (isinstance(market, str) and bool(market.strip())
+                 and job.get("hiring_market_verified") is True)
+    if not employer_ok:
+        return ["high_income_employer_unverified"]
+    if not remote_general and (not market_ok or market not in HIRING_MARKETS):
+        return ["nl_hiring_market_unverified"]
+    if remote_general and not market_ok:
+        return ["official_applicant_restriction_review_missing"]
     if (job.get("employer_region_verified") is not True
-            or job.get("hiring_market_verified") is not True
             or job.get("low_wage_targeted_offshore") is not False
             or not isinstance(urls, list) or not urls or not all(_https(x) for x in urls)):
-        return ["official_geography_or_offshore_evidence_missing"]
+        return ["official_employer_or_low_wage_evidence_missing"]
     return []
 
 
@@ -129,8 +146,8 @@ def salary_monthly(evidence, today):
     return monthly if monthly.is_finite() else None
 
 
-def current_role_errors(job, today, floor, *, revised=False):
-    errors = geography_errors(job)
+def current_role_errors(job, today, floor, *, revised=False, remote_general=False):
+    errors = geography_errors(job, remote_general=remote_general)
     if revised:
         if job.get("clearly_too_low_wage") is True: errors.append("clearly_too_low_wage")
         if job.get("low_wage_targeted_offshore") is True: errors.append("low_wage_country_targeted")
@@ -144,19 +161,25 @@ def current_role_errors(job, today, floor, *, revised=False):
     return errors
 
 
-def assessment_fields(proof, *, visible, employer_url, role_url, structured, today, floor, revised=False):
+def assessment_fields(proof, *, visible, employer_url, role_url, structured, today, floor, revised=False, remote_general=False):
     """Bind new specialist facts to the existing exact-role assessment."""
     if not isinstance(proof, dict):
         return {}, ["current_high_income_salary_assessment_required"]
     fields = {k: proof.get(k) for k in GEO_KEYS}
-    errors = geography_errors(fields)
+    errors = geography_errors(fields, remote_general=remote_general)
     urls = fields.get("geography_evidence_urls")
     if (not isinstance(urls, list) or employer_url not in urls or role_url not in urls
             or len(_text(proof.get("contracting_employer_evidence"))) < 5
             or len(_text(proof.get("offshore_review"))) < 5):
         errors.append("independent_contracting_employer_and_hiring_review_required")
     quote = _text(proof.get("hiring_market_quote"))
-    if len(quote) < 5 or quote not in visible:
+    if remote_general:
+        review = _text(proof.get("applicant_restriction_review"))
+        if len(review) < 20:
+            errors.append("official_applicant_restriction_review_required")
+        if fields.get("hiring_market") != "not_stated" and (len(quote) < 5 or quote not in visible):
+            errors.append("visible_applicant_restriction_quote_required")
+    elif len(quote) < 5 or quote not in visible:
         errors.append("visible_nl_hiring_market_evidence_required")
     pay = proof.get("salary_evidence")
     quote = _text(proof.get("salary_quote"))

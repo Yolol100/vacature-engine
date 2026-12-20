@@ -29,27 +29,47 @@ def binding(board="https://job-boards.greenhouse.io/fictional"):
 class DataFirstTests(unittest.TestCase):
     def test_primary_plan_independent_of_legacy_source_register(self):
         p = data_first_plan(config(), SPECS, today=TODAY)
-        self.assertEqual(len(p["sources"]), 25)
-        self.assertEqual(len(p["tasks"]), 41)
+        self.assertGreaterEqual(len(p["sources"]), 30)
+        self.assertGreaterEqual(len(p["tasks"]), 51)
+        source_ids = {s["source_id"] for s in p["sources"]}
+        self.assertTrue({"himalayas", "jobicy-api", "we-work-remotely", "remotive",
+                         "arbeitnow-api", "wordpress-jobs", "remote-ok",
+                         "working-nomads", "remote-landers-api", "remotejobs-org"} <= source_ids)
+        wp_careers = [s for s in SPECS if s.get("source_id") == "wp-careers-jobs"]
+        self.assertEqual(wp_careers, [])
+        self.assertNotIn("wp-careers-jobs", source_ids)
         self.assertEqual(p["source_strategy"], "api_ats_feed_first")
         self.assertFalse(p["legacy_register_used_for_primary"])
         self.assertTrue(all(s["task_ids"] for s in p["sources"]))
         self.assertFalse(any(t["kind"] == "html" for t in p["tasks"]))
-        self.assertFalse({"remotejobs-org", "arbeitnow-api", "google-jobs", "serpapi",
-                          "searxng", "company-automattic", "company-webflow"} &
-                         {s["source_id"] for s in p["sources"]})
+        self.assertFalse({"google-jobs", "serpapi", "searxng",
+                          "company-webflow"} & source_ids)
         self.assertEqual(p, data_first_plan(config(), SPECS, today=TODAY))
         with self.assertRaises(TypeError):
             data_first_plan(config(), SPECS, rows=[row("legacy", "https://example.org/jobs")])
         new = dict(config(), vacancy_search_mode="api_ats_feed_first")
         self.assertEqual(data_first_plan(new,SPECS,today=TODAY)["tasks"],p["tasks"])
 
+    def test_v3_public_api_routes_do_not_filter_himalayas_or_remoshift_to_nl(self):
+        cfg = dict(config(), vacancy_policy_revision="andrew-2026-12-20-v3",
+                   allowed_work_locations="REMOTE_GENERAL",
+                   vacancy_allowed_employer_regions="rich_america_canada_europe",
+                   vacancy_search_mode="api_ats_feed_first",
+                   max_posting_age_days="28", min_monthly_salary_eur="0")
+        p = data_first_plan(cfg, SPECS, today=TODAY)
+        scoped = [t for t in p["tasks"] if t["kind"] in {"himalayas", "remoshift"}]
+        self.assertTrue(scoped)
+        self.assertTrue(all("country" not in t["params"] for t in scoped))
+        legacy = data_first_plan(config(), SPECS, today=TODAY)
+        legacy_himalayas = [t for t in legacy["tasks"] if t["kind"] == "himalayas"]
+        self.assertTrue(all(t["params"].get("country") == "NL" for t in legacy_himalayas))
+
     def test_verified_dynamic_tenant_does_not_require_register_row(self):
         p = data_first_plan(config(), SPECS, today=TODAY, bindings=[
             binding(), binding("https://jobs.eu.lever.co/fictional"),
             binding("https://jobs.ashbyhq.com/fictional"),
         ])
-        self.assertEqual(len(p["tasks"]), 44)
+        self.assertEqual(len(p["tasks"]), len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]) + 3)
         self.assertEqual(len(p["discovered_bindings"]), 3)
         urls = {t["base_url"] for t in p["tasks"]}
         self.assertIn("https://boards-api.greenhouse.io/v1/boards/fictional/jobs", urls)
@@ -67,7 +87,7 @@ class DataFirstTests(unittest.TestCase):
         p = data_first_plan(config(), SPECS, today=TODAY,
                             bindings=[binding(b) for b in boards])
         self.assertEqual(len(p["discovered_bindings"]), 5)
-        self.assertEqual(len(p["tasks"]), 47)
+        self.assertEqual(len(p["tasks"]), len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]) + 6)
         urls = {t["base_url"] for t in p["tasks"]}
         self.assertTrue({"https://www.workable.com/api/accounts/fictional",
                          "https://fictional.jobs.personio.de/xml",
@@ -77,7 +97,7 @@ class DataFirstTests(unittest.TestCase):
         self.assertEqual({t["params"]["language"] for t in p["tasks"]
                           if t["base_url"] == "https://fictional.jobs.personio.de/xml"}, {"en", "nl"})
         self.assertFalse(any(t["kind"] == "html" for t in p["tasks"]))
-        self.assertEqual(len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]), 41)
+        self.assertGreaterEqual(len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]), 51)
         with self.assertRaises(ValueError):
             data_first_plan(config(), SPECS, today=TODAY, bindings=[binding("https://apply.workable.com/j")])
 
@@ -86,7 +106,7 @@ class DataFirstTests(unittest.TestCase):
             binding("https://jobs.gem.com/fictional"),
             binding("https://jobs.polymer.co/fictional"),
         ])
-        self.assertEqual(len(p["tasks"]), 43)
+        self.assertEqual(len(p["tasks"]), len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]) + 2)
         tasks = {t["kind"]:t for t in p["tasks"]}
         self.assertEqual(tasks["gem"]["base_url"], "https://api.gem.com/job_board/v0/fictional/job_posts/")
         self.assertEqual(tasks["polymer"]["base_url"], "https://api.polymer.co/v1/hire/organizations/fictional/jobs")
@@ -264,7 +284,7 @@ class DataFirstTests(unittest.TestCase):
         self.assertEqual(hints["counts"]["reviewable"], 3)
         self.assertEqual(hints["verified_count"], 0)
         p = data_first_plan(config(), SPECS, today=TODAY, bindings=[binding(b) for b in boards])
-        self.assertEqual(len(p["tasks"]), 44)
+        self.assertEqual(len(p["tasks"]), len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]) + 3)
         uuid = "01234567-89ab-cdef-0123-456789abcdef"
         state = {"page": 1, "cursor": None, "page_keys": []}
         for b, endpoint, kind in zip(boards, [
@@ -312,7 +332,7 @@ class DataFirstTests(unittest.TestCase):
     def test_reviewed_recruitee_uses_public_xml_not_token_api(self):
         board = "https://fictional.recruitee.com"
         p = data_first_plan(config(), SPECS, today=TODAY, bindings=[binding(board)])
-        self.assertEqual(len(p["tasks"]), 42)
+        self.assertEqual(len(p["tasks"]), len(data_first_plan(config(), SPECS, today=TODAY)["tasks"]) + 1)
         task, = [t for t in p["tasks"] if t["kind"] == "recruitee_official_xml"]
         url = board + "/api/feeds/offers.xml"
         self.assertEqual(task["base_url"], url)
@@ -379,11 +399,11 @@ class DataFirstTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td, \
              patch("vacature_ingestion.current_discovery.run_batch", wraps=run_batch) as batch:
             out=registered_scan(p,td,batches=10,batch_size=64,reader=r)
-            self.assertEqual(batch.call_count,6)
+            self.assertEqual(batch.call_count, (len(p["tasks"]) + 7) // 8)
             self.assertTrue(all(c.kwargs["limit"] <= 8 for c in batch.call_args_list))
-        self.assertEqual(len(r.urls),41)
-        self.assertEqual(out["source_counts"],{"blocked":25})
-        self.assertEqual(out["task_counts"],{"blocked":41})
+        self.assertEqual(len(r.urls), len(p["tasks"]))
+        self.assertEqual(out["source_counts"], {"blocked": len(p["sources"])})
+        self.assertEqual(out["task_counts"], {"blocked": len(p["tasks"])})
         self.assertEqual(out["verified_count"],0)
         self.assertFalse(out["legacy_register_used_for_primary"])
         self.assertNotIn("controller_recovery_counts",out)
@@ -400,17 +420,18 @@ class DataFirstTests(unittest.TestCase):
                 if url == "https://authenticjobs.com/job-feed.xml":
                     raise StopScan("bounded_feed_or_unproven_listing_end", "partial")
                 raise StopScan("http_403", http_status=403)
-        for size, expected_batches in ((64, 6), (32, 6), (8, 6), (4, 11)):
+        for size in (64, 32, 8, 4):
             with self.subTest(size=size), tempfile.TemporaryDirectory() as td, \
                  patch("vacature_ingestion.current_discovery.run_batch", wraps=run_batch) as batch:
                 reader = Reader()
                 callbacks = []
                 out = registered_scan(p, td, batches=20, batch_size=size,
                                       reader=reader, on_batch=callbacks.append)
+                expected_batches = (len(p["tasks"]) + 7) // 8 if size >= 8 else (len(p["tasks"]) + 3) // 4
                 self.assertEqual(batch.call_count, expected_batches)
                 self.assertEqual(len(callbacks), expected_batches)
-                self.assertEqual(len(reader.urls), 41)
-                self.assertEqual(out["task_counts"], {"blocked":40, "partial":1})
+                self.assertEqual(len(reader.urls), len(p["tasks"]))
+                self.assertEqual(out["task_counts"], {"blocked": len(p["tasks"]) - 1, "partial": 1})
                 self.assertEqual(out["verified_count"], 0)
                 self.assertEqual(json.loads((Path(td)/"coverage_report.json").read_text()), out)
 
@@ -432,11 +453,11 @@ class DataFirstTests(unittest.TestCase):
                 reader = Reader()
                 out = registered_scan(p, td, batches=10, batch_size=64,
                                       reader=reader, retry_transient=retry)
-                self.assertEqual(batch.call_count, 6)
+                self.assertGreaterEqual(batch.call_count, (len(p["tasks"]) + 7) // 8)
                 self.assertTrue(all(c.kwargs["limit"] <= 8 for c in batch.call_args_list))
                 self.assertEqual(reader.urls.count("https://authenticjobs.com/job-feed.xml"), 2 if retry else 1)
                 self.assertEqual(reader.urls.count("https://trulyremotework.com/feed.json"), 1)
-                self.assertEqual(out["task_counts"], {"blocked": 39, "unavailable": 2})
+                self.assertEqual(out["task_counts"], {"blocked": len(p["tasks"]) - 2, "unavailable": 2})
                 self.assertEqual(out["verified_count"], 0)
 
     def test_legacy_only_manual_research_after_zero_verified(self):

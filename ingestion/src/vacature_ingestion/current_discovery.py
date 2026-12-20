@@ -36,25 +36,26 @@ from .source_batch import (
     routes_for, run_batch, task_ready, textval, safe_url, RETIRED_SOURCE_IDS, is_marketplace,
 )
 
-# Discovery queries, not eligibility conditions. Vary language and geography
-# here; verify NL remote, original date and pay only against the exact role.
+# Discovery queries, not eligibility conditions. Search fully remote roles
+# without geography filters; verify original date, employer, exact applicant
+# restriction, employment type and pay only against the exact official role.
 QUERY_ROUNDS = (
-    ("WordPress ontwikkelaar webdesigner vacature remote thuiswerken salaris",
-     "WooCommerce developer jobs remote Europe salary",
-     "WordPress plugin engineer Gutenberg ACF careers worldwide remote",
-     "WordPress technical support website engineer remote EMEA careers"),
-    ("WordPress developer Canada United States international remote careers",
-     "WordPress web developer Netherlands EU remote careers",
-     "WooCommerce WordPress Australia New Zealand international remote jobs",
-     "WordPress developer Japan Singapore South Korea international remote"),
-    ("WordPress development agency remote careers PHP themes",
-     "WordPress hosting support migration performance QA remote jobs",
-     "WordPress WooCommerce remote contract freelance developer careers",
-     "Elementor Gutenberg ACF vacature webontwikkelaar op afstand"),
-    ("WordPress custom block developer international remote",
-     "WordPress web design CMS accessibility remote careers",
-     "WordPress developer worldwide remote full time part time",
-     "WooCommerce WordPress onderhoud support vacature Nederland thuiswerken"),
+    ("WordPress developer fully remote official careers full time",
+     "WooCommerce developer remote anywhere official employer jobs",
+     "WordPress plugin engineer fully remote global careers",
+     "WordPress technical support fully remote employee vacancy"),
+    ("remote WordPress developer full time Ashby Greenhouse Lever Workable",
+     "remote WooCommerce developer full time Teamtailor Recruitee Personio",
+     "WordPress Gutenberg PHP engineer remote full time job posting",
+     "WordPress theme plugin developer work from anywhere careers"),
+    ("WordPress developer remote US full time official ATS",
+     "WordPress developer remote UK full time official ATS",
+     "WordPress developer remote Canada Australia official careers",
+     "WordPress developer remote worldwide full time salary"),
+    ("WooCommerce WordPress engineer remote employee not freelance",
+     "WordPress plugin QA engineer remote full time employer careers",
+     "WordPress CMS support specialist remote full time ATS",
+     "WordPress vacature remote fulltime official employer"),
 )
 MAX_QUERY_ROUNDS = len(QUERY_ROUNDS)
 MAX_HITS = 400
@@ -139,7 +140,7 @@ def registered_plan(rows, specs, config, *, _data_only=False):
             or config.get("vacancy_search_stop_when_target_verified") != "FALSE"
             or config.get("target_role_families") != "wordpress_ecosystem"):
         raise ValueError("Current hard policy cannot be weakened")
-    keys = ("policy_version", "max_posting_age_days", "min_monthly_salary_eur",
+    keys = ("policy_version", "vacancy_policy_revision", "max_posting_age_days", "min_monthly_salary_eur",
             "target_role_families", "allowed_listing_languages", "vacancy_search_mode",
             "vacancy_search_stop_when_target_verified", "vacancy_allowed_employer_regions",
             "vacancy_income_classification_id", "allowed_work_locations",
@@ -177,8 +178,14 @@ _DATA_SOURCE_ROWS = (
     ('company-wpmu-dev', 'WPMU DEV', 'employer_direct', 'https://wpmudev.com/careers/', 'official_careers'),
     ('four-day-week', '4dayweek.io', 'job_board', 'https://4dayweek.io/jobs', 'public_web+account_optional'),
     ('greenhouse', 'Greenhouse public ATS', 'ats', 'https://boards.greenhouse.io/', 'official_ats'),
-    ('himalayas', 'Himalayas', 'job_board', 'https://himalayas.app/jobs', 'public_web'),
+    ('himalayas', 'Himalayas', 'discovery_api', 'https://himalayas.app/jobs/api/search', 'public_api+attribution'),
     ('jobicy-api', 'Jobicy Remote Jobs API', 'discovery_api', 'https://jobicy.com/api/jobs', 'public_api+attribution'),
+    ('remotive', 'Remotive Remote Jobs API', 'discovery_api', 'https://remotive.com/api/remote-jobs', 'public_api+attribution'),
+    ('remote-ok', 'RemoteOK public API', 'job_board', 'https://remoteok.com/api', 'public_api+attribution'),
+    ('arbeitnow-api', 'Arbeitnow public API', 'discovery_api', 'https://www.arbeitnow.com/api/job-board-api', 'public_api+attribution'),
+    ('working-nomads', 'Working Nomads public feed', 'job_board', 'https://www.workingnomads.com/api/exposed_jobs/', 'public_api+attribution'),
+    ('remote-landers-api', 'RemoteLanders public API', 'discovery_api', 'https://remotelanders.com/api/jobs', 'public_api+attribution'),
+    ('remotejobs-org', 'RemoteJobs.org public API', 'discovery_api', 'https://remotejobs.org/api/v1/jobs', 'public_api+attribution'),
     ('personio', 'Personio public ATS', 'ats', 'https://www.personio.com/', 'official_ats'),
     ('teamtailor', 'Teamtailor public ATS', 'ats', 'https://www.teamtailor.com/', 'official_ats'),
     ('trulyremotework', 'TrulyRemoteWork', 'job_board', 'https://trulyremotework.com/', 'public_web'),
@@ -187,7 +194,9 @@ _DATA_SOURCE_ROWS = (
     ('workable', 'Workable public ATS', 'ats', 'https://apply.workable.com/', 'public_api'),
 )
 _DATA_ADAPTERS = frozenset({"greenhouse", "lever", "ashby", "workable",
-                            "personio", "wordpressjobs", "weworkremotely", "teamtailor"})
+                            "personio", "wordpressjobs", "weworkremotely", "teamtailor",
+                            "himalayas", "jobicy", "remotive", "remoteok", "arbeitnow",
+                            "workingnomads", "remotelanders", "publicfeeds"})
 _WWR_FEEDS = frozenset({"programming", "design", "customer-support", "front-end"})
 _DYNAMIC_PROVIDERS = {
     "greenhouse": "https://boards.greenhouse.io/",

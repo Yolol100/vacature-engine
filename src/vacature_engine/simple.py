@@ -7,7 +7,7 @@ import math
 import re
 from typing import Any
 
-from .current_search_policy import current_scope, current_role_errors, revised_policy
+from .current_search_policy import current_scope, current_role_errors, revised_policy, remote_general_policy
 
 CORE_FIT_ANCHORS = {0.0, 25.0, 40.0, 50.0}
 EVIDENCE_FIT_ANCHORS = {0.0, 10.0, 18.0, 25.0}
@@ -38,6 +38,7 @@ class VacancyPolicy:
     target_role_families: frozenset[str] = DEFAULT_TARGET_ROLE_FAMILIES
     high_income_required: bool = False
     revised_review_policy: bool = False
+    remote_general: bool = False
 
 
 def _number(value: Any) -> float | None:
@@ -154,6 +155,7 @@ def policy_from_config(config: Mapping[str, Any]) -> VacancyPolicy:
         target_role_families=target_role_families,
         high_income_required=current_scope(config),
         revised_review_policy=revised_policy(config),
+        remote_general=remote_general_policy(config),
     )
     if policy.high_income_required:
         if ((not revised_policy(config) and (policy.min_monthly_salary_eur < 3000 or not 1 <= policy.max_posting_age_days <= 14))
@@ -316,7 +318,23 @@ def eligibility(
 
     if vacancy.get("fully_remote") is not True:
         reasons.append("not_remote")
-    if vacancy.get("geography_compatible") is not True:
+    if runtime_policy.remote_general:
+        employment = vacancy.get("employment_type")
+        if isinstance(employment, str):
+            employment_values = {x.strip().upper().replace("-", "_") for x in re.split(r"[,/|]", employment) if x.strip()}
+        elif isinstance(employment, (list, tuple, set, frozenset)):
+            employment_values = {str(x).strip().upper().replace("-", "_") for x in employment if str(x).strip()}
+        else:
+            employment_values = set()
+        regular_evidence = employment_values.intersection(
+            {"FULL_TIME", "PART_TIME", "PERMANENT", "EMPLOYEE", "REGULAR"}
+        )
+        non_regular_evidence = employment_values.intersection(
+            {"CONTRACTOR", "FREELANCE", "INTERN", "INTERNSHIP"}
+        )
+        if not regular_evidence or non_regular_evidence:
+            reasons.append("non_regular_employment")
+    if not runtime_policy.remote_general and vacancy.get("geography_compatible") is not True:
         reasons.append("country_restriction")
     vacancy_role_families = _vacancy_role_families(vacancy)
     if not vacancy_role_families.intersection(runtime_policy.target_role_families):
@@ -357,7 +375,7 @@ def eligibility(
     if runtime_policy.high_income_required:
         if posted is None:
             reasons.append("original_publication_date_required")
-        reasons.extend(current_role_errors(vacancy, today, runtime_policy.min_monthly_salary_eur, revised=runtime_policy.revised_review_policy))
+        reasons.extend(current_role_errors(vacancy, today, runtime_policy.min_monthly_salary_eur, revised=runtime_policy.revised_review_policy, remote_general=runtime_policy.remote_general))
         if re.search(r"\bshopify\b", str(vacancy.get("title", "")), re.I):
             reasons.append("excluded_shopify_role")
     salary_known, salary_status = _salary_status(vacancy, runtime_policy.min_monthly_salary_eur)
