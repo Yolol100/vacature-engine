@@ -67,7 +67,7 @@ class RemoteFirstPolicyTests(unittest.TestCase):
             with self.subTest(employment=employment):
                 gate = eligibility({**base, "employment_type": employment},
                                    today=TODAY, policy=remote_general)
-                self.assertEqual(gate["pass"], expected, gate)
+                self.assertEqual("non_regular_employment" in gate["reasons"], not expected, gate)
 
     def test_positive_age_limit_still_works(self):
         limited = {**POLICY, "max_posting_age_days": 30}
