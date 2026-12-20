@@ -202,8 +202,7 @@ class RemoteFirstPolicyTests(unittest.TestCase):
             target_role_families=frozenset({"wordpress_ecosystem"}),
             revised_review_policy=True,
         )
-        strong = vacancy(core_fit=40, evidence_fit=18, workstyle_fit=5)
-        weak = vacancy(core_fit=25, evidence_fit=10, workstyle_fit=5)
+        strong = vacancy(core_fit=40, evidence_fit=18, workstyle_fit=10)
 
         self.assertEqual([], top_vacancies(
             [vacancy(salary_monthly_eur=2499, core_fit=50, evidence_fit=25)],
