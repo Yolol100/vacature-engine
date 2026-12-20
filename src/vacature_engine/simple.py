@@ -7,7 +7,10 @@ import math
 import re
 from typing import Any
 
-from .current_search_policy import current_scope, current_role_errors, revised_policy, remote_general_policy
+from .current_search_policy import (
+    current_scope, current_role_errors, revised_policy, remote_general_policy,
+    conditional_salary_exception_policy,
+)
 
 CORE_FIT_ANCHORS = {0.0, 25.0, 40.0, 50.0}
 EVIDENCE_FIT_ANCHORS = {0.0, 10.0, 18.0, 25.0}
@@ -38,6 +41,7 @@ class VacancyPolicy:
     target_role_families: frozenset[str] = DEFAULT_TARGET_ROLE_FAMILIES
     high_income_required: bool = False
     revised_review_policy: bool = False
+    conditional_salary_exception: bool = False
     remote_general: bool = False
 
 
@@ -155,6 +159,7 @@ def policy_from_config(config: Mapping[str, Any]) -> VacancyPolicy:
         target_role_families=target_role_families,
         high_income_required=current_scope(config),
         revised_review_policy=revised_policy(config),
+        conditional_salary_exception=conditional_salary_exception_policy(config),
         remote_general=remote_general_policy(config),
     )
     if policy.high_income_required:
@@ -386,7 +391,12 @@ def eligibility(
     if runtime_policy.high_income_required:
         if posted is None:
             reasons.append("original_publication_date_required")
-        reasons.extend(current_role_errors(vacancy, today, runtime_policy.min_monthly_salary_eur, revised=runtime_policy.revised_review_policy, remote_general=runtime_policy.remote_general))
+        reasons.extend(current_role_errors(
+            vacancy, today, runtime_policy.min_monthly_salary_eur,
+            revised=runtime_policy.revised_review_policy,
+            remote_general=runtime_policy.remote_general,
+            conditional_salary_exception=runtime_policy.conditional_salary_exception,
+        ))
         if re.search(r"\bshopify\b", str(vacancy.get("title", "")), re.I):
             reasons.append("excluded_shopify_role")
     salary_known, salary_status = _salary_status(vacancy, runtime_policy.min_monthly_salary_eur)
@@ -394,14 +404,14 @@ def eligibility(
         reasons.append(salary_status)
     elif salary_status is not None:
         warnings.append(salary_status)
-    if runtime_policy.revised_review_policy:
+    if runtime_policy.revised_review_policy or runtime_policy.conditional_salary_exception:
         guaranteed_salary = _guaranteed_monthly_salary(vacancy)
         if guaranteed_salary is not None and guaranteed_salary < 2500:
             reasons.append("salary_below_hard_floor")
         elif guaranteed_salary is not None and guaranteed_salary < 3000:
             warnings.append("salary_exception_requires_strong_fit")
 
-    if runtime_policy.revised_review_policy and not salary_known and salary_status == "salary_unknown":
+    if (runtime_policy.revised_review_policy or runtime_policy.conditional_salary_exception) and not salary_known and salary_status == "salary_unknown":
         warnings.append("SALARY_UNKNOWN")
     return {
         "pass": not reasons,
@@ -458,7 +468,22 @@ def top_vacancies(
             continue
         if evidence_fit < runtime_policy.min_evidence_fit:
             continue
-        if runtime_policy.revised_review_policy:
+        if runtime_policy.conditional_salary_exception:
+            guaranteed_salary = _guaranteed_monthly_salary(item)
+            if guaranteed_salary is None:
+                ranked["salary_known"] = False
+                if "SALARY_UNKNOWN" not in ranked["warnings"]:
+                    ranked["warnings"] = [*ranked["warnings"], "SALARY_UNKNOWN"]
+                unknown_salary.append(ranked)
+                continue
+            if guaranteed_salary < 2500:
+                continue
+            if guaranteed_salary < 3000 and not (
+                ranked["score"] >= 75 and core_fit >= 40 and evidence_fit >= 18
+                and item.get("mandatory_requirements_verified") is True
+            ):
+                continue
+        elif runtime_policy.revised_review_policy:
             guaranteed_salary = _guaranteed_monthly_salary(item)
             if guaranteed_salary is None:
                 ranked["salary_known"] = False

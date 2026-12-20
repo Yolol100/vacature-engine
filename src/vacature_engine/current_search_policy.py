@@ -32,6 +32,19 @@ HIRING_MARKETS = frozenset({
 })
 GEO_KEYS = ("employer_country_code", "hiring_market", "employer_region_verified",
             "hiring_market_verified", "low_wage_targeted_offshore", "geography_evidence_urls")
+CONDITIONAL_SALARY_QUALIFICATION = ("standard_verified_actual_monthly_eur_gte_3000; "
+    "conditional_exception_2500_to_2999_only_if_total_fit_score_gte_75_core_fit_gte_40_evidence_fit_gte_18_and_all_mandatory_requirements_verified; "
+    "below_2500_exclude; unknown_or_unconfirmed_pending_salary_not_counted; "
+    "convert_currency_and_guaranteed_actual_contract_hours; "
+    "exclude_OTE_bonus_FTE_inflation_and_estimates")
+
+
+def conditional_salary_exception_policy(config):
+    """Recognize the exact current Config salary rule without weakening other gates."""
+    return (isinstance(config, dict)
+            and config.get("vacancy_salary_qualification") == CONDITIONAL_SALARY_QUALIFICATION
+            and str(config.get("min_monthly_salary_eur")) == "3000"
+            and str(config.get("max_posting_age_days")) == "14")
 
 
 def _https(value):
@@ -146,7 +159,8 @@ def salary_monthly(evidence, today):
     return monthly if monthly.is_finite() else None
 
 
-def current_role_errors(job, today, floor, *, revised=False, remote_general=False):
+def current_role_errors(job, today, floor, *, revised=False, remote_general=False,
+                        conditional_salary_exception=False):
     errors = geography_errors(job, remote_general=remote_general)
     if revised:
         if job.get("clearly_too_low_wage") is True: errors.append("clearly_too_low_wage")
@@ -156,12 +170,15 @@ def current_role_errors(job, today, floor, *, revised=False, remote_general=Fals
     claimed = _number(job.get("salary_floor_monthly_eur"))
     if monthly is None or claimed is None or abs(monthly - claimed) > Decimal("0.01"):
         errors.append("verified_actual_monthly_salary_required")
-    elif monthly < Decimal(str(floor)):
-        errors.append("verified_actual_salary_lower_bound_below_minimum")
+    else:
+        minimum = Decimal("2500") if conditional_salary_exception else Decimal(str(floor))
+        if monthly < minimum:
+            errors.append("verified_actual_salary_lower_bound_below_minimum")
     return errors
 
 
-def assessment_fields(proof, *, visible, employer_url, role_url, structured, today, floor, revised=False, remote_general=False):
+def assessment_fields(proof, *, visible, employer_url, role_url, structured, today, floor,
+                      revised=False, remote_general=False, conditional_salary_exception=False):
     """Bind new specialist facts to the existing exact-role assessment."""
     if not isinstance(proof, dict):
         return {}, ["current_high_income_salary_assessment_required"]
@@ -212,8 +229,10 @@ def assessment_fields(proof, *, visible, employer_url, role_url, structured, tod
     monthly = salary_monthly(pay, today)
     if monthly is None:
         errors.append("verified_actual_monthly_salary_required")
-    elif not revised and monthly < Decimal(str(floor)):
-        errors.append("verified_actual_salary_lower_bound_below_minimum")
+    elif not revised:
+        minimum = Decimal("2500") if conditional_salary_exception else Decimal(str(floor))
+        if monthly < minimum:
+            errors.append("verified_actual_salary_lower_bound_below_minimum")
     if errors:
         return {}, list(dict.fromkeys(errors))
     allowed = {"guaranteed_base_pay", "amount_is_actual_contract", "source_url",

@@ -140,7 +140,8 @@ def registered_plan(rows, specs, config, *, _data_only=False):
             or config.get("vacancy_search_stop_when_target_verified") != "FALSE"
             or config.get("target_role_families") != "wordpress_ecosystem"):
         raise ValueError("Current hard policy cannot be weakened")
-    keys = ("policy_version", "vacancy_policy_revision", "max_posting_age_days", "min_monthly_salary_eur",
+    keys = ("policy_version", "vacancy_policy_revision", "vacancy_salary_qualification",
+            "max_posting_age_days", "min_monthly_salary_eur",
             "target_role_families", "allowed_listing_languages", "vacancy_search_mode",
             "vacancy_search_stop_when_target_verified", "vacancy_allowed_employer_regions",
             "vacancy_income_classification_id", "allowed_work_locations",
