@@ -5,7 +5,8 @@ import unittest
 from datetime import timedelta
 
 from vacature_engine.current_search_policy import (
-    HIGH_INCOME_COUNTRY_CODES, external_browser_handoff, salary_monthly,
+    CONDITIONAL_SALARY_QUALIFICATION, HIGH_INCOME_COUNTRY_CODES,
+    external_browser_handoff, salary_monthly,
 )
 from vacature_engine.simple import policy_from_config
 from vacature_ingestion.final_review import assessment_context
@@ -30,8 +31,11 @@ def strict_fixture():
         "target_role_families": "wordpress_ecosystem",
         "vacancy_require_verified_salary_for_final": "TRUE",
         "vacancy_browser_fallback_if_under_target": "TRUE",
-        "min_monthly_salary_eur": "3000",
-        "max_posting_age_days": "14", "max_output_roles": "5",
+        "policy_version": "andrew-2026-12-19-v2",
+        "vacancy_policy_revision": "andrew-2026-12-19-v2",
+        "vacancy_salary_qualification": CONDITIONAL_SALARY_QUALIFICATION,
+        "min_monthly_salary_eur": "0",
+        "max_posting_age_days": "28", "max_output_roles": "5",
     }.items():
         config_set(t, k, v)
     employer_url = assessment["employer_verification"]["employer_url"]
@@ -203,7 +207,8 @@ class HighIncomePolicyTests(unittest.TestCase):
         salary = (
             ({"eur_per_currency_unit": 0.65}, True),
             ({"eur_per_currency_unit": 0.6}, True),  # exactly EUR 3000/month
-            ({"eur_per_currency_unit": 0.5998}, False),
+            ({"eur_per_currency_unit": 0.5998}, True),  # strong-fit exception under the live Config rule
+            ({"eur_per_currency_unit": 0.4998}, False),  # below the €2,500 hard floor
             ({"guaranteed_base_pay": False}, False),
             ({"amount_is_actual_contract": False}, False),
         )
