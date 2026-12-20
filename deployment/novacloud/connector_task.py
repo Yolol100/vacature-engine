@@ -46,7 +46,7 @@ def validate_snapshot(raw, sha, run_id, *, check_fresh=True):
         raise ValueError('stale_snapshot')
     config = data['config']
     required = CONFIG_KEYS
-    allowed = required | {'vacancy_policy_revision'}
+    allowed = required | {'vacancy_policy_revision', 'vacancy_salary_qualification'}
     if (not isinstance(config, dict) or not required <= set(config) <= allowed
             or any(not isinstance(v, str) or not 0 < len(v) <= 500 for v in config.values())):
         raise ValueError('invalid_policy_fields')

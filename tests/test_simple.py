@@ -238,6 +238,63 @@ class RemoteFirstPolicyTests(unittest.TestCase):
         self.assertFalse(ranked[0]["salary_known"])
         self.assertIn("SALARY_UNKNOWN", ranked[0]["warnings"])
 
+    def test_current_config_conditional_salary_requires_strong_fit_and_mandatory_proof(self):
+        conditional = VacancyPolicy(
+            min_monthly_salary_eur=3000, max_posting_age_days=14, max_output_roles=5,
+            min_output_score=0, min_core_fit=0, min_evidence_fit=0,
+            allowed_listing_languages=frozenset({"nl", "en"}),
+            target_role_families=frozenset({"wordpress_ecosystem"}),
+            conditional_salary_exception=True,
+        )
+        strong = vacancy(core_fit=40, evidence_fit=18, workstyle_fit=15,
+                         mandatory_requirements_verified=True)
+        self.assertEqual([], top_vacancies(
+            [vacancy(salary_monthly_eur=2499, core_fit=50, evidence_fit=25,
+                     mandatory_requirements_verified=True)],
+            today=TODAY, policy=conditional,
+        ))
+        self.assertEqual([], top_vacancies(
+            [{**strong, "salary_monthly_eur": 2500,
+              "mandatory_requirements_verified": False}],
+            today=TODAY, policy=conditional,
+        ))
+        self.assertEqual([], top_vacancies(
+            [{**strong, "salary_monthly_eur": 2500, "core_fit": 25}],
+            today=TODAY, policy=conditional,
+        ))
+        accepted = top_vacancies(
+            [{**strong, "salary_monthly_eur": 2500}],
+            today=TODAY, policy=conditional,
+        )
+        self.assertEqual(1, len(accepted))
+        self.assertTrue(accepted[0]["mandatory_requirements_verified"])
+        self.assertEqual(1, len(top_vacancies(
+            [vacancy(salary_monthly_eur=3000, core_fit=25, evidence_fit=10)],
+            today=TODAY, policy=conditional,
+        )))
+
+    def test_current_config_salary_qualification_activates_only_on_exact_match(self):
+        from vacature_engine.current_search_policy import CONDITIONAL_SALARY_QUALIFICATION
+        config = {
+            "policy_version": "andrew-2026-12-19-v2",
+            "max_posting_age_days": "14", "min_monthly_salary_eur": "3000",
+            "max_output_roles": "5", "min_output_score": "0",
+            "min_core_fit": "0", "min_evidence_fit": "0",
+            "allowed_listing_languages": "nl,en",
+            "target_role_families": "wordpress_ecosystem",
+            "vacancy_allowed_employer_regions": "world_bank_high_income",
+            "vacancy_income_classification_id": "world_bank_fy2027",
+            "allowed_work_locations": "NL",
+            "vacancy_require_verified_salary_for_final": "TRUE",
+            "vacancy_browser_fallback_if_under_target": "TRUE",
+            "vacancy_salary_qualification": CONDITIONAL_SALARY_QUALIFICATION,
+        }
+        policy = policy_from_config(config)
+        self.assertTrue(policy.conditional_salary_exception)
+        self.assertFalse(policy.revised_review_policy)
+        altered = policy_from_config({**config, "vacancy_salary_qualification": "near match"})
+        self.assertFalse(altered.conditional_salary_exception)
+
     def test_unknown_salary_is_warning_not_rejection(self):
         gate = eligibility(vacancy(salary_monthly_eur=None), today=TODAY, policy=POLICY)
         self.assertTrue(gate["pass"])

@@ -663,6 +663,7 @@ def validate_assessment(
             structured=info, today=today, floor=policy.min_monthly_salary_eur,
             revised=revised_policy(config),
             remote_general=remote_general_policy(config),
+            conditional_salary_exception=policy.conditional_salary_exception,
         )
         if errors:
             result["missing"] = errors
@@ -686,7 +687,8 @@ def validate_assessment(
         "low_wage_targeted_offshore": (salary_fields.get("low_wage_targeted_offshore") if salary_fields else None),
         "clearly_too_low_wage": (assessment.get("search_policy_evidence") or {}).get("clearly_too_low_wage") is True,
         "application_language": application_language, "required_languages": languages,
-        "authenticity": "verified", "role_open": True, **values,
+        "authenticity": "verified", "role_open": True,
+        "mandatory_requirements_verified": True, **values,
         # Strictly first-party EUR salary only when the live policy opts in;
         # otherwise preserve the existing optional-salary ranking contract.
         **(salary_fields if salary_fields else {"salary_monthly_eur": None}),
