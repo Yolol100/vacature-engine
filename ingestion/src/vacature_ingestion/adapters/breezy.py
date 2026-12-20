@@ -66,15 +66,21 @@ class _BoardParser(HTMLParser):
                 self._card = {"text": [], "links": []}
             self._li_depth += 1
         if tag == "a" and self._li_depth and values.get("href"):
-            self._anchor = {"href": values["href"], "text": []}
+            self._anchor = {"href": values["href"], "text": [], "heading": [], "heading_depth": 0}
+        elif tag == "h2" and self._anchor is not None:
+            self._anchor["heading_depth"] += 1
 
     def handle_data(self, data: str) -> None:
         if self._card is not None:
             self._card["text"].append(data)
         if self._anchor is not None:
             self._anchor["text"].append(data)
+            if self._anchor["heading_depth"]:
+                self._anchor["heading"].append(data)
 
     def handle_endtag(self, tag: str) -> None:
+        if tag == "h2" and self._anchor is not None and self._anchor["heading_depth"]:
+            self._anchor["heading_depth"] -= 1
         if tag == "a" and self._anchor is not None:
             if self._card is not None:
                 self._card["links"].append(self._anchor)
@@ -86,7 +92,7 @@ class _BoardParser(HTMLParser):
                 for link in self._card["links"]:
                     absolute = urljoin(self.base_url, str(link["href"]))
                     accepted = _public_role_url(absolute, host=self.host)
-                    title = clean_text(" ".join(link["text"]))
+                    title = clean_text(" ".join(link["heading"]) or " ".join(link["text"]))
                     if accepted and title:
                         role_url, job_id = accepted
                         if job_id in self._seen_ids:
