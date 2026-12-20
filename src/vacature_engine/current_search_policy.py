@@ -43,8 +43,9 @@ def conditional_salary_exception_policy(config):
     """Recognize the exact current Config salary rule without weakening other gates."""
     return (isinstance(config, dict)
             and config.get("vacancy_salary_qualification") == CONDITIONAL_SALARY_QUALIFICATION
-            and str(config.get("min_monthly_salary_eur")) == "3000"
-            and str(config.get("max_posting_age_days")) == "14")
+            and config.get("policy_version") == "andrew-2026-12-19-v2"
+            and config.get("vacancy_policy_revision") == "andrew-2026-12-19-v2"
+            and str(config.get("min_monthly_salary_eur")) == "0")
 
 
 def _https(value):
