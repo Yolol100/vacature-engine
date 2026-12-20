@@ -245,6 +245,7 @@ class RemoteFirstPolicyTests(unittest.TestCase):
             allowed_listing_languages=frozenset({"nl", "en"}),
             target_role_families=frozenset({"wordpress_ecosystem"}),
             conditional_salary_exception=True,
+            revised_review_policy=True,
         )
         strong = vacancy(core_fit=40, evidence_fit=18, workstyle_fit=15,
                          mandatory_requirements_verified=True)
@@ -277,7 +278,8 @@ class RemoteFirstPolicyTests(unittest.TestCase):
         from vacature_engine.current_search_policy import CONDITIONAL_SALARY_QUALIFICATION
         config = {
             "policy_version": "andrew-2026-12-19-v2",
-            "max_posting_age_days": "14", "min_monthly_salary_eur": "3000",
+            "vacancy_policy_revision": "andrew-2026-12-19-v2",
+            "max_posting_age_days": "28", "min_monthly_salary_eur": "0",
             "max_output_roles": "5", "min_output_score": "0",
             "min_core_fit": "0", "min_evidence_fit": "0",
             "allowed_listing_languages": "nl,en",
@@ -291,9 +293,28 @@ class RemoteFirstPolicyTests(unittest.TestCase):
         }
         policy = policy_from_config(config)
         self.assertTrue(policy.conditional_salary_exception)
-        self.assertFalse(policy.revised_review_policy)
-        altered = policy_from_config({**config, "vacancy_salary_qualification": "near match"})
-        self.assertFalse(altered.conditional_salary_exception)
+        self.assertTrue(policy.revised_review_policy)
+        self.assertTrue(policy.conditional_salary_exception)
+        v3 = {
+            **config,
+            "policy_version": "andrew-2026-12-20-v3",
+            "vacancy_policy_revision": "andrew-2026-12-20-v3",
+            "vacancy_allowed_employer_regions": "rich_america_canada_europe",
+            "allowed_work_locations": "REMOTE_GENERAL",
+            "vacancy_salary_qualification":
+                "evidence_based_low_wage_exclusion; SALARY_UNKNOWN_separate; "
+                "no_undocumented_numeric_floor",
+        }
+        v3_policy = policy_from_config(v3)
+        self.assertTrue(v3_policy.revised_review_policy)
+        self.assertFalse(v3_policy.conditional_salary_exception)
+        for altered_config in (
+            {**config, "vacancy_salary_qualification": "near match"},
+            {**config, "min_monthly_salary_eur": "3000"},
+            {**config, "vacancy_policy_revision": "unknown"},
+        ):
+            with self.assertRaisesRegex(ValueError, "Current salary qualification"):
+                policy_from_config(altered_config)
 
     def test_unknown_salary_is_warning_not_rejection(self):
         gate = eligibility(vacancy(salary_monthly_eur=None), today=TODAY, policy=POLICY)

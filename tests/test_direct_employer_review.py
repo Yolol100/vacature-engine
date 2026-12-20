@@ -121,6 +121,17 @@ class DirectEmployerReviewTests(unittest.TestCase):
         self.assertEqual(result["final_recommendations"][0]["salary_floor_monthly_eur"], 3250)
         self.assertEqual(result["final_recommendations"][0]["canonical_url"], row["canonical_url"])
 
+    def test_live_config_accepts_strong_fit_salary_exception_and_28_day_window(self):
+        t, row, page, assessment = direct_fixture(salary=49999, days=15)
+        result = run(t, [row], {row["canonical_url"]: page},
+                     {row["canonical_url"]: assessment})
+        self.assertEqual(len(result["final_recommendations"]), 1,
+                         result["review_candidates"])
+        self.assertAlmostEqual(
+            result["final_recommendations"][0]["salary_floor_monthly_eur"],
+            49999 * 0.65 / 12,
+        )
+
     def test_only_real_private_page_object_and_current_source_can_rank(self):
         for kind in ("plain_mapping", "retired", "changed_source", "duplicate_source", "stale_page"):
             with self.subTest(kind=kind):
@@ -149,8 +160,8 @@ class DirectEmployerReviewTests(unittest.TestCase):
             {"extra_text": "<base href='https://other.example.org/'>"},
             {"extra_text": "<button formaction='https://other.example.org/submit'>Other</button>"},
             {"extra_text": "<input form='other' name='email'>"},
-            {"salary": 50000 - 1},
-            {"days": 15},
+            {"salary": 46000},
+            {"days": 29},
             {"extra_text": "Candidates must be based in Germany."},
             {"extra_text": "No applicants from the Netherlands."},
         ):
@@ -205,9 +216,9 @@ class DirectEmployerReviewTests(unittest.TestCase):
             {"extra_text": "Hybrid work is required."},
             {"extra_text": "Candidates must be based in Germany."},
             {"extra_text": "No applicants from the Netherlands."},
-            {"days": 15},
+            {"days": 29},
             {"days": -1},
-            {"salary": 50000 - 1},
+            {"salary": 46000},
             {"form_action": "https://other.example.org/submit"},
             {"replace_text": ("Originally posted on 2026-10-19.",
                               "<span hidden>Originally posted on 2026-10-19.</span>")},
