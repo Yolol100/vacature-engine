@@ -1,9 +1,16 @@
 from pathlib import Path
 import sys
+import types
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deployment" / "novacloud"))
+# The production install includes this helper beside the broker; the source
+# repository omits that host-only module. These tests never exercise retention.
+retention_stub = types.ModuleType("retention")
+retention_stub.lookup = lambda *args, **kwargs: None
+retention_stub.make_slot = lambda *args, **kwargs: {"state": "ok"}
+sys.modules.setdefault("retention", retention_stub)
 import vacancy_broker
 
 
