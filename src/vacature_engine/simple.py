@@ -326,7 +326,13 @@ def eligibility(
             employment_values = {str(x).strip().upper().replace("-", "_") for x in employment if str(x).strip()}
         else:
             employment_values = set()
-        if not employment_values.intersection({"FULL_TIME", "PART_TIME", "PERMANENT", "EMPLOYEE", "REGULAR"}):
+        regular_evidence = employment_values.intersection(
+            {"FULL_TIME", "PART_TIME", "PERMANENT", "EMPLOYEE", "REGULAR"}
+        )
+        non_regular_evidence = employment_values.intersection(
+            {"CONTRACTOR", "FREELANCE", "INTERN", "INTERNSHIP"}
+        )
+        if not regular_evidence or non_regular_evidence:
             reasons.append("non_regular_employment")
     if not runtime_policy.remote_general and vacancy.get("geography_compatible") is not True:
         reasons.append("country_restriction")
