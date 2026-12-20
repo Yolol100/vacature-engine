@@ -223,7 +223,7 @@ class SourceSpecTests(unittest.TestCase):
     def test_core_free_feeds_remain_in_deploy(self):
         specs = _load("source-specs.deploy.json")
         ids = {str(spec.get("source_id")) for spec in specs}
-        self.assertTrue({"we-work-remotely", "remote-ok", "himalayas", "jobicy-api", "remotive"}.issubset(ids))
+        self.assertTrue({"we-work-remotely", "himalayas", "jobicy-api"}.issubset(ids))
 
     def test_public_discovery_covers_all_material_role_families(self):
         specs = _load("source-specs.deploy.json")
@@ -246,16 +246,12 @@ class SourceSpecTests(unittest.TestCase):
         self.assertTrue(all(s["max_jobs"] == 400 and
                             s["options"].get("attribution_required") is True for s in wwr))
 
-    def test_remotejobs_scoped_queries_keep_legacy_global_and_bounds(self):
-        rows = [r for r in _load("source-specs.deploy.json") if r["source_id"] == "remotejobs-org"]
-        self.assertEqual(1, sum(r["account"] == "global" for r in rows))
-        scoped = [r for r in rows if r["account"] != "global"]
-        self.assertEqual({"wordpress", "woocommerce", "elementor", "shopify",
-                          "web designer", "web developer", "frontend developer", "webflow"},
-                         {r["options"]["query"] for r in scoped})
-        self.assertTrue(all(r["max_jobs"] == 100 and
-                            r["options"]["discovery_only"] for r in scoped))
-        self.assertTrue(all("endpoint" not in r for r in scoped))
+    def test_egress_blocked_discovery_sources_are_not_active(self):
+        specs = _load("source-specs.deploy.json")
+        disabled = {"remotive", "remote-ok", "arbeitnow-api", "working-nomads",
+                    "remote-landers-api", "remotejobs-org"}
+        active_ids = {spec.get("source_id") for spec in specs}
+        self.assertFalse(disabled & active_ids)
 
     def test_verified_employer_routes_have_explicit_registry_binding(self):
         rows = _load("source-specs.deploy.json")
@@ -289,15 +285,6 @@ class SourceSpecTests(unittest.TestCase):
         human_made = [spec for spec in specs if spec.get("employer") == "Human Made"]
         self.assertEqual(1, len(human_made))
         self.assertEqual("workable", human_made[0].get("adapter"))
-
-    def test_working_nomads_is_bounded_discovery_only(self):
-        specs = _load("source-specs.deploy.json")
-        board = [spec for spec in specs if spec.get("source_id") == "working-nomads"]
-        self.assertEqual(1, len(board))
-        self.assertEqual("publicfeeds", board[0].get("adapter"))
-        self.assertLessEqual(board[0].get("max_jobs"), 60)
-        self.assertIsNone(board[0].get("endpoint"))
-        self.assertTrue(board[0].get("options", {}).get("discovery_only"))
 
     def test_official_wordpress_jobs_rss_only_through_register_owned_source(self):
         specs = _load("source-specs.deploy.json")
