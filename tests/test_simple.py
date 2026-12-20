@@ -2,7 +2,7 @@ from datetime import date, timedelta
 import math
 import unittest
 
-from vacature_engine.simple import eligibility, policy_from_config, score, top_vacancies
+from vacature_engine.simple import VacancyPolicy, eligibility, policy_from_config, score, top_vacancies
 
 TODAY = date(2026, 8, 31)
 POLICY = {
@@ -193,6 +193,50 @@ class RemoteFirstPolicyTests(unittest.TestCase):
         gate = eligibility(vacancy(salary_monthly_eur=2500), today=TODAY, policy=POLICY)
         self.assertTrue(gate["pass"])
         self.assertIn("salary_below_preference", gate["warnings"])
+
+    def test_revised_salary_floor_and_strong_fit_exception(self):
+        revised = VacancyPolicy(
+            min_monthly_salary_eur=0, max_posting_age_days=28, max_output_roles=5,
+            min_output_score=0, min_core_fit=0, min_evidence_fit=0,
+            allowed_listing_languages=frozenset({"nl", "en"}),
+            target_role_families=frozenset({"wordpress_ecosystem"}),
+            revised_review_policy=True,
+        )
+        strong = vacancy(core_fit=40, evidence_fit=18, workstyle_fit=10)
+
+        self.assertEqual([], top_vacancies(
+            [vacancy(salary_monthly_eur=2499, core_fit=50, evidence_fit=25)],
+            today=TODAY, policy=revised,
+        ))
+        self.assertEqual([], top_vacancies(
+            [vacancy(salary_monthly_eur=2500, core_fit=25, evidence_fit=10)],
+            today=TODAY, policy=revised,
+        ))
+        self.assertEqual(1, len(top_vacancies(
+            [{**strong, "salary_monthly_eur": 2500}],
+            today=TODAY, policy=revised,
+        )))
+        self.assertEqual(1, len(top_vacancies(
+            [vacancy(salary_monthly_eur=3000, core_fit=25, evidence_fit=10)],
+            today=TODAY, policy=revised,
+        )))
+
+    def test_revised_salary_range_uses_guaranteed_minimum(self):
+        from vacature_engine.simple import VacancyPolicy
+        revised = VacancyPolicy(
+            min_monthly_salary_eur=0, max_posting_age_days=28, max_output_roles=5,
+            min_output_score=0, min_core_fit=0, min_evidence_fit=0,
+            allowed_listing_languages=frozenset({"nl", "en"}),
+            target_role_families=frozenset({"wordpress_ecosystem"}),
+            revised_review_policy=True,
+        )
+        candidate = vacancy(salary_monthly_eur=None, salary_min_monthly_eur=2500, salary_max_monthly_eur=4000)
+        self.assertEqual(1, len(top_vacancies([candidate], today=TODAY, policy=revised)))
+        max_only = vacancy(salary_monthly_eur=None, salary_max_monthly_eur=4000)
+        ranked = top_vacancies([max_only], today=TODAY, policy=revised)
+        self.assertEqual(1, len(ranked))
+        self.assertFalse(ranked[0]["salary_known"])
+        self.assertIn("SALARY_UNKNOWN", ranked[0]["warnings"])
 
     def test_unknown_salary_is_warning_not_rejection(self):
         gate = eligibility(vacancy(salary_monthly_eur=None), today=TODAY, policy=POLICY)
