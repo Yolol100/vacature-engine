@@ -239,7 +239,7 @@ class HighIncomePolicyTests(unittest.TestCase):
                 expected = g_ok and s_ok and r_ok and o_ok
                 result = run(t, row, page, a)
                 self.assertEqual(len(result["final_recommendations"]), int(expected))
-        self.assertEqual(count, 200)
+        self.assertEqual(count, 240)
 
     def test_external_fallback_counts_unique_roles_and_never_claims_run(self):
         row = {"canonical_url": URL}
