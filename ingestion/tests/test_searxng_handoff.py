@@ -81,9 +81,9 @@ class HandoffTests(unittest.TestCase):
         b = data_first_plan(config(), SPECS, today=TODAY, include_release_candidates=True)
         old = {x["task_id"] for x in a["tasks"]}
         added = [t for t in b["tasks"] if t["task_id"] not in old]
-        self.assertEqual(len(a["tasks"]), 41)
+        self.assertEqual(len(a["tasks"]), 51)
         self.assertEqual(len(added), 4)
-        self.assertEqual(len(b["tasks"]), 45)
+        self.assertEqual(len(b["tasks"]), 55)
         self.assertTrue(all(t["max_response_bytes"] == 1048576 and t["max_records"] == 1000 for t in added))
         self.assertEqual({urlsplit(t["base_url"]).hostname for t in added},
             {"apply.workable.com", "verdure.jobs.personio.de",
