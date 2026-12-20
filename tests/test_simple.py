@@ -277,7 +277,8 @@ class RemoteFirstPolicyTests(unittest.TestCase):
         from vacature_engine.current_search_policy import CONDITIONAL_SALARY_QUALIFICATION
         config = {
             "policy_version": "andrew-2026-12-19-v2",
-            "max_posting_age_days": "14", "min_monthly_salary_eur": "3000",
+            "vacancy_policy_revision": "andrew-2026-12-19-v2",
+            "max_posting_age_days": "28", "min_monthly_salary_eur": "0",
             "max_output_roles": "5", "min_output_score": "0",
             "min_core_fit": "0", "min_evidence_fit": "0",
             "allowed_listing_languages": "nl,en",
@@ -294,6 +295,10 @@ class RemoteFirstPolicyTests(unittest.TestCase):
         self.assertFalse(policy.revised_review_policy)
         altered = policy_from_config({**config, "vacancy_salary_qualification": "near match"})
         self.assertFalse(altered.conditional_salary_exception)
+        altered_sentinel = policy_from_config({**config, "min_monthly_salary_eur": "3000"})
+        self.assertFalse(altered_sentinel.conditional_salary_exception)
+        altered_revision = policy_from_config({**config, "vacancy_policy_revision": "unknown"})
+        self.assertFalse(altered_revision.conditional_salary_exception)
 
     def test_unknown_salary_is_warning_not_rejection(self):
         gate = eligibility(vacancy(salary_monthly_eur=None), today=TODAY, policy=POLICY)
