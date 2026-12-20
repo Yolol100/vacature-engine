@@ -92,7 +92,7 @@ class _BoardParser(HTMLParser):
                         if job_id in self._seen_ids:
                             continue
                         self._seen_ids.add(job_id)
-                        employment = re.search(r"\\b(Full-Time|Part-Time|Contract|Other|Internship)\\b", card_text, re.I)
+                        employment = re.search(r"\b(Full-Time|Part-Time|Contract|Other|Internship)\b", card_text, re.I)
                         self.jobs.append({
                             "id": job_id,
                             "title": title,
