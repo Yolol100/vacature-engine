@@ -9,8 +9,9 @@ from typing import Any
 
 from .current_search_policy import (
     current_scope, current_role_errors, revised_policy, remote_general_policy,
-    conditional_salary_exception_policy,
+    conditional_salary_exception_policy, strict_v2_policy,
 )
+from .observations import normalize_canonical_url
 
 CORE_FIT_ANCHORS = {0.0, 25.0, 40.0, 50.0}
 EVIDENCE_FIT_ANCHORS = {0.0, 10.0, 18.0, 25.0}
@@ -43,6 +44,7 @@ class VacancyPolicy:
     revised_review_policy: bool = False
     conditional_salary_exception: bool = False
     remote_general: bool = False
+    strict_v2: bool = False
 
 
 def _number(value: Any) -> float | None:
@@ -161,6 +163,7 @@ def policy_from_config(config: Mapping[str, Any]) -> VacancyPolicy:
         revised_review_policy=revised_policy(config),
         conditional_salary_exception=conditional_salary_exception_policy(config),
         remote_general=remote_general_policy(config),
+        strict_v2=strict_v2_policy(config),
     )
     if policy.high_income_required:
         if ((not revised_policy(config) and (policy.min_monthly_salary_eur < 3000 or not 1 <= policy.max_posting_age_days <= 14))
@@ -378,7 +381,7 @@ def eligibility(
         elif required_languages - runtime_policy.allowed_listing_languages:
             reasons.append("required_language_not_allowed")
 
-    if runtime_policy.revised_review_policy:
+    if runtime_policy.revised_review_policy or runtime_policy.strict_v2:
         from vacature_ingestion.source_batch import is_marketplace
         if is_marketplace(vacancy.get("canonical_url", "")):
             reasons.append("freelance_marketplace")
@@ -396,6 +399,7 @@ def eligibility(
             revised=runtime_policy.revised_review_policy,
             remote_general=runtime_policy.remote_general,
             conditional_salary_exception=runtime_policy.conditional_salary_exception,
+            require_gross_salary=runtime_policy.strict_v2,
         ))
         if re.search(r"\bshopify\b", str(vacancy.get("title", "")), re.I):
             reasons.append("excluded_shopify_role")
@@ -512,6 +516,13 @@ def top_vacancies(
 
     known_salary.sort(key=key, reverse=True)
     unknown_salary.sort(key=key, reverse=True)
+    if runtime_policy.strict_v2:
+        unique = {}
+        for row in known_salary + unknown_salary:
+            key_url = normalize_canonical_url(row.get("canonical_url") or row.get("url"))
+            if key_url is not None:
+                unique.setdefault(key_url, row)
+        return list(unique.values())[: runtime_policy.max_output_roles]
     return (known_salary + unknown_salary)[: runtime_policy.max_output_roles]
 
 

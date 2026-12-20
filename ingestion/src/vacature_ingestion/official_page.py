@@ -576,7 +576,7 @@ _NL_TEXT = re.compile(
     r"work entirely from the Netherlands|werken vanuit Nederland|"
     r"je mag volledig vanuit Nederland werken)[.]?", re.I)
 _SALARY_TEXT = re.compile(
-    r"(?:guaranteed actual contract base pay|guaranteed base salary for this contract:|"
+    r"(?:guaranteed (?:gross )?actual contract base pay|guaranteed (?:gross )?base salary for this contract:|"
     r"gegarandeerd bruto basissalaris voor dit contract:)\s+"
     r"(?P<currency>[A-Z]{3}|€)\s*(?P<low>[0-9]{1,9}(?:[.][0-9]{1,2})?)"
     r"(?:\s*[-–]\s*(?P<high>[0-9]{1,9}(?:[.][0-9]{1,2})?))?"

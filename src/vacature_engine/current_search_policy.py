@@ -8,8 +8,20 @@ from urllib.parse import urlsplit
 REVIEW_POLICY_REVISION = "andrew-2026-12-20-v3"
 LEGACY_REVIEW_POLICY_REVISIONS = frozenset({"andrew-2026-12-19-v2"})
 
+def strict_v2_policy(config):
+    """Use the explicitly selected NL / 14 days / EUR 3000 V2 profile."""
+    return (
+        config.get("policy_version") == "andrew-2026-12-19-v2"
+        and config.get("vacancy_policy_revision") in LEGACY_REVIEW_POLICY_REVISIONS
+        and config.get("allowed_work_locations") == "NL"
+        and str(config.get("max_posting_age_days")) == "14"
+        and str(config.get("min_monthly_salary_eur")) == "3000"
+        and str(config.get("vacancy_require_verified_salary_for_final", "")).upper() == "TRUE"
+    )
+
 def revised_policy(config):
-    return config.get("vacancy_policy_revision") in ({REVIEW_POLICY_REVISION} | LEGACY_REVIEW_POLICY_REVISIONS)
+    return (not strict_v2_policy(config)
+            and config.get("vacancy_policy_revision") in ({REVIEW_POLICY_REVISION} | LEGACY_REVIEW_POLICY_REVISIONS))
 
 def remote_general_policy(config):
     return config.get("vacancy_policy_revision") == REVIEW_POLICY_REVISION
@@ -50,6 +62,8 @@ def conditional_salary_exception_policy(config):
     if not isinstance(config, dict) or "vacancy_salary_qualification" not in config:
         return False
     qualification = config.get("vacancy_salary_qualification")
+    if strict_v2_policy(config) and qualification == CONDITIONAL_SALARY_QUALIFICATION:
+        return False  # The explicitly selected strict floor overrides legacy exception metadata.
     if (
         config.get("vacancy_policy_revision") == REVIEW_POLICY_REVISION
         and qualification == SUPPORTED_V3_SALARY_QUALIFICATION
@@ -178,14 +192,90 @@ def salary_monthly(evidence, today):
     return monthly if monthly.is_finite() else None
 
 
+_QUOTED_PAY_AMOUNT = (
+    r"(?:[0-9]{1,3}(?:\.[0-9]{3})+(?:,[0-9]{1,2})?|"
+    r"[0-9]{1,3}(?:,[0-9]{3})+(?:\.[0-9]{1,2})?|"
+    r"[0-9]{1,9}(?:[.,][0-9]{1,2})?)"
+)
+_QUOTED_GROSS_PAY = re.compile(
+    r"(?:(?P<prefix>(?:guaranteed )?gross(?: actual contract base pay| base pay|"
+    r" base salary(?: for this contract)?)?|(?:gegarandeerd )?bruto"
+    r"(?: basissalaris(?: voor dit contract)?)?):?\s+)?"
+    r"(?P<currency>[A-Z]{3}|€)\s*(?P<low>" + _QUOTED_PAY_AMOUNT + r")"
+    r"(?:\s*[-–]\s*(?P<upper_currency>[A-Z]{3}|€)?\s*(?P<high>" + _QUOTED_PAY_AMOUNT + r"))?"
+    r"(?:\s+(?P<suffix>gross(?: base pay| base salary)?|bruto(?: basissalaris)?))?"
+    r"\s+per\s+(?P<period>year|month|week|hour|jaar|maand|uur)\.?",
+    re.I,
+)
+_CONTRARY_GROSS_PAY = re.compile(
+    r"\b(?:netto|net (?:salary|pay)|take[- ]home|after[- ]tax(?:es)?|"
+    r"na (?:aftrek van )?belasting(?:en)?|not gross|niet bruto|"
+    r"not guaranteed|non[- ]guaranteed|no guarantee(?:d)?|niet gegarandeerd|zonder garantie)\b",
+    re.I,
+)
+_QUOTED_PAY_PERIODS = {"year": "year", "jaar": "year", "month": "month", "maand": "month",
+                       "week": "week", "hour": "hour", "uur": "hour"}
+
+
+def _quoted_gross_terms(quote):
+    """Parse one explicit gross pay clause, not a keyword next to other pay."""
+    match = _QUOTED_GROSS_PAY.fullmatch(_text(quote))
+    if not match or not (match["prefix"] or match["suffix"]):
+        return None
+
+    def amount(text):
+        if not text:
+            return None
+        separator = max(text.rfind("."), text.rfind(","))
+        if separator >= 0 and len(text) - separator - 1 <= 2:
+            return Decimal(re.sub(r"[.,]", "", text[:separator]) + "." + text[separator + 1:])
+        return Decimal(re.sub(r"[.,]", "", text))
+
+    def currency(text):
+        return "EUR" if text == "€" else text.upper()
+
+    low, high = amount(match["low"]), amount(match["high"])
+    code = currency(match["currency"])
+    if (low <= 0 or (high is not None and high < low)
+            or (match["upper_currency"] and currency(match["upper_currency"]) != code)):
+        return None
+    return low, high, code, _QUOTED_PAY_PERIODS[match["period"].lower()]
+
+
+def _verified_gross_quote(quote, pay, *, visible=None, structured=None):
+    terms = _quoted_gross_terms(quote)
+    if terms is None:
+        return False
+    low, high, currency, period = terms
+    if (low != _number(pay.get("lower_bound_amount")) or currency != pay.get("currency")
+            or period != pay.get("period")):
+        return False
+    if visible is not None:
+        clauses = re.split(r"(?<=[.!?])\s+", _text(visible))
+        if (quote not in clauses or _CONTRARY_GROSS_PAY.search(visible)
+                or any(other != terms for clause in clauses
+                       if (other := _quoted_gross_terms(clause)) is not None)):
+            return False
+    if structured and structured.get("base_salary_present") is True:
+        stated_high = structured.get("base_salary_max_value")
+        if (stated_high is not None and _number(stated_high) != high
+                or structured.get("base_salary_value") is not None and high is not None):
+            return False
+    return True
+
+
 def current_role_errors(job, today, floor, *, revised=False, remote_general=False,
-                        conditional_salary_exception=False):
+                        conditional_salary_exception=False, require_gross_salary=False):
     errors = geography_errors(job, remote_general=remote_general)
     if revised and not conditional_salary_exception:
         if job.get("clearly_too_low_wage") is True: errors.append("clearly_too_low_wage")
         if job.get("low_wage_targeted_offshore") is True: errors.append("low_wage_country_targeted")
         return errors
-    monthly = salary_monthly(job.get("salary_evidence"), today)
+    evidence = job.get("salary_evidence")
+    if require_gross_salary and (not isinstance(evidence, dict)
+                                 or not _verified_gross_quote(evidence.get("gross_salary_quote"), evidence)):
+        errors.append("verified_gross_salary_basis_required")
+    monthly = salary_monthly(evidence, today)
     claimed = _number(job.get("salary_floor_monthly_eur"))
     if monthly is None or claimed is None or abs(monthly - claimed) > Decimal("0.01"):
         errors.append("verified_actual_monthly_salary_required")
@@ -197,7 +287,8 @@ def current_role_errors(job, today, floor, *, revised=False, remote_general=Fals
 
 
 def assessment_fields(proof, *, visible, employer_url, role_url, structured, today, floor,
-                      revised=False, remote_general=False, conditional_salary_exception=False):
+                      revised=False, remote_general=False, conditional_salary_exception=False,
+                      require_gross_salary=False):
     """Bind new specialist facts to the existing exact-role assessment."""
     if not isinstance(proof, dict):
         return {}, ["current_high_income_salary_assessment_required"]
@@ -227,6 +318,8 @@ def assessment_fields(proof, *, visible, employer_url, role_url, structured, tod
             or len(quote) < 5 or quote not in visible):
         errors.append("visible_official_actual_contract_salary_required")
         return {}, errors
+    if require_gross_salary and not _verified_gross_quote(quote, pay, visible=visible, structured=structured):
+        errors.append("verified_gross_salary_basis_required")
     if pay.get("period") == "hour":
         hours_quote = _text(proof.get("guaranteed_hours_quote"))
         if len(hours_quote) < 5 or hours_quote not in visible:
@@ -258,6 +351,8 @@ def assessment_fields(proof, *, visible, employer_url, role_url, structured, tod
                "lower_bound_amount", "currency", "period", "eur_per_currency_unit",
                "guaranteed_hours_per_week", "fx_checked_on", "fx_source_url"}
     fields["salary_evidence"] = {k: v for k, v in pay.items() if k in allowed}
+    if require_gross_salary:
+        fields["salary_evidence"]["gross_salary_quote"] = quote
     fields["salary_floor_monthly_eur"] = float(monthly)
     fields["salary_min_monthly_eur"] = float(monthly)
     return fields, []

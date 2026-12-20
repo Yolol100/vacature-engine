@@ -664,6 +664,7 @@ def validate_assessment(
             revised=revised_policy(config),
             remote_general=remote_general_policy(config),
             conditional_salary_exception=policy.conditional_salary_exception,
+            require_gross_salary=policy.strict_v2,
         )
         if errors:
             result["missing"] = errors
