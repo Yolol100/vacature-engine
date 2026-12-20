@@ -157,18 +157,6 @@
     "max_jobs": 20000
   },
   {
-    "source_id": "smartrecruiters",
-    "source_type": "ats",
-    "adapter": "smartrecruiters",
-    "account": "NewVariableInc",
-    "employer": "New Variable",
-    "max_jobs": 20000,
-    "options": {
-      "page_size": 100,
-      "release_candidate": "v219-smartrecruiters-tenant-review"
-    }
-  },
-  {
     "source_id": "greenhouse",
     "source_type": "ats",
     "adapter": "greenhouse",
