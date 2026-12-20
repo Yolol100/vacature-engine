@@ -53,7 +53,7 @@ class RemoteFirstPolicyTests(unittest.TestCase):
             min_output_score=0, min_core_fit=0, min_evidence_fit=0,
             allowed_listing_languages=frozenset({"en", "nl"}),
             target_role_families=frozenset({"wordpress_ecosystem"}),
-            high_income_required=True, revised_review_policy=True, remote_general=True,
+            high_income_required=False, revised_review_policy=True, remote_general=True,
         )
         base = vacancy(posted_date="2026-08-20")
         for employment, expected in (
