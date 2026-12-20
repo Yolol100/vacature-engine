@@ -516,15 +516,14 @@ def top_vacancies(
 
     known_salary.sort(key=key, reverse=True)
     unknown_salary.sort(key=key, reverse=True)
-    ranked = known_salary + unknown_salary
     if runtime_policy.strict_v2:
         unique = {}
-        for row in ranked:
+        for row in known_salary + unknown_salary:
             key_url = normalize_canonical_url(row.get("canonical_url") or row.get("url"))
             if key_url is not None:
                 unique.setdefault(key_url, row)
-        ranked = list(unique.values())
-    return ranked[: runtime_policy.max_output_roles]
+        return list(unique.values())[: runtime_policy.max_output_roles]
+    return (known_salary + unknown_salary)[: runtime_policy.max_output_roles]
 
 
 def choose_language(
