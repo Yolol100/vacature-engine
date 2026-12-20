@@ -45,7 +45,7 @@ class RemoteGeneralPolicyV3Tests(unittest.TestCase):
     self.assertEqual(out['pass'], expected, out)
 
  def test_v3_still_rejects_hybrid_low_wage_and_contract_only_roles(self):
-  cfg=dict(CONFIG, vacancy_policy_revision='andrew-2026-12-20-v3', allowed_work_locations='REMOTE_GENERAL')
+  cfg=dict(CONFIG, vacancy_policy_revision='andrew-2026-12-20-v3', vacancy_allowed_employer_regions='rich_america_canada_europe', allowed_work_locations='REMOTE_GENERAL')
   p=policy_from_config(cfg)
   base=dict(title='WordPress Developer',role_families=['wordpress_ecosystem'],posted_date='2026-12-10',fully_remote=True,geography_compatible=False,listing_language='en',application_language='en',required_languages=['en'],role_open=True,authenticity='verified',canonical_url='https://example.org/job',employer_country_code='US',hiring_market='United States only',employer_region_verified=True,hiring_market_verified=True,low_wage_targeted_offshore=False,geography_evidence_urls=['https://example.org/job'])
   cases=[({'fully_remote':False},'not_remote'),({'low_wage_targeted_offshore':True},'low_wage_country_targeted'),({'clearly_too_low_wage':True},'clearly_too_low_wage'),({'employment_type':'CONTRACTOR'},'non_regular_employment')]
