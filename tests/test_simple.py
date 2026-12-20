@@ -245,6 +245,7 @@ class RemoteFirstPolicyTests(unittest.TestCase):
             allowed_listing_languages=frozenset({"nl", "en"}),
             target_role_families=frozenset({"wordpress_ecosystem"}),
             conditional_salary_exception=True,
+            revised_review_policy=True,
         )
         strong = vacancy(core_fit=40, evidence_fit=18, workstyle_fit=15,
                          mandatory_requirements_verified=True)
@@ -292,13 +293,15 @@ class RemoteFirstPolicyTests(unittest.TestCase):
         }
         policy = policy_from_config(config)
         self.assertTrue(policy.conditional_salary_exception)
-        self.assertFalse(policy.revised_review_policy)
-        altered = policy_from_config({**config, "vacancy_salary_qualification": "near match"})
-        self.assertFalse(altered.conditional_salary_exception)
-        altered_sentinel = policy_from_config({**config, "min_monthly_salary_eur": "3000"})
-        self.assertFalse(altered_sentinel.conditional_salary_exception)
-        altered_revision = policy_from_config({**config, "vacancy_policy_revision": "unknown"})
-        self.assertFalse(altered_revision.conditional_salary_exception)
+        self.assertTrue(policy.revised_review_policy)
+        self.assertTrue(policy.conditional_salary_exception)
+        for altered_config in (
+            {**config, "vacancy_salary_qualification": "near match"},
+            {**config, "min_monthly_salary_eur": "3000"},
+            {**config, "vacancy_policy_revision": "unknown"},
+        ):
+            with self.assertRaisesRegex(ValueError, "Current salary qualification"):
+                policy_from_config(altered_config)
 
     def test_unknown_salary_is_warning_not_rejection(self):
         gate = eligibility(vacancy(salary_monthly_eur=None), today=TODAY, policy=POLICY)
