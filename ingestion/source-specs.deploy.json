@@ -424,19 +424,6 @@
     }
   },
   {
-    "source_id": "remote-ok",
-    "source_type": "job_board",
-    "adapter": "remoteok",
-    "account": "global",
-    "endpoint": "https://remoteok.com/api",
-    "listing_language": "en",
-    "max_jobs": 200,
-    "options": {
-      "attribution_required": true,
-      "canonical_verification_required": true
-    }
-  },
-  {
     "source_id": "himalayas",
     "source_type": "discovery_api",
     "adapter": "himalayas",
@@ -549,66 +536,6 @@
     }
   },
   {
-    "source_id": "remotive",
-    "source_type": "discovery_api",
-    "adapter": "remotive",
-    "account": "global",
-    "max_jobs": 20000,
-    "options": {
-      "attribution_required": true,
-      "feed_delay_hours": 24
-    }
-  },
-  {
-    "source_id": "remote-landers-api",
-    "source_type": "discovery_api",
-    "adapter": "publicfeeds",
-    "account": "global",
-    "listing_language": "en",
-    "max_jobs": 120,
-    "options": {
-      "attribution_required": true,
-      "canonical_verification_required": true
-    }
-  },
-  {
-    "source_id": "remotejobs-org",
-    "source_type": "discovery_api",
-    "adapter": "publicfeeds",
-    "account": "global",
-    "listing_language": "en",
-    "max_jobs": 120,
-    "options": {
-      "attribution_required": true,
-      "canonical_verification_required": true
-    }
-  },
-  {
-    "source_id": "arbeitnow-api",
-    "source_type": "discovery_api",
-    "adapter": "publicfeeds",
-    "account": "global",
-    "listing_language": "en",
-    "max_jobs": 120,
-    "options": {
-      "canonical_verification_required": true
-    }
-  },
-  {
-    "source_id": "working-nomads",
-    "source_type": "job_board",
-    "adapter": "publicfeeds",
-    "account": "global",
-    "listing_language": "en",
-    "max_jobs": 60,
-    "options": {
-      "attribution_required": true,
-      "canonical_verification_required": true,
-      "discovery_only": true,
-      "provider_date_not_original": true
-    }
-  },
-  {
     "source_id": "teamtailor",
     "source_type": "ats",
     "adapter": "teamtailor",
@@ -707,118 +634,6 @@
     "options": {
       "registry_source_id": "company-vercel",
       "original_date_detail_limit": 8
-    }
-  },
-  {
-    "source_id": "remotejobs-org",
-    "source_type": "discovery_api",
-    "adapter": "publicfeeds",
-    "account": "wordpress",
-    "listing_language": "en",
-    "max_jobs": 100,
-    "options": {
-      "attribution_required": true,
-      "canonical_verification_required": true,
-      "query": "wordpress",
-      "discovery_only": true
-    }
-  },
-  {
-    "source_id": "remotejobs-org",
-    "source_type": "discovery_api",
-    "adapter": "publicfeeds",
-    "account": "woocommerce",
-    "listing_language": "en",
-    "max_jobs": 100,
-    "options": {
-      "attribution_required": true,
-      "canonical_verification_required": true,
-      "query": "woocommerce",
-      "discovery_only": true
-    }
-  },
-  {
-    "source_id": "remotejobs-org",
-    "source_type": "discovery_api",
-    "adapter": "publicfeeds",
-    "account": "elementor",
-    "listing_language": "en",
-    "max_jobs": 100,
-    "options": {
-      "attribution_required": true,
-      "canonical_verification_required": true,
-      "query": "elementor",
-      "discovery_only": true
-    }
-  },
-  {
-    "source_id": "remotejobs-org",
-    "source_type": "discovery_api",
-    "adapter": "publicfeeds",
-    "account": "shopify",
-    "listing_language": "en",
-    "max_jobs": 100,
-    "options": {
-      "attribution_required": true,
-      "canonical_verification_required": true,
-      "query": "shopify",
-      "discovery_only": true
-    }
-  },
-  {
-    "source_id": "remotejobs-org",
-    "source_type": "discovery_api",
-    "adapter": "publicfeeds",
-    "account": "web-designer",
-    "listing_language": "en",
-    "max_jobs": 100,
-    "options": {
-      "attribution_required": true,
-      "canonical_verification_required": true,
-      "query": "web designer",
-      "discovery_only": true
-    }
-  },
-  {
-    "source_id": "remotejobs-org",
-    "source_type": "discovery_api",
-    "adapter": "publicfeeds",
-    "account": "web-developer",
-    "listing_language": "en",
-    "max_jobs": 100,
-    "options": {
-      "attribution_required": true,
-      "canonical_verification_required": true,
-      "query": "web developer",
-      "discovery_only": true
-    }
-  },
-  {
-    "source_id": "remotejobs-org",
-    "source_type": "discovery_api",
-    "adapter": "publicfeeds",
-    "account": "frontend-developer",
-    "listing_language": "en",
-    "max_jobs": 100,
-    "options": {
-      "attribution_required": true,
-      "canonical_verification_required": true,
-      "query": "frontend developer",
-      "discovery_only": true
-    }
-  },
-  {
-    "source_id": "remotejobs-org",
-    "source_type": "discovery_api",
-    "adapter": "publicfeeds",
-    "account": "webflow",
-    "listing_language": "en",
-    "max_jobs": 100,
-    "options": {
-      "attribution_required": true,
-      "canonical_verification_required": true,
-      "query": "webflow",
-      "discovery_only": true
     }
   },
   {
