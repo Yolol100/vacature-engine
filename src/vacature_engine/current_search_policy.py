@@ -8,8 +8,20 @@ from urllib.parse import urlsplit
 REVIEW_POLICY_REVISION = "andrew-2026-12-20-v3"
 LEGACY_REVIEW_POLICY_REVISIONS = frozenset({"andrew-2026-12-19-v2"})
 
+def strict_v2_policy(config):
+    """Use the explicitly selected NL / 14 days / EUR 3000 V2 profile."""
+    return (
+        config.get("policy_version") == "andrew-2026-12-19-v2"
+        and config.get("vacancy_policy_revision") in LEGACY_REVIEW_POLICY_REVISIONS
+        and config.get("allowed_work_locations") == "NL"
+        and str(config.get("max_posting_age_days")) == "14"
+        and str(config.get("min_monthly_salary_eur")) == "3000"
+        and str(config.get("vacancy_require_verified_salary_for_final", "")).upper() == "TRUE"
+    )
+
 def revised_policy(config):
-    return config.get("vacancy_policy_revision") in ({REVIEW_POLICY_REVISION} | LEGACY_REVIEW_POLICY_REVISIONS)
+    return (not strict_v2_policy(config)
+            and config.get("vacancy_policy_revision") in ({REVIEW_POLICY_REVISION} | LEGACY_REVIEW_POLICY_REVISIONS))
 
 def remote_general_policy(config):
     return config.get("vacancy_policy_revision") == REVIEW_POLICY_REVISION
@@ -50,6 +62,8 @@ def conditional_salary_exception_policy(config):
     if not isinstance(config, dict) or "vacancy_salary_qualification" not in config:
         return False
     qualification = config.get("vacancy_salary_qualification")
+    if strict_v2_policy(config) and qualification == CONDITIONAL_SALARY_QUALIFICATION:
+        return False  # The explicitly selected strict floor overrides legacy exception metadata.
     if (
         config.get("vacancy_policy_revision") == REVIEW_POLICY_REVISION
         and qualification == SUPPORTED_V3_SALARY_QUALIFICATION
