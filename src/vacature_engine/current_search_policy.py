@@ -40,12 +40,18 @@ CONDITIONAL_SALARY_QUALIFICATION = ("standard_verified_actual_monthly_eur_gte_30
 
 
 def conditional_salary_exception_policy(config):
-    """Recognize the exact current Config salary rule without weakening other gates."""
-    return (isinstance(config, dict)
-            and config.get("vacancy_salary_qualification") == CONDITIONAL_SALARY_QUALIFICATION
-            and config.get("policy_version") == "andrew-2026-12-19-v2"
-            and config.get("vacancy_policy_revision") == "andrew-2026-12-19-v2"
-            and str(config.get("min_monthly_salary_eur")) == "0")
+    """Recognize the current Config rule; reject partial or stale activation."""
+    if not isinstance(config, dict) or "vacancy_salary_qualification" not in config:
+        return False
+    current = (
+        config.get("vacancy_salary_qualification") == CONDITIONAL_SALARY_QUALIFICATION
+        and config.get("policy_version") == "andrew-2026-12-19-v2"
+        and config.get("vacancy_policy_revision") == "andrew-2026-12-19-v2"
+        and str(config.get("min_monthly_salary_eur")) == "0"
+    )
+    if not current:
+        raise ValueError("Current salary qualification does not match supported Config")
+    return True
 
 
 def _https(value):
@@ -163,7 +169,7 @@ def salary_monthly(evidence, today):
 def current_role_errors(job, today, floor, *, revised=False, remote_general=False,
                         conditional_salary_exception=False):
     errors = geography_errors(job, remote_general=remote_general)
-    if revised:
+    if revised and not conditional_salary_exception:
         if job.get("clearly_too_low_wage") is True: errors.append("clearly_too_low_wage")
         if job.get("low_wage_targeted_offshore") is True: errors.append("low_wage_country_targeted")
         return errors
@@ -201,7 +207,7 @@ def assessment_fields(proof, *, visible, employer_url, role_url, structured, tod
         errors.append("visible_nl_hiring_market_evidence_required")
     pay = proof.get("salary_evidence")
     quote = _text(proof.get("salary_quote"))
-    if revised and pay is None:
+    if revised and not conditional_salary_exception and pay is None:
         if errors: return {}, list(dict.fromkeys(errors))
         fields["salary_status"] = "SALARY_UNKNOWN"
         return fields, []
@@ -230,7 +236,7 @@ def assessment_fields(proof, *, visible, employer_url, role_url, structured, tod
     monthly = salary_monthly(pay, today)
     if monthly is None:
         errors.append("verified_actual_monthly_salary_required")
-    elif not revised:
+    elif not revised or conditional_salary_exception:
         minimum = Decimal("2500") if conditional_salary_exception else Decimal(str(floor))
         if monthly < minimum:
             errors.append("verified_actual_salary_lower_bound_below_minimum")
