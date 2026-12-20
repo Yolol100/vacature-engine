@@ -2,6 +2,7 @@ from .ashby import AshbyAdapter
 from .greenhouse import GreenhouseAdapter
 from .himalayas import HimalayasAdapter
 from .jobicy import JobicyAdapter
+from .jazzhr import JazzHRAdapter
 from .jsonld import JsonLdAdapter
 from .lever import LeverAdapter
 from .personio import PersonioAdapter
@@ -21,6 +22,7 @@ ADAPTERS = {
     "greenhouse": GreenhouseAdapter(),
     "himalayas": HimalayasAdapter(),
     "jobicy": JobicyAdapter(),
+    "jazzhr": JazzHRAdapter(),
     "jsonld": JsonLdAdapter(),
     "lever": LeverAdapter(),
     "personio": PersonioAdapter(),
