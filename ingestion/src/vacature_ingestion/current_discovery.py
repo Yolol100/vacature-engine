@@ -5,7 +5,7 @@ Only the trusted controller may attest source access, prior application history
 and verified results. A search hit or structured page is never a final match.
 """
 from __future__ import annotations
-from vacature_engine.current_search_policy import revised_policy
+from vacature_engine.current_search_policy import revised_policy, v4_policy
 
 import argparse
 import copy
@@ -134,7 +134,8 @@ def registered_plan(rows, specs, config, *, _data_only=False):
         raise ValueError("Invalid minimum salary Config") from exc
     if (not 5 <= target <= 50 or max_output < target
             or not math.isfinite(salary)
-            or (not revised_policy(config) and (not 1 <= age <= 14 or exact_salary < 3000))
+            or (v4_policy(config) and (age != 14 or exact_salary != 2500 or target != 5 or max_output != 5))
+            or (not v4_policy(config) and not revised_policy(config) and (not 1 <= age <= 14 or exact_salary < 3000))
             or (revised_policy(config) and (age != 28 or exact_salary != 0))
             or config.get("vacancy_search_mode") not in ({"exhaustive_all_active_sources", "api_ats_feed_first"} if _data_only else {"exhaustive_all_active_sources"})
             or config.get("vacancy_search_stop_when_target_verified") != "FALSE"
