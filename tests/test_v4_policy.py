@@ -48,3 +48,46 @@ class V4Tests(unittest.TestCase):
         self.assertFalse(result["pass"])
         self.assertIn("verified_actual_monthly_salary_required", result["reasons"])
         self.assertEqual(top_vacancies([row], today=date(2026, 12, 23), policy=V4), [])
+
+class V4OfficialReviewTests(unittest.TestCase):
+    def test_final_review_carries_verified_gross_salary_under_v4(self):
+        import json
+        from test_direct_employer_review import direct_fixture, run
+        from test_verified_ranking_flow import TODAY
+        from vacature_ingestion.final_review import assessment_context
+
+        for country, basis, amount, expected in (
+            ("CL", "gross", 2500, 1),
+            ("CA", "gross", 2500, 1),
+            ("CA", "gross", 2499, 0),
+            ("CA", "net", 2500, 0),
+            ("CA", "", 2500, 0),
+            ("BR", "gross", 2500, 0),
+        ):
+            with self.subTest(country=country, basis=basis, amount=amount):
+                title = "WordPress Developer 1"
+                posted = date.fromordinal(TODAY.toordinal() - 1).isoformat()
+                markup = {"@type": "JobPosting", "title": title, "hiringOrganization": {"name": "FixtureCo"},
+                          "datePosted": posted, "jobLocationType": "TELECOMMUTE",
+                          "employmentType": "PERMANENT", "applicantLocationRequirements": {"name": "Netherlands"},
+                          "baseSalary": {"currency": "EUR", "value": {"@type": "QuantitativeValue",
+                                                                       "value": amount, "unitText": "MONTH"}}}
+                quote = f"EUR {amount}{' ' + basis if basis else ''} base pay per month."
+                t, row, page, a = direct_fixture(
+                    markup_override="<script type='application/ld+json'>" + json.dumps(markup) + "</script>",
+                    replace_text=("Guaranteed actual contract base pay CAD 60000 per year.", quote),
+                )
+                self.assertIsNotNone(page)
+                cfg = {**{r["key"]: r["value"] for r in t["Config"]}, **V4}
+                t["Config"] = [{"key": k, "value": v} for k, v in cfg.items()]
+                a["facts"]["applicant_restrictions"] = {
+                    "value": ["Netherlands"], "quote": "Work from the Netherlands.",
+                }
+                proof = a["search_policy_evidence"]
+                proof.update(employer_country_code=country, salary_quote=quote, hiring_market="nl",
+                             applicant_restriction_review="Official text limits work to the Netherlands.")
+                proof["salary_evidence"].update(currency="EUR", period="month",
+                                                lower_bound_amount=amount, eur_per_currency_unit=1)
+                a.update(assessment_context(row, page, cfg, t["CandidateEvidence"]))
+                result = run(t, [row], {row["canonical_url"]: page}, {row["canonical_url"]: a})
+                self.assertEqual(len(result["final_recommendations"]), expected, result["review_candidates"])
