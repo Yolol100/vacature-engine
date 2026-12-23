@@ -5,7 +5,7 @@ Only the trusted controller may attest source access, prior application history
 and verified results. A search hit or structured page is never a final match.
 """
 from __future__ import annotations
-from vacature_engine.current_search_policy import revised_policy, v4_policy, v5_policy
+from vacature_engine.current_search_policy import V5_PROFILE, revised_policy, v4_policy, v5_policy
 
 import argparse
 import copy
@@ -909,6 +909,8 @@ def external_query_plan(report, *, reviewed_role_urls, registered_phase_closed,
     for field in ("registry_snapshot_sha256", "config_snapshot_sha256"):
         if not isinstance(report.get(field), str) or re.fullmatch("[a-f0-9]{64}", report[field]) is None:
             raise ValueError("Pinned current registered report required")
+    if config is None and report["config_snapshot_sha256"] == digest(_search_plan_policy(V5_PROFILE, target=5, data_only=True)):
+        raise ValueError("V5 report requires explicit matching V5 Config")
     if config is not None and report["config_snapshot_sha256"] != digest(_search_plan_policy(config, target=target, data_only=True)):
         raise ValueError("V5 Config does not match the registered report")
     if not isinstance(report.get("run_id"), str) or not report["run_id"]:
@@ -1007,10 +1009,17 @@ def external_query_plan(report, *, reviewed_role_urls, registered_phase_closed,
                    else "target_met_finish_registered_coverage"),
         "round_index": round_index,
         "queries": queries,
-        "provider_preference": ["searxng", "chatgpt_web_browser"],
-        "searxng_execution": "trusted_controller_only",
-        "searxng_local_endpoint": "http://127.0.0.1:18080/search",
-        "searxng_result_status": "discovery_only",
+        **({"policy_revision": V5_PROFILE["vacancy_policy_revision"],
+            "provider_preference": ["chatgpt_web_browser"],
+            "manual_browser_research_sources": ["google_search_ai", "gemini", "chatgpt_browser"],
+            "manual_browser_research_execution": "trusted_controller_only_discovery",
+            "manual_browser_results_verified": False,
+            "searxng_execution": "disabled"}
+           if config is not None else
+           {"provider_preference": ["searxng", "chatgpt_web_browser"],
+            "searxng_execution": "trusted_controller_only",
+            "searxng_local_endpoint": "http://127.0.0.1:18080/search",
+            "searxng_result_status": "discovery_only"}),
         "provider_dates_are_discovery_hints": True,
         "paid_api_allowed": False,
         "automatic_provider_account_setup": False,

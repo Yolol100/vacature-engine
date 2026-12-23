@@ -20,7 +20,12 @@ PORT = 18080
 
 
 def _plan_queries(plan):
+    from vacature_engine.current_search_policy import V5_PROFILE
+    from .current_discovery import _search_plan_policy
+    active_digest = digest(_search_plan_policy(V5_PROFILE, target=5, data_only=True))
     if (not isinstance(plan, dict)
+            or plan.get("policy_revision") == V5_PROFILE["vacancy_policy_revision"]
+            or plan.get("config_snapshot_sha256") == active_digest
             or plan.get("schema") != "current-external-discovery-plan.v1"
             or plan.get("status") != "external_requested_not_run"
             or plan.get("external_required") is not True
