@@ -100,7 +100,7 @@ def execute(mode, revision, run_id, sha, raw, directory=None):
                 'source_strategy':plan['source_strategy'], 'source_count':len(plan['sources']), 'sources_with_routes':sum(bool(x['task_ids']) for x in plan['sources']),
                 'route_tasks':len(plan['tasks']), 'plan_sha256':plan['plan_sha256'],
                 'target_count':plan['current_search_policy']['target'], 'plan_ms':round((time.monotonic()-start)*1000,3),
-                'network_pages':0, 'verified_count':0}
+                'network_pages':0, 'verified_count':0, 'plan':plan}
     directory = Path(directory)
     if directory.parent != ROOT or directory.name != run_id or directory.is_symlink():
         raise ValueError('invalid_output_directory')

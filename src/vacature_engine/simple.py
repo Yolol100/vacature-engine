@@ -9,7 +9,7 @@ from typing import Any
 
 from .current_search_policy import (
     current_scope, current_role_errors, revised_policy, remote_general_policy,
-    conditional_salary_exception_policy, strict_v2_policy,
+    conditional_salary_exception_policy, strict_v2_policy, v4_policy,
 )
 from .observations import normalize_canonical_url
 
@@ -45,6 +45,7 @@ class VacancyPolicy:
     conditional_salary_exception: bool = False
     remote_general: bool = False
     strict_v2: bool = False
+    v4: bool = False
 
 
 def _number(value: Any) -> float | None:
@@ -164,9 +165,11 @@ def policy_from_config(config: Mapping[str, Any]) -> VacancyPolicy:
         conditional_salary_exception=conditional_salary_exception_policy(config),
         remote_general=remote_general_policy(config),
         strict_v2=strict_v2_policy(config),
+        v4=v4_policy(config),
     )
     if policy.high_income_required:
-        if ((not revised_policy(config) and (policy.min_monthly_salary_eur < 3000 or not 1 <= policy.max_posting_age_days <= 14))
+        if ((v4_policy(config) and (policy.min_monthly_salary_eur != 2500 or policy.max_posting_age_days != 14 or policy.max_output_roles != 5))
+                or (not v4_policy(config) and not revised_policy(config) and (policy.min_monthly_salary_eur < 3000 or not 1 <= policy.max_posting_age_days <= 14))
                 or (revised_policy(config) and (policy.min_monthly_salary_eur != 0 or policy.max_posting_age_days != 28))
                 or policy.max_output_roles < 5):
             raise ValueError("Current policy age/salary revision and five roles mismatch")
@@ -381,7 +384,7 @@ def eligibility(
         elif required_languages - runtime_policy.allowed_listing_languages:
             reasons.append("required_language_not_allowed")
 
-    if runtime_policy.revised_review_policy or runtime_policy.strict_v2:
+    if runtime_policy.revised_review_policy or runtime_policy.strict_v2 or runtime_policy.v4:
         from vacature_ingestion.source_batch import is_marketplace
         if is_marketplace(vacancy.get("canonical_url", "")):
             reasons.append("freelance_marketplace")
@@ -399,7 +402,8 @@ def eligibility(
             revised=runtime_policy.revised_review_policy,
             remote_general=runtime_policy.remote_general,
             conditional_salary_exception=runtime_policy.conditional_salary_exception,
-            require_gross_salary=runtime_policy.strict_v2,
+            require_gross_salary=runtime_policy.strict_v2 or runtime_policy.v4,
+            v4=runtime_policy.v4,
         ))
         if re.search(r"\bshopify\b", str(vacancy.get("title", "")), re.I):
             reasons.append("excluded_shopify_role")
@@ -516,7 +520,7 @@ def top_vacancies(
 
     known_salary.sort(key=key, reverse=True)
     unknown_salary.sort(key=key, reverse=True)
-    if runtime_policy.strict_v2:
+    if runtime_policy.strict_v2 or runtime_policy.v4:
         unique = {}
         for row in known_salary + unknown_salary:
             key_url = normalize_canonical_url(row.get("canonical_url") or row.get("url"))
