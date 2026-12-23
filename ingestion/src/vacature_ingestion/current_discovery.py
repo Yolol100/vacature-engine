@@ -5,7 +5,7 @@ Only the trusted controller may attest source access, prior application history
 and verified results. A search hit or structured page is never a final match.
 """
 from __future__ import annotations
-from vacature_engine.current_search_policy import revised_policy, v4_policy
+from vacature_engine.current_search_policy import revised_policy, v4_policy, v5_policy
 
 import argparse
 import copy
@@ -124,6 +124,8 @@ def registered_plan(rows, specs, config, *, _data_only=False):
     """
     if not isinstance(config, dict) or not current_scope(config):
         raise ValueError("Current high-income Config required")
+    if v5_policy(config) and not _data_only:
+        raise ValueError("V5 requires the existing data-first route")
     target = _config_integer(config, "vacancy_external_browser_fallback_min_verified")
     age = _config_integer(config, "max_posting_age_days")
     max_output = _config_integer(config, "max_output_roles")
@@ -134,13 +136,22 @@ def registered_plan(rows, specs, config, *, _data_only=False):
         raise ValueError("Invalid minimum salary Config") from exc
     if (not 5 <= target <= 50 or max_output < target
             or not math.isfinite(salary)
+            or (v5_policy(config) and (age != 30 or exact_salary != 2500 or target != 5 or max_output != 5))
             or (v4_policy(config) and (age != 14 or exact_salary != 2500 or target != 5 or max_output != 5))
-            or (not v4_policy(config) and not revised_policy(config) and (not 1 <= age <= 14 or exact_salary < 3000))
+            or (not v5_policy(config) and not v4_policy(config) and not revised_policy(config) and (not 1 <= age <= 14 or exact_salary < 3000))
             or (revised_policy(config) and (age != 28 or exact_salary != 0))
             or config.get("vacancy_search_mode") not in ({"exhaustive_all_active_sources", "api_ats_feed_first"} if _data_only else {"exhaustive_all_active_sources"})
             or config.get("vacancy_search_stop_when_target_verified") != "FALSE"
             or config.get("target_role_families") != "wordpress_ecosystem"):
         raise ValueError("Current hard policy cannot be weakened")
+    policy = _search_plan_policy(config, target=target, data_only=_data_only)
+    plan = routes_for(rows, specs, policy)
+    plan["current_search_policy"] = {"target": target, "max_age": age, "salary_floor_eur": salary}
+    plan["plan_sha256"] = digest({k: v for k, v in plan.items() if k != "plan_sha256"})
+    return plan
+
+
+def _search_plan_policy(config, *, target, data_only):
     keys = ("policy_version", "vacancy_policy_revision", "vacancy_salary_qualification",
             "max_posting_age_days", "min_monthly_salary_eur",
             "target_role_families", "allowed_listing_languages", "vacancy_search_mode",
@@ -151,12 +162,9 @@ def registered_plan(rows, specs, config, *, _data_only=False):
     policy = {k: config[k] for k in keys if k in config}
     policy.update(provider_chain=True, target_count=target, requested_language="en",
                   excluded_providers=["exa", "chatgpt_web_browser", "google", "searxng"])
-    if _data_only:
+    if data_only:
         policy["data_only"] = True
-    plan = routes_for(rows, specs, policy)
-    plan["current_search_policy"] = {"target": target, "max_age": age, "salary_floor_eur": salary}
-    plan["plan_sha256"] = digest({k: v for k, v in plan.items() if k != "plan_sha256"})
-    return plan
+    return policy
 
 # The compact, versioned data-source inventory replaces Bronnen as the primary
 # runtime input. The existing deploy manifest remains the adapter definition;
@@ -738,6 +746,17 @@ def registered_scan(plan, directory, *, target=5, batches=20, batch_size=8,
                           source_authority=plan["source_authority"],
                           legacy_register_used_for_primary=False,
                           discovered_bindings=copy.deepcopy(plan["discovered_bindings"]))
+        age = plan["current_search_policy"]["max_age"]
+        if age == 30:
+            limited = sorted({sid for task in plan["tasks"]
+                              if task.get("kind") == "fourdayweek"
+                              and task.get("params", {}).get("posted_after", age) < age
+                              for sid in task["source_ids"]})
+            if limited:
+                result["provider_publication_window_limits"] = {
+                    sid: {"requested_days": age, "provider_days": 14}
+                    for sid in limited}
+                result["coverage_claim"] = "partial"
         result["current_registered_phase"] = {
             "status": "registered_discovery_only",
             "external_after_verified_review": True,
@@ -857,9 +876,19 @@ def registered_scan_with_review(plan, directory, *, review_candidate,
                     "skipped": skipped, "verified_count": 0}
 
 
+def _publication_window(max_age, config):
+    if config is not None:
+        if not isinstance(config, dict) or not v5_policy(config):
+            raise ValueError("Explicit selected V5 Config required")
+        if type(max_age) is not int or max_age != 30:
+            raise ValueError("V5 publication window must be exactly 30 days")
+    else:
+        _bounded_count(max_age, 1, 14, "publication window")
+
+
 def external_query_plan(report, *, reviewed_role_urls, registered_phase_closed,
                         documented_gaps, today, target=5, max_age=14, round_index=0,
-                        legacy_research_sources=None):
+                        legacy_research_sources=None, config=None):
     """Create only a provider request after registered review, not search proof.
 
     reviewed_role_urls are the owning specialist's already verified exact roles,
@@ -869,7 +898,9 @@ def external_query_plan(report, *, reviewed_role_urls, registered_phase_closed,
     change the underlying coverage claim.
     """
     _bounded_count(target, 5, 50, "verified target")
-    _bounded_count(max_age, 1, 14, "publication window")
+    _publication_window(max_age, config)
+    if config is not None and target != 5:
+        raise ValueError("Selected V5 requires five roles")
     _bounded_count(round_index, 0, MAX_QUERY_ROUNDS - 1, "query round")
     if not isinstance(today, date) or type(registered_phase_closed) is not bool:
         raise ValueError("Current date and phase decision required")
@@ -878,6 +909,8 @@ def external_query_plan(report, *, reviewed_role_urls, registered_phase_closed,
     for field in ("registry_snapshot_sha256", "config_snapshot_sha256"):
         if not isinstance(report.get(field), str) or re.fullmatch("[a-f0-9]{64}", report[field]) is None:
             raise ValueError("Pinned current registered report required")
+    if config is not None and report["config_snapshot_sha256"] != digest(_search_plan_policy(config, target=target, data_only=True)):
+        raise ValueError("V5 Config does not match the registered report")
     if not isinstance(report.get("run_id"), str) or not report["run_id"]:
         raise ValueError("Registered run identity required")
     active = report.get("active_source_ids")
@@ -900,6 +933,8 @@ def external_query_plan(report, *, reviewed_role_urls, registered_phase_closed,
     if set(sources) != set(active):
         raise ValueError("Registered evidence must account for every active source")
     def complete(row):
+        if config is not None and row["source_id"] in report.get("provider_publication_window_limits", {}):
+            return False
         urls = row.get("listing_urls_checked")
         return (row["status"] == "checked_content"
                 and row.get("pagination_complete") is True
@@ -1053,7 +1088,7 @@ def prepare_external_hits(hits, *, registered_role_urls, prior_role_urls,
 
 
 def hydrate_external(queue, *, approved_urls, today, max_age=14,
-                     max_reads=MAX_PAGE_READS, reader=None):
+                     max_reads=MAX_PAGE_READS, reader=None, config=None):
     """GET exact newly discovered public role pages after explicit access review.
 
     approved_urls are exact controller-authorized URLs with automation/terms
@@ -1061,7 +1096,7 @@ def hydrate_external(queue, *, approved_urls, today, max_age=14,
     host denials and no redirects. Never read links/forms or replay refusals.
     Only return public supplemental signals, never final verification.
     """
-    _bounded_count(max_age, 1, 14, "publication window")
+    _publication_window(max_age, config)
     _bounded_count(max_reads, 1, MAX_PAGE_READS, "external detail budget")
     if not isinstance(today, date) or not isinstance(queue, list) or len(queue) > MAX_HITS:
         raise ValueError("Invalid current detail queue")

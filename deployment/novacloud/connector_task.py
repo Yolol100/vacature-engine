@@ -14,6 +14,7 @@ ROOT = Path('/var/lib/novacloud-vacancy')
 MAX_INPUT = 256 * 1024
 REVISIONS = {'release-d1642dd8': 'd1642dd835b24e96c69a782b2a33b97aad0726f1', 'release-e3f0a9c0': 'e3f0a9c0a370a7439d540e6b613f55930dd296c1', 'release-b4040243': 'b40402439172d0a8ec18f55fdad29a3416626dcb', 'release-285ef695': '285ef69519bb34632202caaeb71f2bf7a36b2fa8', 'release-11fe7a3e': '11fe7a3e1e610f70b337265709c8ecb7c98db51a', 'release-a9c16e32': 'a9c16e32235de265b48a110999623735ab85650f', 'release-6d2f2503': '6d2f2503f7ce7ddc9d01577c6bfcccdc144a84b2', 'release-0ac60b88': '0ac60b886d6da713e0ee1d9d0f5879a24e52f339', 'release-67b34509': '67b34509f6f8516366a549405dd796cc0ceacf30', 'release-beb25731': 'beb257315d911739ffc63426d69d76f373a96265'}
 ACTIVE_REVISION = 'release-beb25731'
+ACTIVE_POLICY_REVISION = 'andrew-2026-12-24-v5'  # Candidate; release pin still requires approved rollout.
 CONFIG_KEYS = {'policy_version', 'max_posting_age_days', 'min_monthly_salary_eur',
     'target_role_families', 'allowed_listing_languages', 'vacancy_search_mode',
     'vacancy_search_stop_when_target_verified', 'vacancy_allowed_employer_regions',
@@ -50,6 +51,9 @@ def validate_snapshot(raw, sha, run_id, *, check_fresh=True):
     if (not isinstance(config, dict) or not required <= set(config) <= allowed
             or any(not isinstance(v, str) or not 0 < len(v) <= 500 for v in config.values())):
         raise ValueError('invalid_policy_fields')
+    if ACTIVE_POLICY_REVISION in (config.get('policy_version'), config.get('vacancy_policy_revision')):
+        if set(config) != allowed or config['policy_version'] != ACTIVE_POLICY_REVISION or config['vacancy_policy_revision'] != ACTIVE_POLICY_REVISION:
+            raise ValueError('invalid_active_policy_fields')
     bindings = data['bindings']
     if not isinstance(bindings, list) or len(bindings) > 50:
         raise ValueError('invalid_binding_count')
@@ -85,6 +89,8 @@ def execute(mode, revision, run_id, sha, raw, directory=None):
     if mode == 'scan' and (revision != ACTIVE_REVISION or not connector_engine_ready()):
         raise ValueError('inactive_scan_revision')
     data = validate_snapshot(raw, sha, run_id, check_fresh=True)
+    if mode == 'scan' and (data['config'].get('policy_version') != ACTIVE_POLICY_REVISION or data['config'].get('vacancy_policy_revision') != ACTIVE_POLICY_REVISION):
+        raise ValueError('inactive_search_policy')
     tree = BASE/revision
     if (tree/'ENGINE_COMMIT').read_text().strip() != REVISIONS[revision]:
         raise ValueError('unverified_engine_pin')

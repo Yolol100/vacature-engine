@@ -304,5 +304,50 @@ class CurrentDiscoveryTests(unittest.TestCase):
         self.assertFalse(result["queue"][0]["verified"])
 
 
+class V5ExternalWindowTests(unittest.TestCase):
+    def test_30_day_query_requires_matching_active_config(self):
+        from datetime import timedelta
+        from vacature_engine.current_search_policy import V5_PROFILE
+        from vacature_ingestion.current_discovery import _search_plan_policy
+        from vacature_ingestion.source_batch import digest
+        r=report()
+        r["config_snapshot_sha256"]=digest(_search_plan_policy(V5_PROFILE,target=5,data_only=True))
+        out=plan(r,max_age=30,config=V5_PROFILE)
+        self.assertEqual(out["queries"][0]["startPublishedDate"],(TODAY-timedelta(days=30)).isoformat()+"T00:00:00Z")
+        for age,cfg in ((30,None),(31,V5_PROFILE),(30,{**V5_PROFILE,"allowed_work_locations":"REMOTE_GENERAL"})):
+            with self.assertRaises(ValueError):
+                plan(r,max_age=age,config=cfg)
+        with self.assertRaises(ValueError):
+            plan(report(),max_age=30,config=V5_PROFILE)
+
+    def test_hydration_uses_selected_window(self):
+        from datetime import timedelta
+        from vacature_engine.current_search_policy import V5_PROFILE
+        for day in (30,31):
+            result=hydrate_external(prepare([hit()])["queue"],approved_urls=[URL],today=TODAY,
+                max_age=30,config=V5_PROFILE,reader=Reader(page((TODAY-timedelta(days=day)).isoformat())))
+            serialized=json.dumps(result)
+            if day==31:
+                self.assertIn("original_publication_outside_window_hint",serialized)
+            else:
+                self.assertNotIn("original_publication_outside_window_hint",serialized)
+            self.assertEqual(result["verified_count"],0)
+
+    def test_provider_date_cap_is_not_full_month_coverage(self):
+        from unittest.mock import patch
+        from vacature_engine.current_search_policy import V5_PROFILE
+        from vacature_ingestion.current_discovery import data_first_plan
+        manifest=Path("ingestion/source-specs.deploy.json")
+        full_plan=data_first_plan(V5_PROFILE,json.loads(manifest.read_text()),today=TODAY)
+        report_stub={"coverage_claim":"complete","active_source_ids":["four-day-week"],"candidate_discovery":[]}
+        with tempfile.TemporaryDirectory() as tmp, patch(
+                "vacature_ingestion.current_discovery.run_batch",return_value={"tasks":{}}), patch(
+                "vacature_ingestion.current_discovery.build_report",return_value=report_stub):
+            result=registered_scan(full_plan,Path(tmp),reader=Reader())
+        self.assertEqual(result["coverage_claim"],"partial")
+        self.assertEqual(result["provider_publication_window_limits"]["four-day-week"],
+                         {"requested_days":30,"provider_days":14})
+
+
 if __name__ == "__main__":
     unittest.main()

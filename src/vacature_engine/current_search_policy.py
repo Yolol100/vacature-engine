@@ -8,10 +8,44 @@ from urllib.parse import urlsplit
 REVIEW_POLICY_REVISION = "andrew-2026-12-20-v3"
 V4_POLICY_REVISION = "andrew-2026-12-23-v4"
 V4_SALARY_QUALIFICATION = "verified_guaranteed_actual_contract_gross_monthly_eur_gte_2500_no_OTE_bonus_FTE_or_estimates"
+V5_POLICY_REVISION = "andrew-2026-12-24-v5"
+V5_SALARY_QUALIFICATION = V4_SALARY_QUALIFICATION
+V5_PROFILE = {
+    "policy_version": V5_POLICY_REVISION,
+    "vacancy_policy_revision": V5_POLICY_REVISION,
+    "vacancy_salary_qualification": V5_SALARY_QUALIFICATION,
+    "max_posting_age_days": "30",
+    "min_monthly_salary_eur": "2500",
+    "max_output_roles": "5",
+    "allowed_listing_languages": "nl,en",
+    "target_role_families": "wordpress_ecosystem",
+    "vacancy_allowed_employer_regions": "world_bank_high_income",
+    "vacancy_income_classification_id": "world_bank_fy2027",
+    "allowed_work_locations": "NL",
+    "vacancy_require_verified_salary_for_final": "TRUE",
+    "vacancy_browser_fallback_if_under_target": "TRUE",
+    "vacancy_external_browser_fallback_min_verified": "5",
+    "vacancy_search_mode": "api_ats_feed_first",
+    "vacancy_search_stop_when_target_verified": "FALSE",
+}
 LEGACY_REVIEW_POLICY_REVISIONS = frozenset({"andrew-2026-12-19-v2"})
 
 def v4_policy(config):
     return config.get("policy_version") == V4_POLICY_REVISION and config.get("vacancy_policy_revision") == V4_POLICY_REVISION
+
+
+def v5_policy(config):
+    """Recognize only the explicitly selected NL / 30-day / EUR 2500 revision.
+
+    A partial declaration cannot fall back to historical policy semantics.
+    """
+    mentioned = V5_POLICY_REVISION in (
+        config.get("policy_version"), config.get("vacancy_policy_revision"))
+    if not mentioned:
+        return False
+    if any(config.get(k) != v for k, v in V5_PROFILE.items()):
+        raise ValueError("Current V5 policy fields do not match the selected profile")
+    return True
 
 
 def strict_v2_policy(config):
@@ -74,6 +108,8 @@ SUPPORTED_V3_SALARY_QUALIFICATION = (
 
 def conditional_salary_exception_policy(config):
     """Recognize the v2 exception without rejecting the supported v3 rule."""
+    if isinstance(config, dict) and v5_policy(config):
+        return False
     if not isinstance(config, dict) or "vacancy_salary_qualification" not in config:
         return False
     qualification = config.get("vacancy_salary_qualification")
@@ -130,6 +166,7 @@ def _number(value):
 
 
 def current_scope(config):
+    v5_policy(config)  # Reject incomplete or inconsistent new-policy declarations.
     scope = config.get("vacancy_allowed_employer_regions")
     classification = config.get("vacancy_income_classification_id")
     version = str(config.get("policy_version", ""))

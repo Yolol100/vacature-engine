@@ -6,6 +6,7 @@ from collections import Counter
 from datetime import date
 from urllib.parse import urlsplit
 from vacature_engine.observations import is_role_specific_vacancy_url
+from vacature_engine.current_search_policy import v5_policy
 from .source_batch import safe_url, StopScan, job_key
 from .board_ats_discovery import _authorized_board_role
 
@@ -85,11 +86,17 @@ def explicit_role_region_exclusion(observation):
         return None
     return m.group(0).strip()
 
-def requirements(observation,today,maximum_age,floor_eur):
+def requirements(observation,today,maximum_age,floor_eur,*,config=None):
     """Exact matching JSON-LD + visible corroboration can exclude;
     anything else is a missing proof or a specialist task, never a pass.
     """
-    if not isinstance(today,date) or type(maximum_age) is not int or not 1<=maximum_age<=14 or type(floor_eur) not in (int,float) or not math.isfinite(floor_eur) or floor_eur<3000:
+    if (not isinstance(today,date) or type(maximum_age) is not int
+            or type(floor_eur) not in (int,float) or not math.isfinite(floor_eur)):
+        raise ValueError("hard_policy")
+    if config is not None:
+        if not isinstance(config,dict) or not v5_policy(config) or maximum_age!=30 or floor_eur!=2500:
+            raise ValueError("hard_policy")
+    elif not 1<=maximum_age<=14 or floor_eur<3000:
         raise ValueError("hard_policy")
     if observation.get("status")!="official_content_retrieved":
         return {"state":"needs_official_content","missing":["official_content"],"verified":False}
@@ -142,7 +149,7 @@ def requirements(observation,today,maximum_age,floor_eur):
     return {"state":"evidence_incomplete","missing":missing,"hints":hints,"verified":False}
 
 def build_queue(rows,triage,plan,checkpoint,*,approved_detail_ids,approved_board_ids,
-                observations,prior_decisions,prior_attempts,denied_hosts,today,maximum_age,floor_eur):
+                observations,prior_decisions,prior_attempts,denied_hosts,today,maximum_age,floor_eur,config=None):
     index={r["identity"]:r for r in rows}
     if len(index)!=len(rows):raise ValueError("duplicate_discovery_id")
     if len({r["identity"] for r in triage})!=len(triage) or set(index)!={r["identity"] for r in triage}:
@@ -162,7 +169,7 @@ def build_queue(rows,triage,plan,checkpoint,*,approved_detail_ids,approved_board
             entry.update(state="excluded_official_location",proof=prior_decisions[url])
         elif url in observations:
             obs=observations[url]
-            entry.update(requirements(obs,today,maximum_age,floor_eur))
+            entry.update(requirements(obs,today,maximum_age,floor_eur,config=config))
             entry["evidence_sha256"]=obs.get("page_sha256")
         elif url in prior_attempts:
             entry.update(state="prior_evidence_review_needed",missing=["prior_official_evidence_reconciliation"])

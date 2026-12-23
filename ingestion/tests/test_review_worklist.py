@@ -86,4 +86,18 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(out[0]["kind"],"proof_or_access_gap")
         self.assertEqual(out[1]["execution_status"],"not_run")
         self.assertEqual(out[1]["query"],"Fixture WordPress Developer official careers")
+
+class V5WorklistTests(unittest.TestCase):
+    def test_v5_age_and_floor_require_exact_config(self):
+        from datetime import timedelta
+        from vacature_engine.current_search_policy import V5_PROFILE
+        for days in (30,31):
+            posted=(TODAY-timedelta(days=days)).isoformat()
+            out=requirements(observation("Date posted: "+posted,date_posted=posted),TODAY,30,2500,config=V5_PROFILE)
+            self.assertEqual(out["state"],"excluded_original_date" if days==31 else "evidence_incomplete")
+            self.assertFalse(out["verified"])
+        with self.assertRaises(ValueError):
+            requirements({},TODAY,30,2500)
+
+
 if __name__=="__main__":unittest.main()

@@ -32,8 +32,9 @@ def parameters(request):
     config = data["config"]
     sys.path.insert(0, str(BASE / ACTIVE_REVISION / "src"))
     try:
-        from vacature_engine.current_search_policy import current_scope, revised_policy
+        from vacature_engine.current_search_policy import current_scope, revised_policy, v5_policy
         revised = revised_policy(config)
+        v5 = v5_policy(config)
         if not current_scope(config):
             raise ValueError("current_policy_required")
     finally:
@@ -42,7 +43,8 @@ def parameters(request):
     floor = float(config["min_monthly_salary_eur"])
     if (config["target_role_families"] != "wordpress_ecosystem" or config["vacancy_search_mode"] != "api_ats_feed_first"
             or not math.isfinite(floor) or (revised and (days != 28 or floor != 0))
-            or (not revised and (not 1 <= days <= 14 or floor <= 0))):
+            or (v5 and (days != 30 or floor != 2500))
+            or (not v5 and not revised and (not 1 <= days <= 14 or floor <= 0))):
         raise ValueError("current_policy_required")
     return {"q":term, "countries":"NL", "regions":"eu,global", "work_mode":"remote", "posted_within_days":days,
             "sort":"posted_at", "order":"desc", "limit":limit, "offset":offset}

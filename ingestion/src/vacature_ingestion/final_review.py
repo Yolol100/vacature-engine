@@ -664,7 +664,7 @@ def validate_assessment(
             revised=revised_policy(config),
             remote_general=remote_general_policy(config),
             conditional_salary_exception=policy.conditional_salary_exception,
-            require_gross_salary=policy.strict_v2 or policy.v4,
+            require_gross_salary=policy.strict_v2 or policy.v4 or policy.v5,
             v4=policy.v4,
         )
         if errors:
