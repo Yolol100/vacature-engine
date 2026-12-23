@@ -45,7 +45,7 @@ HIGH_INCOME_COUNTRY_CODES = frozenset(
     "KR KW KY LI LT LU LV MC MF MO MP MT NC NL NO NR NZ OM PA PF PL PR PT "
     "PW QA RO RU SA SC SE SG SI SK SM SX TC TT TW US UY VG VI".split()
 )
-V4_HIGH_INCOME_CODES = frozenset(RICH_AMERICA_CANADA_EUROPE_CODES | (HIGH_INCOME_COUNTRY_CODES & frozenset("AG AW BB BM BS CL CR CW GY KN KY PA PR SX TC TT UY VG VI".split())))
+V4_HIGH_INCOME_CODES = frozenset(RICH_AMERICA_CANADA_EUROPE_CODES | (HIGH_INCOME_COUNTRY_CODES & frozenset("AG AW BB BG BM BS CL CR CW FO GG GI GY IM JE KN KY PA PR RU SX TC TT UY VG VI".split())))
 
 HIRING_MARKETS = frozenset({
     "nl", "europe_including_nl", "high_income_including_nl", "worldwide_including_nl",
