@@ -56,23 +56,34 @@ class V4OfficialReviewTests(unittest.TestCase):
         from test_verified_ranking_flow import TODAY
         from vacature_ingestion.final_review import assessment_context
 
-        for country, basis, amount, expected in (
-            ("CL", "gross", 2500, 1),
-            ("CA", "gross", 2500, 1),
-            ("CA", "gross", 2499, 0),
-            ("CA", "net", 2500, 0),
-            ("CA", "", 2500, 0),
-            ("BR", "gross", 2500, 0),
+        for country, basis, amount, currency, rate, expected in (
+            ("CL", "gross", 2500, "EUR", 1, 1),
+            ("CA", "gross", 2500, "EUR", 1, 1),
+            ("CA", "gross", 2499.99, "EUR", 1, 0),
+            ("CA", "gross", 2500.01, "EUR", 1, 1),
+            ("CA", "net", 2500, "EUR", 1, 0),
+            ("CA", "", 2500, "EUR", 1, 0),
+            ("CA", "gross", "", "EUR", 1, 0),
+            ("CA", "gross", 0, "EUR", 1, 0),
+            ("CA", "gross", -2500, "EUR", 1, 0),
+            # CAD 5000 × 0.499999 = EUR 2499.995: display rounding
+            # must never let an amount below the actual floor qualify.
+            ("CA", "gross", 5000, "CAD", 0.499999, 0),
+            ("CA", "gross", 5000, "CAD", 0.5, 1),
+            ("CA", "gross", 5000, "CAD", 0.500001, 1),
+            ("CA", "gross", 5000, "CAD", "", 0),
+            ("CA", "gross", 5000, "CAD", -0.5, 0),
+            ("BR", "gross", 2500, "EUR", 1, 0),
         ):
-            with self.subTest(country=country, basis=basis, amount=amount):
+            with self.subTest(country=country, basis=basis, amount=amount, currency=currency, rate=rate):
                 title = "WordPress Developer 1"
                 posted = date.fromordinal(TODAY.toordinal() - 1).isoformat()
                 markup = {"@type": "JobPosting", "title": title, "hiringOrganization": {"name": "FixtureCo"},
                           "datePosted": posted, "jobLocationType": "TELECOMMUTE",
                           "employmentType": "PERMANENT", "applicantLocationRequirements": {"name": "Netherlands"},
-                          "baseSalary": {"currency": "EUR", "value": {"@type": "QuantitativeValue",
+                          "baseSalary": {"currency": currency, "value": {"@type": "QuantitativeValue",
                                                                        "value": amount, "unitText": "MONTH"}}}
-                quote = f"EUR {amount}{' ' + basis if basis else ''} base pay per month."
+                quote = f"{currency} {amount}{' ' + basis if basis else ''} base pay per month."
                 t, row, page, a = direct_fixture(
                     markup_override="<script type='application/ld+json'>" + json.dumps(markup) + "</script>",
                     replace_text=("Guaranteed actual contract base pay CAD 60000 per year.", quote),
@@ -86,8 +97,8 @@ class V4OfficialReviewTests(unittest.TestCase):
                 proof = a["search_policy_evidence"]
                 proof.update(employer_country_code=country, salary_quote=quote, hiring_market="nl",
                              applicant_restriction_review="Official text limits work to the Netherlands.")
-                proof["salary_evidence"].update(currency="EUR", period="month",
-                                                lower_bound_amount=amount, eur_per_currency_unit=1)
+                proof["salary_evidence"].update(currency=currency, period="month",
+                                                lower_bound_amount=amount, eur_per_currency_unit=rate)
                 a.update(assessment_context(row, page, cfg, t["CandidateEvidence"]))
                 result = run(t, [row], {row["canonical_url"]: page}, {row["canonical_url"]: a})
                 self.assertEqual(len(result["final_recommendations"]), expected, result["review_candidates"])
