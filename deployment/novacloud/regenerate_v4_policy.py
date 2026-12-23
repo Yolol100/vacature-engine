@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -51,7 +52,7 @@ def atomic_write(path: Path, data: bytes) -> None:
         except FileNotFoundError: pass
         raise
 
-def update_run_flow(path: Path) -> dict:
+def update_run_flow(path: Path, *, policy=POLICY) -> dict:
     source = path.read_text(encoding="utf-8")
     tree = ast.parse(source, filename=str(path))
     matches = []
@@ -68,7 +69,7 @@ def update_run_flow(path: Path) -> dict:
     if len(matches) != 1:
         raise RuntimeError("run_flow_policy_config_not_unique")
     node, current = matches[0]
-    current.update(POLICY)
+    current.update(policy)
     replacement = repr(current)
     lines = source.splitlines(keepends=True)
     start = sum(len(x) for x in lines[:node.lineno-1]) + node.col_offset
@@ -78,11 +79,41 @@ def update_run_flow(path: Path) -> dict:
     atomic_write(path, updated.encode("utf-8"))
     return current
 
-def main() -> int:
+def validate_selected_snapshot(raw: bytes, policy: dict) -> dict:
+    """The selected active revision must come from a fresh exact controller input."""
+    def unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate_snapshot_key")
+            result[key] = value
+        return result
+    snapshot = json.loads(raw, object_pairs_hook=unique_pairs)
+    if (not isinstance(snapshot, dict)
+            or set(snapshot) != {"schema", "run_id", "issued_at", "bindings", "config"}
+            or snapshot.get("schema") != "connector-data-first-v1"
+            or snapshot.get("config") != policy
+            or not isinstance(snapshot.get("bindings"), list)
+            or not isinstance(snapshot.get("run_id"), str)
+            or not re.fullmatch("[0-9a-f]{32}", snapshot["run_id"])):
+        raise RuntimeError("exact_controller_policy_snapshot_required")
+    try:
+        stamp = datetime.fromisoformat(snapshot["issued_at"])
+        if stamp.tzinfo is None or not -60 <= (datetime.now(timezone.utc)-stamp).total_seconds() <= 600:
+            raise ValueError("stale")
+    except (ValueError, TypeError) as exc:
+        raise RuntimeError("fresh_controller_snapshot_required") from exc
+    return snapshot
+
+
+def main(*, policy=POLICY, expected_plan=None, ready_state="v4_ready", plan_name="plan-local-v4.json",
+         exact_egress_hosts=False, require_exact_snapshot=False) -> int:
+    if expected_plan is None:
+        expected_plan = {"target": 5, "max_age": 14, "salary_floor_eur": 2500.0}
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-flow", type=Path, default=Path("/opt/novacloud-vacancy/run-flow.py"))
     ap.add_argument("--connector-input", type=Path, required=True)
-    ap.add_argument("--plan-output", type=Path, default=Path("/opt/novacloud-vacancy/plan-local-v4.json"))
+    ap.add_argument("--plan-output", type=Path, default=Path("/opt/novacloud-vacancy") / plan_name)
     ap.add_argument("--egress-policy", type=Path, default=Path("/opt/novacloud-vacancy/egress-policy.json"))
     ap.add_argument("--revision", required=True, help="Registered connector_task revision installed by the release")
     ap.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parents[2])
@@ -94,22 +125,27 @@ def main() -> int:
     egress_backup = args.egress_policy.read_bytes()
     plan_existed = args.plan_output.exists()
     plan_backup = args.plan_output.read_bytes() if plan_existed else None
+    raw = args.connector_input.read_bytes()
+    snapshot = validate_selected_snapshot(raw, policy) if require_exact_snapshot else json.loads(raw)
+    if snapshot.get("schema") != "connector-data-first-v1" or not isinstance(snapshot.get("bindings"), list):
+        raise RuntimeError("fresh_controller_snapshot_required")
     try:
-        config = update_run_flow(args.run_flow)
-        snapshot = json.loads(args.connector_input.read_text(encoding="utf-8"))
-        if snapshot.get("schema") != "connector-data-first-v1" or not isinstance(snapshot.get("bindings"), list):
-            raise RuntimeError("fresh_controller_snapshot_required")
-        snapshot["run_id"] = uuid.uuid4().hex
-        snapshot["issued_at"] = datetime.now(timezone.utc).isoformat()
-        snapshot["config"] = {k: str(v) for k, v in config.items()
-                              if k in {"policy_version", "vacancy_policy_revision", "vacancy_salary_qualification",
-                                "max_posting_age_days", "min_monthly_salary_eur", "max_output_roles",
-                                "allowed_listing_languages", "target_role_families", "vacancy_allowed_employer_regions",
-                                "vacancy_income_classification_id", "allowed_work_locations",
-                                "vacancy_require_verified_salary_for_final", "vacancy_browser_fallback_if_under_target",
-                                "vacancy_external_browser_fallback_min_verified", "vacancy_search_mode",
-                                "vacancy_search_stop_when_target_verified"}}
-        raw = (json.dumps(snapshot, sort_keys=True, separators=(",", ":")) + "\n").encode()
+        config = update_run_flow(args.run_flow, policy=policy)
+        if require_exact_snapshot:
+            if any(config.get(k) != v for k, v in policy.items()):
+                raise RuntimeError("controller_run_flow_policy_mismatch")
+        else:
+            snapshot["run_id"] = uuid.uuid4().hex
+            snapshot["issued_at"] = datetime.now(timezone.utc).isoformat()
+            snapshot["config"] = {k: str(v) for k, v in config.items()
+                                  if k in {"policy_version", "vacancy_policy_revision", "vacancy_salary_qualification",
+                                    "max_posting_age_days", "min_monthly_salary_eur", "max_output_roles",
+                                    "allowed_listing_languages", "target_role_families", "vacancy_allowed_employer_regions",
+                                    "vacancy_income_classification_id", "allowed_work_locations",
+                                    "vacancy_require_verified_salary_for_final", "vacancy_browser_fallback_if_under_target",
+                                    "vacancy_external_browser_fallback_min_verified", "vacancy_search_mode",
+                                    "vacancy_search_stop_when_target_verified"}}
+            raw = (json.dumps(snapshot, sort_keys=True, separators=(",", ":")) + "\n").encode()
         input_sha = hashlib.sha256(raw).hexdigest()
 
         sys.path[:0] = [str(args.repo_root / "deployment" / "novacloud"),
@@ -119,8 +155,8 @@ def main() -> int:
         if result.get("state") != "plan_only" or not isinstance(result.get("plan"), dict):
             raise RuntimeError("engine_did_not_return_complete_plan")
         plan = result["plan"]
-        if plan.get("current_search_policy") != {"target": 5, "max_age": 14, "salary_floor_eur": 2500.0}:
-            raise RuntimeError("v4_plan_policy_mismatch")
+        if plan.get("current_search_policy") != expected_plan:
+            raise RuntimeError("plan_policy_mismatch")
 
         egress = json.loads(egress_backup)
         if egress.get("schema") != "novacloud-vacancy-egress-v1":
@@ -129,8 +165,11 @@ def main() -> int:
             raise RuntimeError("egress_engine_commit_does_not_match_installed_revision")
         required_hosts = {__import__("urllib.parse", fromlist=["urlsplit"]).urlsplit(t["base_url"]).hostname
                           for t in plan["tasks"]}
-        if not required_hosts <= set(egress.get("hosts", {})):
+        approved_hosts = set(egress.get("hosts", {}))
+        if not required_hosts <= approved_hosts:
             raise RuntimeError("new_plan_contains_unapproved_egress_hosts")
+        if exact_egress_hosts and required_hosts != approved_hosts:
+            raise RuntimeError("approved_host_set_changed")
         egress["plan_sha256"] = plan["plan_sha256"]
         egress["engine_commit"] = result["engine_commit"]
         egress["created_at"] = datetime.now(timezone.utc).isoformat()
@@ -150,7 +189,7 @@ def main() -> int:
         for suite in ("tests", "ingestion/tests"):
             subprocess.run([sys.executable, str(args.repo_root / "scripts" / "run_offline_tests.py"),
                             "-s", str(args.repo_root / suite)], cwd=args.repo_root, check=True)
-        print(json.dumps({"state":"v4_ready", "engine_commit":result["engine_commit"],
+        print(json.dumps({"state":ready_state, "engine_commit":result["engine_commit"],
                           "plan_sha256":plan["plan_sha256"], "egress_sha256":egress_hash,
                           "plan_path":str(args.plan_output), "egress_path":str(args.egress_policy)},
                          sort_keys=True))

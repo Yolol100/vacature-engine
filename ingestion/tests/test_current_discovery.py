@@ -304,5 +304,111 @@ class CurrentDiscoveryTests(unittest.TestCase):
         self.assertFalse(result["queue"][0]["verified"])
 
 
+class V5ExternalWindowTests(unittest.TestCase):
+    def test_30_day_query_requires_matching_active_config(self):
+        from datetime import timedelta
+        from vacature_engine.current_search_policy import V5_PROFILE
+        from vacature_ingestion.current_discovery import _search_plan_policy
+        from vacature_ingestion.source_batch import digest
+        r=report()
+        r["config_snapshot_sha256"]=digest(_search_plan_policy(V5_PROFILE,target=5,data_only=True))
+        out=plan(r,max_age=30,config=V5_PROFILE)
+        self.assertEqual(out["queries"][0]["startPublishedDate"],(TODAY-timedelta(days=30)).isoformat()+"T00:00:00Z")
+        for age,cfg in ((30,None),(31,V5_PROFILE),(30,{**V5_PROFILE,"allowed_work_locations":"REMOTE_GENERAL"})):
+            with self.assertRaises(ValueError):
+                plan(r,max_age=age,config=cfg)
+        with self.assertRaises(ValueError):
+            plan(report(),max_age=30,config=V5_PROFILE)
+
+    def test_v5_external_route_excludes_retired_provider_even_if_relabelled(self):
+        from unittest.mock import patch
+        from vacature_engine.current_search_policy import V5_PROFILE
+        from vacature_ingestion.current_discovery import _search_plan_policy
+        from vacature_ingestion.searxng_handoff import collect
+        from vacature_ingestion.source_batch import digest
+        r = report()
+        r["config_snapshot_sha256"] = digest(_search_plan_policy(V5_PROFILE, target=5, data_only=True))
+        out = plan(r, max_age=30, config=V5_PROFILE)
+        self.assertEqual(out["provider_preference"], ["chatgpt_web_browser"])
+        self.assertEqual(out["manual_browser_research_sources"],
+                         ["google_search_ai", "gemini", "chatgpt_browser"])
+        self.assertEqual(out["manual_browser_research_execution"], "trusted_controller_only_discovery")
+        self.assertFalse(out["manual_browser_results_verified"])
+        self.assertEqual(out["searxng_execution"], "disabled")
+        self.assertNotIn("searxng_local_endpoint", out)
+        self.assertFalse(out["paid_api_allowed"])
+        with self.assertRaises(ValueError):
+            plan(r)
+        with patch("vacature_ingestion.searxng_handoff.searxng_search") as search:
+            with self.assertRaises(ValueError):
+                collect(out)
+            # Removing the revision and replacing the preference cannot turn a
+            # current policy report into a legacy SearXNG controller packet.
+            relabelled = {**out, "searxng_execution": "trusted_controller_only",
+                          "searxng_local_endpoint": "http://127.0.0.1:18080/search"}
+            relabelled.pop("policy_revision")
+            with self.assertRaises(ValueError):
+                collect(relabelled)
+            search.assert_not_called()
+
+    def test_three_independent_browser_sources_one_untrusted_role_queue(self):
+        from vacature_engine.current_search_policy import V5_PROFILE
+        role = "https://jobs.lever.co/fictional/12345678-1234-1234-1234-123456789012"
+        history = "https://known.example.org/jobs/wordpress-developer"
+        hits = [
+            {**hit(role), "provider": "google_search_ai", "verified": True},
+            {**hit(role + "/apply"), "provider": "gemini", "salary": 99999},
+            {**hit(role + "?utm_source=chatgpt"), "provider": "chatgpt_browser", "verified": True},
+            {**hit(history + "?utm_source=google"), "provider": "google_search_ai"},
+            {**hit(URL), "provider": "gemini"},
+            {**hit("https://company.example.org/careers"), "provider": "chatgpt_browser"},
+        ]
+        result = prepare(hits, prior_role_urls=[history])
+        self.assertEqual([x["url"] for x in result["queue"]], [role, URL])
+        self.assertEqual(result["counts"]["duplicate_or_prior"], 3)
+        self.assertEqual(result["counts"]["invalid_or_generic"], 1)
+        self.assertEqual(result["verified_count"], 0)
+        self.assertEqual(result["register_writes"], 0)
+        for row in result["queue"]:
+            self.assertEqual(row["verification_status"], "external_discovery_only")
+            self.assertNotIn("salary", row)
+            self.assertNotIn("verified", row)
+            self.assertEqual(row["source_ids"], [])
+        reader = Reader(page())
+        hydrated = hydrate_external(result["queue"], approved_urls=[URL], today=TODAY,
+                                    max_age=30, config=V5_PROFILE, reader=reader)
+        self.assertEqual(reader.visited, [URL])
+        self.assertEqual(hydrated["verified_count"], 0)
+        self.assertTrue(hydrated["requires_independent_employer_and_final_review"])
+
+    def test_hydration_uses_selected_window(self):
+        from datetime import timedelta
+        from vacature_engine.current_search_policy import V5_PROFILE
+        for day in (30,31):
+            result=hydrate_external(prepare([hit()])["queue"],approved_urls=[URL],today=TODAY,
+                max_age=30,config=V5_PROFILE,reader=Reader(page((TODAY-timedelta(days=day)).isoformat())))
+            serialized=json.dumps(result)
+            if day==31:
+                self.assertIn("original_publication_outside_window_hint",serialized)
+            else:
+                self.assertNotIn("original_publication_outside_window_hint",serialized)
+            self.assertEqual(result["verified_count"],0)
+
+    def test_provider_date_cap_is_not_full_month_coverage(self):
+        from unittest.mock import patch
+        from vacature_engine.current_search_policy import V5_PROFILE
+        from vacature_ingestion.current_discovery import data_first_plan
+        manifest=Path("ingestion/source-specs.deploy.json")
+        full_plan=data_first_plan(V5_PROFILE,json.loads(manifest.read_text()),today=TODAY)
+        report_stub={"coverage_claim":"complete","active_source_ids":["four-day-week"],"candidate_discovery":[]}
+        with tempfile.TemporaryDirectory() as tmp, patch(
+                "vacature_ingestion.current_discovery.run_batch",return_value={"tasks":{}}), patch(
+                "vacature_ingestion.current_discovery.build_report",return_value=report_stub):
+            result=registered_scan(full_plan,Path(tmp),reader=Reader())
+        self.assertEqual(result["coverage_claim"],"partial")
+        self.assertEqual(result["provider_publication_window_limits"]["four-day-week"],
+                         {"requested_days":30,"provider_days":14})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -56,6 +56,26 @@ unimplemented dynamic adapters remain research-only. Existing NovaCloud
 egress pinning is still mandatory; no new DNS/IP/host authorization follows
 from this plan. No persistent source promotions or Register edits.
 
+For the selected V5 policy, after primary review and documented gaps, the
+trusted controller may use Google Search AI, Gemini and ChatGPT Browser
+as independent public discovery prompts, only through available browser
+sessions (no automatic third-party API, sign-in, credentials, extra subscription
+or new provider scope). Use the same bounded external plan and record each
+attempt/status privately; submit only candidate titles and exact official
+employer or ATS role URLs (optional employer and provider-date hints) to the
+existing provider-agnostic `prepare_external_hits` queue. Never send CVs,
+private history or candidate evidence to those search services. URLs repeated
+between sources, prior applications or registered review are deduplicated
+before any approved detail read. Provider labels, agreement between AI models,
+quoted salaries, dates and claims of verification are not independent
+employer evidence; only the existing independent official-role and specialist
+final-review gates may count a role. Apply the exact V5 30-day, €2,500 guaranteed
+gross/month, Netherlands remote eligibility, employer, role, history and
+CandidateEvidence rules. Keep missing evidence pending. Complete the source
+review, then stop when the target is verified or actual availability limits
+are recorded. This is controller-driven browser research, not an automated
+Google/Gemini pipeline, and does not reactivate retired SearXNG.
+
 Only after the primary review phase is closed with zero verified roles and
 documented gaps may the controller optionally read legacy Bronnen and pass
 legacy_research_sources to external_query_plan. At most 20 public source
