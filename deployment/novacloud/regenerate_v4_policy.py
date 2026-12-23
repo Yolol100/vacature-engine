@@ -138,8 +138,14 @@ def main() -> int:
         atomic_write(args.plan_output, (json.dumps(plan, sort_keys=True, indent=2) + "\n").encode())
         atomic_write(args.egress_policy, (json.dumps(egress, sort_keys=True, indent=2) + "\n").encode())
         egress_hash = hashlib.sha256(args.egress_policy.read_bytes()).hexdigest()
-        if hashlib.sha256(args.plan_output.read_bytes()).hexdigest() == "":
+        written_plan = json.loads(args.plan_output.read_text(encoding="utf-8"))
+        from vacature_ingestion.source_batch import digest
+        if (written_plan != plan or written_plan.get("plan_sha256") != digest(
+                {k: v for k, v in written_plan.items() if k != "plan_sha256"})):
             raise RuntimeError("plan_write_verification_failed")
+        written_egress = json.loads(args.egress_policy.read_text(encoding="utf-8"))
+        if written_egress.get("plan_sha256") != written_plan.get("plan_sha256"):
+            raise RuntimeError("egress_plan_hash_mismatch_after_write")
 
         for suite in ("tests", "ingestion/tests"):
             subprocess.run([sys.executable, str(args.repo_root / "scripts" / "run_offline_tests.py"),
