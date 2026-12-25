@@ -5,7 +5,7 @@ Only the trusted controller may attest source access, prior application history
 and verified results. A search hit or structured page is never a final match.
 """
 from __future__ import annotations
-from vacature_engine.current_search_policy import revised_policy, v4_policy
+from vacature_engine.current_search_policy import revised_policy, v4_policy, v6_policy, V6_POLICY_REVISION
 
 import argparse
 import copy
@@ -134,8 +134,9 @@ def registered_plan(rows, specs, config, *, _data_only=False):
         raise ValueError("Invalid minimum salary Config") from exc
     if (not 5 <= target <= 50 or max_output < target
             or not math.isfinite(salary)
+            or (v6_policy(config) and (age != 0 or exact_salary != 0 or target != 5 or max_output != 5))
             or (v4_policy(config) and (age != 14 or exact_salary != 2500 or target != 5 or max_output != 5))
-            or (not v4_policy(config) and not revised_policy(config) and (not 1 <= age <= 14 or exact_salary < 3000))
+            or (not v6_policy(config) and not v4_policy(config) and not revised_policy(config) and (not 1 <= age <= 14 or exact_salary < 3000))
             or (revised_policy(config) and (age != 28 or exact_salary != 0))
             or config.get("vacancy_search_mode") not in ({"exhaustive_all_active_sources", "api_ats_feed_first"} if _data_only else {"exhaustive_all_active_sources"})
             or config.get("vacancy_search_stop_when_target_verified") != "FALSE"
@@ -155,6 +156,8 @@ def registered_plan(rows, specs, config, *, _data_only=False):
         policy["data_only"] = True
     plan = routes_for(rows, specs, policy)
     plan["current_search_policy"] = {"target": target, "max_age": age, "salary_floor_eur": salary}
+    if v6_policy(config):
+        plan["policy_revision"] = V6_POLICY_REVISION
     plan["plan_sha256"] = digest({k: v for k, v in plan.items() if k != "plan_sha256"})
     return plan
 
@@ -200,6 +203,7 @@ _DATA_ADAPTERS = frozenset({"greenhouse", "lever", "ashby", "workable",
                             "himalayas", "jobicy", "remotive", "remoteok", "arbeitnow",
                             "workingnomads", "remotelanders", "publicfeeds"})
 _WWR_FEEDS = frozenset({"programming", "design", "customer-support", "front-end"})
+_V6_WWR_EXTRA = frozenset({"full-stack", "back-end"})
 _DYNAMIC_PROVIDERS = {
     "greenhouse": "https://boards.greenhouse.io/",
     "lever": "https://jobs.lever.co/",
@@ -367,10 +371,11 @@ def data_first_plan(config, specs, *, bindings=None, today=None, include_release
     if not isinstance(bindings, list) or len(bindings) > 50:
         raise ValueError("Bounded reviewed ATS bindings required")
     rows = {x[0]: dict(zip(_DATA_SOURCE_FIELDS, x), status="active") for x in _DATA_SOURCE_ROWS}
+    wwr_feeds = _WWR_FEEDS | _V6_WWR_EXTRA if v6_policy(config) else _WWR_FEEDS
     selected = [copy.deepcopy(s) for s in specs
                 if isinstance(s, dict) and s.get("adapter") in _DATA_ADAPTERS
                 and required_registry_ids(s) <= rows.keys()
-                and (s.get("adapter") != "weworkremotely" or s.get("account") in _WWR_FEEDS)]
+                and (s.get("adapter") != "weworkremotely" or s.get("account") in wwr_feeds)]
     # A staged manifest entry is not an owner egress grant. The existing
     # fixed release defaults to the unchanged plan until explicit promotion.
     if type(include_release_candidates) is not bool:
@@ -869,7 +874,9 @@ def external_query_plan(report, *, reviewed_role_urls, registered_phase_closed,
     change the underlying coverage claim.
     """
     _bounded_count(target, 5, 50, "verified target")
-    _bounded_count(max_age, 1, 14, "publication window")
+    unbounded = type(max_age) is int and max_age == 0 and isinstance(report, dict) and report.get("policy_revision") == V6_POLICY_REVISION
+    if not unbounded:
+        _bounded_count(max_age, 1, 14, "publication window")
     _bounded_count(round_index, 0, MAX_QUERY_ROUNDS - 1, "query round")
     if not isinstance(today, date) or type(registered_phase_closed) is not bool:
         raise ValueError("Current date and phase decision required")
@@ -949,8 +956,8 @@ def external_query_plan(report, *, reviewed_role_urls, registered_phase_closed,
                 break
     queries = [
         {"query": term,
-         "startPublishedDate": (today - timedelta(days=max_age)).isoformat() + "T00:00:00Z",
-         "endPublishedDate": today.isoformat() + "T23:59:59Z",
+         **({} if unbounded else {"startPublishedDate": (today - timedelta(days=max_age)).isoformat() + "T00:00:00Z",
+         "endPublishedDate": today.isoformat() + "T23:59:59Z"}),
          "numResults": 10}
         for term in QUERY_ROUNDS[round_index]
     ] if can_search else []
@@ -1052,7 +1059,7 @@ def prepare_external_hits(hits, *, registered_role_urls, prior_role_urls,
             "queue": queue, "register_writes": 0, "verified_count": 0}
 
 
-def hydrate_external(queue, *, approved_urls, today, max_age=14,
+def hydrate_external(queue, *, approved_urls, today, max_age=14, policy_revision=None,
                      max_reads=MAX_PAGE_READS, reader=None):
     """GET exact newly discovered public role pages after explicit access review.
 
@@ -1061,7 +1068,8 @@ def hydrate_external(queue, *, approved_urls, today, max_age=14,
     host denials and no redirects. Never read links/forms or replay refusals.
     Only return public supplemental signals, never final verification.
     """
-    _bounded_count(max_age, 1, 14, "publication window")
+    if not (type(max_age) is int and max_age == 0 and policy_revision == V6_POLICY_REVISION):
+        _bounded_count(max_age, 1, 14, "publication window")
     _bounded_count(max_reads, 1, MAX_PAGE_READS, "external detail budget")
     if not isinstance(today, date) or not isinstance(queue, list) or len(queue) > MAX_HITS:
         raise ValueError("Invalid current detail queue")
@@ -1123,7 +1131,7 @@ def hydrate_external(queue, *, approved_urls, today, max_age=14,
                 posted = info.get("date_posted")
                 if posted and info.get("date_posted_valid") is True:
                     age = (today - date.fromisoformat(posted)).days
-                    if age < 0 or age > max_age:
+                    if age < 0 or (max_age > 0 and age > max_age):
                         hints.append("original_publication_outside_window_hint")
                 if info.get("expired_by_valid_through") is True:
                     hints.append("expiry_hint")

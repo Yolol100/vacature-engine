@@ -9,7 +9,7 @@ from typing import Any
 
 from .current_search_policy import (
     current_scope, current_role_errors, revised_policy, remote_general_policy,
-    conditional_salary_exception_policy, strict_v2_policy, v4_policy,
+    conditional_salary_exception_policy, strict_v2_policy, v4_policy, v6_policy,
 )
 from .observations import normalize_canonical_url
 
@@ -46,6 +46,7 @@ class VacancyPolicy:
     remote_general: bool = False
     strict_v2: bool = False
     v4: bool = False
+    v6: bool = False
 
 
 def _number(value: Any) -> float | None:
@@ -166,10 +167,14 @@ def policy_from_config(config: Mapping[str, Any]) -> VacancyPolicy:
         remote_general=remote_general_policy(config),
         strict_v2=strict_v2_policy(config),
         v4=v4_policy(config),
+        v6=v6_policy(config),
     )
+    if policy.v6 and not policy.high_income_required:
+        raise ValueError("V6 requires exact geography policy")
     if policy.high_income_required:
-        if ((v4_policy(config) and (policy.min_monthly_salary_eur != 2500 or policy.max_posting_age_days != 14 or policy.max_output_roles != 5))
-                or (not v4_policy(config) and not revised_policy(config) and (policy.min_monthly_salary_eur < 3000 or not 1 <= policy.max_posting_age_days <= 14))
+        if ((policy.v6 and (policy.min_monthly_salary_eur != 0 or policy.max_posting_age_days != 0 or policy.max_output_roles != 5))
+                or (v4_policy(config) and (policy.min_monthly_salary_eur != 2500 or policy.max_posting_age_days != 14 or policy.max_output_roles != 5))
+                or (not policy.v6 and not v4_policy(config) and not revised_policy(config) and (policy.min_monthly_salary_eur < 3000 or not 1 <= policy.max_posting_age_days <= 14))
                 or (revised_policy(config) and (policy.min_monthly_salary_eur != 0 or policy.max_posting_age_days != 28))
                 or policy.max_output_roles < 5):
             raise ValueError("Current policy age/salary revision and five roles mismatch")
@@ -330,17 +335,19 @@ def eligibility(
     if posted_raw is None:
         warnings.append("date_missing")
     elif posted is None:
-        reasons.append("date_invalid")
+        (warnings if runtime_policy.v6 else reasons).append("date_invalid")
     else:
         age_days = (today - posted).days
         if age_days < 0:
-            reasons.append("future_date")
+            (warnings if runtime_policy.v6 else reasons).append("future_date")
         elif runtime_policy.max_posting_age_days > 0 and age_days > runtime_policy.max_posting_age_days:
             reasons.append("older_than_max_age")
 
+    if runtime_policy.v6 and vacancy.get("role_open") is not True:
+        reasons.append("official_open_role_required")
     if vacancy.get("fully_remote") is not True:
         reasons.append("not_remote")
-    if runtime_policy.remote_general:
+    if runtime_policy.remote_general or runtime_policy.v6:
         employment = vacancy.get("employment_type")
         if isinstance(employment, str):
             employment_values = {x.strip().upper().replace("-", "_") for x in re.split(r"[,/|]", employment) if x.strip()}
@@ -354,6 +361,9 @@ def eligibility(
         non_regular_evidence = employment_values.intersection(
             {"CONTRACTOR", "FREELANCE", "INTERN", "INTERNSHIP"}
         )
+        if runtime_policy.v6:
+            regular_evidence |= employment_values.intersection({"FIXED_TERM", "FIXED_TERM_EMPLOYEE"})
+            non_regular_evidence |= employment_values.intersection({"SELF_EMPLOYED", "INDEPENDENT_CONTRACTOR", "B2B", "CONSULTANT"})
         if not regular_evidence or non_regular_evidence:
             reasons.append("non_regular_employment")
     if not runtime_policy.remote_general and vacancy.get("geography_compatible") is not True:
@@ -369,9 +379,9 @@ def eligibility(
 
     if runtime_policy.allowed_listing_languages is not None:
         listing_language = _normalize_language(vacancy.get("listing_language"))
-        if listing_language is None:
+        if listing_language is None and not runtime_policy.v6:
             reasons.append("listing_language_missing")
-        elif listing_language not in runtime_policy.allowed_listing_languages:
+        elif not runtime_policy.v6 and listing_language not in runtime_policy.allowed_listing_languages:
             reasons.append("listing_language_not_allowed")
         application_language = _normalize_language(vacancy.get("application_language"))
         if application_language is None:
@@ -384,18 +394,18 @@ def eligibility(
         elif required_languages - runtime_policy.allowed_listing_languages:
             reasons.append("required_language_not_allowed")
 
-    if runtime_policy.revised_review_policy or runtime_policy.strict_v2 or runtime_policy.v4:
+    if runtime_policy.revised_review_policy or runtime_policy.strict_v2 or runtime_policy.v4 or runtime_policy.v6:
         from vacature_ingestion.source_batch import is_marketplace
         if is_marketplace(vacancy.get("canonical_url", "")):
             reasons.append("freelance_marketplace")
-        if vacancy.get("clearly_too_low_wage") is True:
+        if vacancy.get("clearly_too_low_wage") is True and not runtime_policy.v6:
             reasons.append("clearly_too_low_wage")
         if vacancy.get("low_wage_targeted_offshore") is True:
             reasons.append("low_wage_country_targeted")
         if vacancy.get("already_applied") is True:
             reasons.append("already_applied")
     if runtime_policy.high_income_required:
-        if posted is None:
+        if posted is None and not runtime_policy.v6:
             reasons.append("original_publication_date_required")
         reasons.extend(current_role_errors(
             vacancy, today, runtime_policy.min_monthly_salary_eur,
@@ -403,13 +413,15 @@ def eligibility(
             remote_general=runtime_policy.remote_general,
             conditional_salary_exception=runtime_policy.conditional_salary_exception,
             require_gross_salary=runtime_policy.strict_v2 or runtime_policy.v4,
-            v4=runtime_policy.v4,
+            v4=runtime_policy.v4, v6=runtime_policy.v6,
         ))
         if re.search(r"\bshopify\b", str(vacancy.get("title", "")), re.I):
             reasons.append("excluded_shopify_role")
     salary_known, salary_status = _salary_status(vacancy, runtime_policy.min_monthly_salary_eur)
+    if runtime_policy.v6 and vacancy.get("salary_status") == "KNOWN" and isinstance(vacancy.get("official_salary_quote"), str):
+        salary_known, salary_status = True, None
     if salary_status == "salary_invalid":
-        reasons.append(salary_status)
+        (warnings if runtime_policy.v6 else reasons).append(salary_status)
     elif salary_status is not None:
         warnings.append(salary_status)
     if runtime_policy.revised_review_policy or runtime_policy.conditional_salary_exception:
@@ -457,7 +469,7 @@ def top_vacancies(
         if not isinstance(item, dict):
             continue
         gate = eligibility(item, today=today, policy=runtime_policy)
-        if not gate["pass"] or gate["age_days"] is None:
+        if not gate["pass"] or (gate["age_days"] is None and not runtime_policy.v6):
             continue
         ranked = dict(item)
         ranked["age_days"] = gate["age_days"]
@@ -465,7 +477,7 @@ def top_vacancies(
         ranked["warnings"] = gate["warnings"]
         score_age = gate["age_days"] if gate["age_days"] is not None else 9999
         try:
-            ranked["score"] = score(ranked, age_days=int(score_age))
+            ranked["score"] = score(ranked, age_days=0 if runtime_policy.v6 else int(score_age))
             core_fit = float(ranked["core_fit"])
             evidence_fit = float(ranked["evidence_fit"])
         except (KeyError, TypeError, ValueError, OverflowError):
@@ -513,16 +525,17 @@ def top_vacancies(
             float(row["score"]),
             float(row["core_fit"]),
             float(row["evidence_fit"]),
-            -int(age),
+            0 if runtime_policy.v6 else -int(age),
             str(row.get("canonical_url") or row.get("url") or ""),
             str(row.get("title") or ""),
         )
 
     known_salary.sort(key=key, reverse=True)
     unknown_salary.sort(key=key, reverse=True)
-    if runtime_policy.strict_v2 or runtime_policy.v4:
+    if runtime_policy.strict_v2 or runtime_policy.v4 or runtime_policy.v6:
         unique = {}
-        for row in known_salary + unknown_salary:
+        ranked_rows = sorted(known_salary + unknown_salary, key=key, reverse=True) if runtime_policy.v6 else known_salary + unknown_salary
+        for row in ranked_rows:
             key_url = normalize_canonical_url(row.get("canonical_url") or row.get("url"))
             if key_url is not None:
                 unique.setdefault(key_url, row)

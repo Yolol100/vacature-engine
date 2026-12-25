@@ -7,11 +7,17 @@ from urllib.parse import urlsplit
 
 REVIEW_POLICY_REVISION = "andrew-2026-12-20-v3"
 V4_POLICY_REVISION = "andrew-2026-12-23-v4"
+V6_POLICY_REVISION = "andrew-2026-12-25-v6"
+V6_SALARY_QUALIFICATION = "official_salary_informational_only_no_floor"
 V4_SALARY_QUALIFICATION = "verified_guaranteed_actual_contract_gross_monthly_eur_gte_2500_no_OTE_bonus_FTE_or_estimates"
 LEGACY_REVIEW_POLICY_REVISIONS = frozenset({"andrew-2026-12-19-v2"})
 
 def v4_policy(config):
     return config.get("policy_version") == V4_POLICY_REVISION and config.get("vacancy_policy_revision") == V4_POLICY_REVISION
+
+
+def v6_policy(config):
+    return config.get("policy_version") == V6_POLICY_REVISION and config.get("vacancy_policy_revision") == V6_POLICY_REVISION
 
 
 def strict_v2_policy(config):
@@ -54,6 +60,15 @@ V4_HIGH_INCOME_CODES = frozenset(
     RICH_AMERICA_CANADA_EUROPE_CODES | (HIGH_INCOME_COUNTRY_CODES & AMERICAS_COUNTRY_CODES)
 )
 
+# European employers (including non-high-income European economies) and
+# World Bank FY2027 high-income Americas. Hiring from NL remains mandatory.
+EUROPE_COUNTRY_CODES = frozenset(
+    "AD AL AT BA BE BG BY CH CY CZ DE DK EE ES FI FO FR GB GG GI GR "
+    "HR HU IE IM IS IT JE LI LT LU LV MC MD ME MK MT NL NO PL PT RO RS RU "
+    "SE SI SK SM UA VA XK".split()
+)
+V6_EMPLOYER_CODES = EUROPE_COUNTRY_CODES | (HIGH_INCOME_COUNTRY_CODES & AMERICAS_COUNTRY_CODES)
+
 HIRING_MARKETS = frozenset({
     "nl", "europe_including_nl", "high_income_including_nl", "worldwide_including_nl",
 })
@@ -77,6 +92,8 @@ def conditional_salary_exception_policy(config):
     if not isinstance(config, dict) or "vacancy_salary_qualification" not in config:
         return False
     qualification = config.get("vacancy_salary_qualification")
+    if v6_policy(config) and qualification == V6_SALARY_QUALIFICATION:
+        return False
     if v4_policy(config) and qualification == V4_SALARY_QUALIFICATION:
         return False
     if strict_v2_policy(config) and qualification == CONDITIONAL_SALARY_QUALIFICATION:
@@ -133,25 +150,37 @@ def current_scope(config):
     scope = config.get("vacancy_allowed_employer_regions")
     classification = config.get("vacancy_income_classification_id")
     version = str(config.get("policy_version", ""))
-    if scope != "world_bank_high_income" and not classification and "high-income" not in version:
+    v6_requested = V6_POLICY_REVISION in {version, config.get("vacancy_policy_revision")}
+    if v6_requested and not v6_policy(config):
+        raise ValueError("V6 policy revision mismatch")
+    if not v6_requested and scope != "world_bank_high_income" and not classification and "high-income" not in version:
         return False
-    expected_scope = ("high_income_europe_americas" if v4_policy(config) else
+    expected_scope = ("europe_high_income_americas" if v6_policy(config) else
+                      "high_income_europe_americas" if v4_policy(config) else
                       "rich_america_canada_europe" if remote_general_policy(config) else "world_bank_high_income")
     if scope != expected_scope or classification != INCOME_CLASSIFICATION_ID:
         raise ValueError("Current income classification must be reconciled")
     expected_location_scope = "REMOTE_GENERAL" if remote_general_policy(config) else "NL"
     if config.get("allowed_work_locations") != expected_location_scope:
         raise ValueError("Current policy work-location scope does not match its revision")
-    if (v4_policy(config) or not revised_policy(config)) and str(config.get("vacancy_require_verified_salary_for_final", "")).upper() != "TRUE":
+    if v6_policy(config):
+        if (config.get("vacancy_salary_qualification") != V6_SALARY_QUALIFICATION
+                or str(config.get("vacancy_require_verified_salary_for_final", "")).upper() != "FALSE"
+                or str(config.get("max_posting_age_days")) != "0"
+                or str(config.get("min_monthly_salary_eur")) != "0"
+                or str(config.get("max_output_roles")) != "5"
+                or str(config.get("vacancy_external_browser_fallback_min_verified")) != "5"):
+            raise ValueError("V6 salary is informational only")
+    elif (v4_policy(config) or not revised_policy(config)) and str(config.get("vacancy_require_verified_salary_for_final", "")).upper() != "TRUE":
         raise ValueError("Current policy requires verified salary")
     if str(config.get("vacancy_browser_fallback_if_under_target", "")).upper() != "TRUE":
         raise ValueError("Current policy requires external browser fallback")
     return True
 
 
-def geography_errors(job, *, remote_general=False, v4=False):
+def geography_errors(job, *, remote_general=False, v4=False, v6=False):
     urls = job.get("geography_evidence_urls")
-    allowed_employer_codes = (V4_HIGH_INCOME_CODES if v4 else RICH_AMERICA_CANADA_EUROPE_CODES if remote_general
+    allowed_employer_codes = (V6_EMPLOYER_CODES if v6 else V4_HIGH_INCOME_CODES if v4 else RICH_AMERICA_CANADA_EUROPE_CODES if remote_general
                                else HIGH_INCOME_COUNTRY_CODES)
     employer_ok = (isinstance(job.get("employer_country_code"), str)
                    and job["employer_country_code"] in allowed_employer_codes)
@@ -283,8 +312,10 @@ def _verified_gross_quote(quote, pay, *, visible=None, structured=None):
 
 
 def current_role_errors(job, today, floor, *, revised=False, remote_general=False,
-                        conditional_salary_exception=False, require_gross_salary=False, v4=False):
-    errors = geography_errors(job, remote_general=remote_general, v4=v4)
+                        conditional_salary_exception=False, require_gross_salary=False, v4=False, v6=False):
+    errors = geography_errors(job, remote_general=remote_general, v4=v4, v6=v6)
+    if v6:
+        return errors
     if revised and not conditional_salary_exception:
         if job.get("clearly_too_low_wage") is True: errors.append("clearly_too_low_wage")
         if job.get("low_wage_targeted_offshore") is True: errors.append("low_wage_country_targeted")
@@ -306,12 +337,12 @@ def current_role_errors(job, today, floor, *, revised=False, remote_general=Fals
 
 def assessment_fields(proof, *, visible, employer_url, role_url, structured, today, floor,
                       revised=False, remote_general=False, conditional_salary_exception=False,
-                      require_gross_salary=False, v4=False):
+                      require_gross_salary=False, v4=False, v6=False):
     """Bind new specialist facts to the existing exact-role assessment."""
     if not isinstance(proof, dict):
         return {}, ["current_high_income_salary_assessment_required"]
     fields = {k: proof.get(k) for k in GEO_KEYS}
-    errors = geography_errors(fields, remote_general=remote_general, v4=v4)
+    errors = geography_errors(fields, remote_general=remote_general, v4=v4, v6=v6)
     urls = fields.get("geography_evidence_urls")
     if (not isinstance(urls, list) or employer_url not in urls or role_url not in urls
             or len(_text(proof.get("contracting_employer_evidence"))) < 5
@@ -326,6 +357,16 @@ def assessment_fields(proof, *, visible, employer_url, role_url, structured, tod
             errors.append("visible_applicant_restriction_quote_required")
     elif len(quote) < 5 or quote not in visible:
         errors.append("visible_nl_hiring_market_evidence_required")
+    if v6:
+        if errors:
+            return {}, list(dict.fromkeys(errors))
+        # Never infer a number: quote only text actually visible on the exact
+        # role page. Unproven/missing pay is informative, never a gate.
+        quote = _text(proof.get("salary_quote"))
+        fields["salary_status"] = "KNOWN" if (len(quote) >= 5 and quote in visible and re.search(r"\b(?:salary|base pay|compensation|remuneration|salaris|basissalaris|loon)\b", quote, re.I) and re.search(r"(?:[€$£]|\b[A-Z]{3}\b)\s*\d|\d[\d,. ]+\s*(?:[€$£]|\b[A-Z]{3}\b)", quote)) else "SALARY_UNKNOWN"
+        if fields["salary_status"] == "KNOWN":
+            fields["official_salary_quote"] = quote
+        return fields, []
     pay = proof.get("salary_evidence")
     quote = _text(proof.get("salary_quote"))
     if revised and not conditional_salary_exception and not v4 and pay is None:

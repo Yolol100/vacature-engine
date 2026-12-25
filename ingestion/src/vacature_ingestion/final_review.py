@@ -310,9 +310,9 @@ def automated_ranking_blockers(candidate: dict[str, Any], page: dict[str, Any],
         parsed_date = date.fromisoformat(posted) if isinstance(posted, str) else None
     except ValueError:
         parsed_date = None
-    if info.get("date_posted_valid") is not True or parsed_date is None:
+    if not policy.v6 and (info.get("date_posted_valid") is not True or parsed_date is None):
         missing.append("original_publication_date")
-    else:
+    elif not policy.v6:
         age = (today - parsed_date).days
         if age < 0 or policy.max_posting_age_days > 0 and age > policy.max_posting_age_days:
             missing.append("valid_original_publication_date")
@@ -344,7 +344,7 @@ def automated_ranking_blockers(candidate: dict[str, Any], page: dict[str, Any],
     if page.get("apply_http_status") != 200 or page.get("application_form_detected") is not True:
         missing.append("verified_application_form_at_exact_route")
     if policy.allowed_listing_languages is not None:
-        if page.get("page_language") not in policy.allowed_listing_languages:
+        if not policy.v6 and page.get("page_language") not in policy.allowed_listing_languages:
             missing.append("verified_listing_language")
         if page.get("application_language") not in policy.allowed_listing_languages:
             missing.append("employer_authorized_application_language")
@@ -484,6 +484,8 @@ def validate_assessment(
         pending.append("visible_employer_facts")
         return result
     required_fact_keys = ["fully_remote", "original_publication", "application_language", "required_languages"]
+    if policy.v6:
+        required_fact_keys.remove("original_publication")
     if not policy.remote_general:
         required_fact_keys.insert(1, "netherlands_execution")
     else:
@@ -502,7 +504,9 @@ def validate_assessment(
         return result
     info = official_role_facts(page)
     if _visible_direct_role(page):
-        visible_fact_pairs = [("fully_remote", "remote_quote"), ("original_publication", "date_quote")]
+        visible_fact_pairs = [("fully_remote", "remote_quote")]
+        if not policy.v6:
+            visible_fact_pairs.append(("original_publication", "date_quote"))
         if not policy.remote_general:
             visible_fact_pairs.insert(1, ("netherlands_execution", "nl_quote"))
         for key, quote_key in visible_fact_pairs:
@@ -525,7 +529,7 @@ def validate_assessment(
     elif facts["netherlands_execution"].get("value") is not True:
         pending.append("employer_remote_and_netherlands_confirmation")
         return result
-    if facts["original_publication"].get("value") != info.get("date_posted"):
+    if not policy.v6 and facts["original_publication"].get("value") != info.get("date_posted"):
         pending.append("consistent_original_publication_date")
         return result
     application_language = facts["application_language"].get("value")
@@ -648,13 +652,13 @@ def validate_assessment(
             proof = proof if isinstance(proof, dict) else {}
             pay = proof.get("salary_evidence")
             pay = pay if isinstance(pay, dict) else {}
-            if (info.get("base_salary_present") is not True
+            if (_text(proof.get("hiring_market_quote")) != info.get("nl_quote")
+                    or (not policy.v6 and (info.get("base_salary_present") is not True
                     or _text(proof.get("salary_quote")) != info.get("salary_quote")
-                    or _text(proof.get("hiring_market_quote")) != info.get("nl_quote")
                     or (pay.get("period") == "hour" and (
                         not info.get("guaranteed_hours_quote")
                         or _text(proof.get("guaranteed_hours_quote")) != info["guaranteed_hours_quote"]
-                        or pay.get("guaranteed_hours_per_week") != info.get("guaranteed_hours")))):
+                        or pay.get("guaranteed_hours_per_week") != info.get("guaranteed_hours")))))):
                 result["missing"] = ["explicit_visible_contract_salary_or_hiring_evidence"]
                 return result
         salary_fields, errors = assessment_fields(
@@ -664,7 +668,7 @@ def validate_assessment(
             revised=revised_policy(config),
             remote_general=remote_general_policy(config),
             conditional_salary_exception=policy.conditional_salary_exception,
-            require_gross_salary=policy.strict_v2,
+            require_gross_salary=policy.strict_v2, v6=policy.v6,
         )
         if errors:
             result["missing"] = errors

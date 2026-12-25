@@ -778,8 +778,8 @@ def screen_review_candidates(observations: list[dict[str, Any]],
         age = _observed_age(row, today)
         # Only explicit authoritative negative signals may exclude automatically.
         if ((row.get("source_type") == "ats" and remote is False)
-                or (listing_language and listing_language not in policy.allowed_listing_languages)
-                or (age is not None and (age < 0 or
+                or (not policy.v6 and listing_language and listing_language not in policy.allowed_listing_languages)
+                or (not policy.v6 and age is not None and (age < 0 or
                     (policy.max_posting_age_days > 0 and age > policy.max_posting_age_days)))):
             counted["explicit_mismatch"] += 1
             continue

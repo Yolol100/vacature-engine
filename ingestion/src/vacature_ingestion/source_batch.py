@@ -242,6 +242,13 @@ EXPLICIT_FEED_SOURCES = {
     **{f"https://weworkremotely.com/categories/remote-{cat}-jobs.rss": ("rss", "we-work-remotely")
        for cat in ("front-end-programming", "customer-support", "design", "programming")},
 }
+# Additional publisher-documented feeds, enabled only for the exact V6 plan.
+V6_WWR_EXTRA_FEEDS = {
+    f"https://weworkremotely.com/categories/remote-{cat}-programming-jobs.rss": ("rss", "we-work-remotely")
+    for cat in ("full-stack", "back-end")
+}
+V6_WWR_SCOPE = "bounded_discovery_v6_wwr"
+V6_FOURDAY_SCOPE = "keyword_query_v6_no_age_parameter"
 FEED_PAGE_KEYS = frozenset({"page", "paged", "offset", "per_page", "limit", "cursor", "start", "page_size"})
 
 
@@ -251,6 +258,8 @@ class FeedContractError(ValueError):
 
 def explicit_feed_task(task):
     spec = EXPLICIT_FEED_SOURCES.get(task.get("base_url"))
+    if task.get("scope") == V6_WWR_SCOPE:
+        spec = V6_WWR_EXTRA_FEEDS.get(task.get("base_url"))
     return bool(spec and task.get("kind") == spec[0]
                 and task.get("source_ids") == [spec[1]]
                 and task.get("params") == {})
@@ -624,8 +633,11 @@ def teamtailor_page(task, url, root, records, state):
 
 def routes_for(rows, specs, policy):
     """Plan every active source exactly once, and de-duplicate shared routes."""
-    if not isinstance(policy, dict) or int(policy.get("max_posting_age_days", 0)) < 1:
+    from vacature_engine.current_search_policy import v6_policy, current_scope
+    if not isinstance(policy, dict) or (int(policy.get("max_posting_age_days", 0)) < 1 and not (v6_policy(policy) and int(policy.get("max_posting_age_days", -1)) == 0)):
         raise ValueError("Current Register policy is required")
+    if v6_policy(policy) and not current_scope(policy):
+        raise ValueError("V6 current policy incomplete")
     if policy.get("target_role_families") != "wordpress_ecosystem":
         raise ValueError("Source batch requires the current WordPress policy")
     active = {}
@@ -851,7 +863,12 @@ def routes_for(rows, specs, policy):
             # Exact static documented RSS endpoints already in the repository.
             endpoint = spec.get("endpoint")
             if endpoint and urlsplit(endpoint).hostname in {"jobs.wordpress.net","weworkremotely.com","careers.servebolt.com"}:
-                add(ids,endpoint,"rss")
+                if (v6_policy(policy) and adapter == "weworkremotely" and account in {"full-stack", "back-end"}
+                        and endpoint == f"https://weworkremotely.com/categories/remote-{account}-programming-jobs.rss"
+                        and ids == {"we-work-remotely"}):
+                    add(ids, endpoint, "rss", scope=V6_WWR_SCOPE)
+                else:
+                    add(ids,endpoint,"rss")
     # Reviewed exact public tenant/listing routes. No inferred tenants or
     # redirect fallback after a provider denies access.
     bound_routes = (
@@ -902,9 +919,15 @@ def routes_for(rows, specs, policy):
             and row["base_url"] == "https://4dayweek.io/jobs"
             and row["access_mode"] == "public_web+account_optional"):
         for term in TERMS:
-            add([FOURDAY_SOURCE], FOURDAY_API, "fourdayweek",
-                {"q": term, "posted_after": min(14, int(policy["max_posting_age_days"])),
-                 "limit": 25}, "keyword_query")
+            # V6 has no global age gate. The documented API permits omission
+            # of posted_after; never claim provider-wide or historical coverage.
+            if v6_policy(policy):
+                add([FOURDAY_SOURCE], FOURDAY_API, "fourdayweek",
+                    {"q": term, "limit": 25}, V6_FOURDAY_SCOPE)
+            else:
+                add([FOURDAY_SOURCE], FOURDAY_API, "fourdayweek",
+                    {"q": term, "posted_after": min(14, int(policy["max_posting_age_days"]) or 14),
+                     "limit": 25}, "keyword_query")
     aybi = active.get(AYBI_SOURCE)
     if (aybi and aybi["base_url"] == AYBI_CAREERS and aybi["source_type"] == "employer_direct"
             and aybi["access_mode"] == "official_careers"):
@@ -1498,10 +1521,12 @@ def parse_page(task,url,raw,meta,state):
         data=json.loads(raw)
         params=task.get("params",{})
         page=state.get("page")
+        scope = task.get("scope")
+        legacy = (scope == "keyword_query" and set(params) == {"q", "posted_after", "limit"}
+                  and type(params["posted_after"]) is int and 1 <= params["posted_after"] <= 14)
+        v6_no_age = scope == V6_FOURDAY_SCOPE and set(params) == {"q", "limit"}
         if (task.get("source_ids") != [FOURDAY_SOURCE] or task.get("base_url") != FOURDAY_API
-                or task.get("scope") != "keyword_query" or set(params)!={"q","posted_after","limit"}
-                or params["q"] not in TERMS or type(params["posted_after"]) is not int
-                or not 1<=params["posted_after"]<=14 or params["limit"]!=25
+                or not (legacy or v6_no_age) or params["q"] not in TERMS or params["limit"]!=25
                 or url != task_url(task,state) or not isinstance(data,dict)
                 or type(page) is not int or page<1
                 or type(data.get("page")) is not int or data["page"]!=page
@@ -2301,7 +2326,7 @@ def task_continuation(plan, state):
                   "has_saved_cursor": cursor is not None, "action": action}
         if action == "unproven_listing_end_no_cursor":
             base = task.get("base_url")
-            spec = EXPLICIT_FEED_SOURCES.get(base)
+            spec = (V6_WWR_EXTRA_FEEDS if task.get("scope") == V6_WWR_SCOPE else EXPLICIT_FEED_SOURCES).get(base)
             if explicit_feed_task(task) and spec == ("rss", "we-work-remotely"):
                 item_out["required_evidence"] = "publisher_rss_continuation_or_explicit_provider_permission"
             elif wpmu_feed_task(task):
@@ -2387,6 +2412,15 @@ def report(plan,state,*,target=7,web_queries=()):
         if wpmu_witnesses:
             sources[-1]["wpmu_listing_witnesses"]=wpmu_witnesses
         sources[-1]["listing_outcome"]=outcome
+        if plan.get("current_search_policy", {}).get("max_age") == 0:
+            selected = [task_by_id[k] for k in row["task_ids"] if task_by_id[k]["kind"] == "fourdayweek"]
+            if any("posted_after" in t["params"] for t in selected):
+                # Historical V6 checkpoints retain their true old coverage cap.
+                sources[-1]["coverage_limit"] = "provider_14_day_query_cap_not_global_policy"
+                sources[-1]["pagination_complete"] = False
+            elif selected:
+                sources[-1]["coverage_limit"] = "bounded_keyword_api_not_complete_provider_catalog"
+                sources[-1]["pagination_complete"] = False
     candidates={}
     for s in state["tasks"].values():
         for c in s["candidates"]:
@@ -2409,7 +2443,7 @@ def report(plan,state,*,target=7,web_queries=()):
                 if "provider_exclusions" in plan and plan.get("source_strategy") != "api_ats_feed_first" else {})
     if plan.get("source_strategy") == "api_ats_feed_first":
         recovery["task_continuation"] = task_continuation(plan, state)
-    return {**recovery, "schema_version":"2.1","run_id":state["run_id"],"started_at":state["started_at"],"finished_at":now(),
+    return {**recovery, **({"policy_revision": plan["policy_revision"]} if plan.get("policy_revision") else {}), "schema_version":"2.1","run_id":state["run_id"],"started_at":state["started_at"],"finished_at":now(),
         "registry_snapshot_sha256":plan["registry_snapshot_sha256"],"config_snapshot_sha256":plan["config_snapshot_sha256"],
         "active_source_ids":[x["source_id"] for x in sources],"sources":sources,"coverage_claim":"partial",
         "target_count":target,"verified_count":0,"shortlist":[],"review_complete":False,"candidate_discovery":list(candidates.values()),
@@ -2462,7 +2496,7 @@ def main(argv=None):
     current_keys={"policy_version","vacancy_allowed_employer_regions","vacancy_income_classification_id",
                   "allowed_work_locations","vacancy_require_verified_salary_for_final",
                   "vacancy_browser_fallback_if_under_target","vacancy_external_browser_fallback_min_verified",
-                  "max_output_roles"}
+                  "max_output_roles", "vacancy_policy_revision", "vacancy_salary_qualification"}
     relevant=required|current_keys
     policy={}
     for row in config_rows[1:]:

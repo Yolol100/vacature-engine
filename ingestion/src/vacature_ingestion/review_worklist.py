@@ -85,11 +85,13 @@ def explicit_role_region_exclusion(observation):
         return None
     return m.group(0).strip()
 
-def requirements(observation,today,maximum_age,floor_eur):
+def requirements(observation,today,maximum_age,floor_eur,*,policy_revision=None):
     """Exact matching JSON-LD + visible corroboration can exclude;
     anything else is a missing proof or a specialist task, never a pass.
     """
-    if not isinstance(today,date) or type(maximum_age) is not int or not 1<=maximum_age<=14 or type(floor_eur) not in (int,float) or not math.isfinite(floor_eur) or floor_eur<3000:
+    from vacature_engine.current_search_policy import V6_POLICY_REVISION
+    unbounded = policy_revision == V6_POLICY_REVISION and type(maximum_age) is int and maximum_age == 0 and type(floor_eur) in (int,float) and floor_eur == 0
+    if not isinstance(today,date) or type(maximum_age) is not int or type(floor_eur) not in (int,float) or not math.isfinite(floor_eur) or (not unbounded and not (1<=maximum_age<=14 and floor_eur>=3000)):
         raise ValueError("hard_policy")
     if observation.get("status")!="official_content_retrieved":
         return {"state":"needs_official_content","missing":["official_content"],"verified":False}
@@ -115,7 +117,7 @@ def requirements(observation,today,maximum_age,floor_eur):
                 try:age=(today-date.fromisoformat(posted)).days
                 except ValueError:age=None
                 if age is not None:
-                    if age>maximum_age:
+                    if not unbounded and age>maximum_age:
                         return {"state":"excluded_original_date","quote":quote,"verified":False}
                     if age>=0:hints.append("original_date_corroborated")
             if "original_date_corroborated" not in hints:missing.append("original_publication_date")
@@ -135,7 +137,10 @@ def requirements(observation,today,maximum_age,floor_eur):
                 if quote and all(l==quote for l in other_pay) and upper is None and s.get("base_salary_min_value") is None:
                     return {"state":"excluded_guaranteed_salary","quote":quote,"verified":False}
     else:missing.append("original_publication_date")
-    missing.append("guaranteed_actual_salary_and_hours")
+    if unbounded:
+        missing = [key for key in missing if key != "original_publication_date"]
+    else:
+        missing.append("guaranteed_actual_salary_and_hours")
     if not any(re.search(r"(?:\b(?:EUR|USD|CAD|GBP|AUD)\b\s*\d|[€$£]\s*\d|\d[\d,. ]+\s*(?:EUR|USD|CAD|GBP|AUD)\b)",l,re.I) for l in lines):
         hints.append("no_explicit_amount_in_extracted_visible_text")
     if not matched:hints.append("no_unique_corroborated_jobposting")
@@ -162,7 +167,7 @@ def build_queue(rows,triage,plan,checkpoint,*,approved_detail_ids,approved_board
             entry.update(state="excluded_official_location",proof=prior_decisions[url])
         elif url in observations:
             obs=observations[url]
-            entry.update(requirements(obs,today,maximum_age,floor_eur))
+            entry.update(requirements(obs,today,maximum_age,floor_eur,policy_revision=plan.get("policy_revision")))
             entry["evidence_sha256"]=obs.get("page_sha256")
         elif url in prior_attempts:
             entry.update(state="prior_evidence_review_needed",missing=["prior_official_evidence_reconciliation"])
