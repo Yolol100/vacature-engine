@@ -14,8 +14,10 @@
   },
   "adapters": [
     "ashby",
+    "breezy",
     "greenhouse",
     "himalayas",
+    "jazzhr",
     "jobicy",
     "jsonld",
     "lever",
