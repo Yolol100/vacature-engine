@@ -37,7 +37,7 @@ def plan(cfg):
     return data_first_plan(cfg, manifest, bindings=[], today=date(2026, 12, 25))
 
 class V6Tests(unittest.TestCase):
-    def test_exact_profile_and_no_new_routes_hosts(self):
+    def test_exact_profile_and_bounded_same_host_source_optimization(self):
         p = policy_from_config(V6)
         self.assertTrue(p.v6)
         self.assertFalse(p.remote_general)
@@ -45,7 +45,10 @@ class V6Tests(unittest.TestCase):
         self.assertEqual(first["current_search_policy"], {"target": 5, "max_age": 0, "salary_floor_eur": 0})
         self.assertEqual(first["policy_revision"], V6_POLICY_REVISION)
         self.assertEqual(first["plan_sha256"], plan(V6)["plan_sha256"])
-        self.assertEqual(first["tasks"], old["tasks"])
+        self.assertEqual(len(first["tasks"]),len(old["tasks"])+2)
+        self.assertEqual(len(first["sources"]),len(old["sources"]))
+        self.assertEqual(len([t for t in first["tasks"] if t["kind"]=="fourdayweek" and "posted_after" not in t["params"]]),5)
+        self.assertTrue(all("posted_after" in t["params"] for t in old["tasks"] if t["kind"]=="fourdayweek"))
         self.assertEqual({urlsplit(t["base_url"]).hostname for t in first["tasks"]},
                          {urlsplit(t["base_url"]).hostname for t in old["tasks"]})
 
@@ -57,10 +60,10 @@ class V6Tests(unittest.TestCase):
         specs = json.loads(Path("ingestion/source-specs.deploy.json").read_text())
         snapshot = {"schema": "connector-data-first-v1", "config": V4, "bindings": []}
         kwargs = dict(today=date(2026,12,25), installed_commit="a"*40, candidate_commit="b"*40)
-        result = preflight(snapshot, egress, specs, **kwargs)
-        self.assertEqual(result["candidate_plan_sha256"], plan(V6)["plan_sha256"])
-        self.assertEqual(result["egress"]["hosts"], hosts)
-        self.assertEqual(result["egress"]["engine_commit"], "b"*40)
+        # Original V4->V6 migration required unchanged routes. Do not
+        # silently reuse that authorization for this separate source expansion.
+        with self.assertRaisesRegex(ValueError, "candidate_changes_existing_discovery_routes"):
+            preflight(snapshot, egress, specs, **kwargs)
         for bad in ({**egress, "plan_sha256": "0"*64}, {**egress, "hosts": {}},
                     {**egress, "engine_commit": "0"*40}):
             with self.assertRaises(ValueError):

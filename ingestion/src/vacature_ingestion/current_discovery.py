@@ -203,6 +203,7 @@ _DATA_ADAPTERS = frozenset({"greenhouse", "lever", "ashby", "workable",
                             "himalayas", "jobicy", "remotive", "remoteok", "arbeitnow",
                             "workingnomads", "remotelanders", "publicfeeds"})
 _WWR_FEEDS = frozenset({"programming", "design", "customer-support", "front-end"})
+_V6_WWR_EXTRA = frozenset({"full-stack", "back-end"})
 _DYNAMIC_PROVIDERS = {
     "greenhouse": "https://boards.greenhouse.io/",
     "lever": "https://jobs.lever.co/",
@@ -370,10 +371,11 @@ def data_first_plan(config, specs, *, bindings=None, today=None, include_release
     if not isinstance(bindings, list) or len(bindings) > 50:
         raise ValueError("Bounded reviewed ATS bindings required")
     rows = {x[0]: dict(zip(_DATA_SOURCE_FIELDS, x), status="active") for x in _DATA_SOURCE_ROWS}
+    wwr_feeds = _WWR_FEEDS | _V6_WWR_EXTRA if v6_policy(config) else _WWR_FEEDS
     selected = [copy.deepcopy(s) for s in specs
                 if isinstance(s, dict) and s.get("adapter") in _DATA_ADAPTERS
                 and required_registry_ids(s) <= rows.keys()
-                and (s.get("adapter") != "weworkremotely" or s.get("account") in _WWR_FEEDS)]
+                and (s.get("adapter") != "weworkremotely" or s.get("account") in wwr_feeds)]
     # A staged manifest entry is not an owner egress grant. The existing
     # fixed release defaults to the unchanged plan until explicit promotion.
     if type(include_release_candidates) is not bool:
