@@ -367,6 +367,8 @@ def serve():
     # Root-owned installed revision marker is an additional gate, not proof of source parity.
     marker = Path('/opt/novacloud-vacancy/ENGINE_COMMIT')
     installed = marker.is_file() and marker.read_text().strip() == pin
+    # -I omits the script directory: expose only this versioned, trusted runtime path.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     enabled = (os.environ.get('NOVA_VACANCY_ENABLE') == '1' and installed
                and importlib.util.find_spec('vacature_ingestion') is not None)
     broker = Broker(ROOT, os.environ.get('NOVA_VACANCY_REGISTER_ID', ''), pin, enabled, credential)
