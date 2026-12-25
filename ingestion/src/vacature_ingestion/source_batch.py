@@ -624,8 +624,11 @@ def teamtailor_page(task, url, root, records, state):
 
 def routes_for(rows, specs, policy):
     """Plan every active source exactly once, and de-duplicate shared routes."""
-    if not isinstance(policy, dict) or int(policy.get("max_posting_age_days", 0)) < 1:
+    from vacature_engine.current_search_policy import v6_policy, current_scope
+    if not isinstance(policy, dict) or (int(policy.get("max_posting_age_days", 0)) < 1 and not (v6_policy(policy) and int(policy.get("max_posting_age_days", -1)) == 0)):
         raise ValueError("Current Register policy is required")
+    if v6_policy(policy) and not current_scope(policy):
+        raise ValueError("V6 current policy incomplete")
     if policy.get("target_role_families") != "wordpress_ecosystem":
         raise ValueError("Source batch requires the current WordPress policy")
     active = {}
@@ -903,7 +906,7 @@ def routes_for(rows, specs, policy):
             and row["access_mode"] == "public_web+account_optional"):
         for term in TERMS:
             add([FOURDAY_SOURCE], FOURDAY_API, "fourdayweek",
-                {"q": term, "posted_after": min(14, int(policy["max_posting_age_days"])),
+                {"q": term, "posted_after": min(14, int(policy["max_posting_age_days"]) or 14),
                  "limit": 25}, "keyword_query")
     aybi = active.get(AYBI_SOURCE)
     if (aybi and aybi["base_url"] == AYBI_CAREERS and aybi["source_type"] == "employer_direct"
@@ -2387,6 +2390,10 @@ def report(plan,state,*,target=7,web_queries=()):
         if wpmu_witnesses:
             sources[-1]["wpmu_listing_witnesses"]=wpmu_witnesses
         sources[-1]["listing_outcome"]=outcome
+        if plan.get("current_search_policy", {}).get("max_age") == 0 and any(
+                task_by_id[k]["kind"] == "fourdayweek" for k in row["task_ids"]):
+            sources[-1]["coverage_limit"] = "provider_14_day_query_cap_not_global_policy"
+            sources[-1]["pagination_complete"] = False
     candidates={}
     for s in state["tasks"].values():
         for c in s["candidates"]:
@@ -2409,7 +2416,7 @@ def report(plan,state,*,target=7,web_queries=()):
                 if "provider_exclusions" in plan and plan.get("source_strategy") != "api_ats_feed_first" else {})
     if plan.get("source_strategy") == "api_ats_feed_first":
         recovery["task_continuation"] = task_continuation(plan, state)
-    return {**recovery, "schema_version":"2.1","run_id":state["run_id"],"started_at":state["started_at"],"finished_at":now(),
+    return {**recovery, **({"policy_revision": plan["policy_revision"]} if plan.get("policy_revision") else {}), "schema_version":"2.1","run_id":state["run_id"],"started_at":state["started_at"],"finished_at":now(),
         "registry_snapshot_sha256":plan["registry_snapshot_sha256"],"config_snapshot_sha256":plan["config_snapshot_sha256"],
         "active_source_ids":[x["source_id"] for x in sources],"sources":sources,"coverage_claim":"partial",
         "target_count":target,"verified_count":0,"shortlist":[],"review_complete":False,"candidate_discovery":list(candidates.values()),
@@ -2462,7 +2469,7 @@ def main(argv=None):
     current_keys={"policy_version","vacancy_allowed_employer_regions","vacancy_income_classification_id",
                   "allowed_work_locations","vacancy_require_verified_salary_for_final",
                   "vacancy_browser_fallback_if_under_target","vacancy_external_browser_fallback_min_verified",
-                  "max_output_roles"}
+                  "max_output_roles", "vacancy_policy_revision", "vacancy_salary_qualification"}
     relevant=required|current_keys
     policy={}
     for row in config_rows[1:]:

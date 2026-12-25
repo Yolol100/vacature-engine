@@ -587,7 +587,7 @@ _HOURS_TEXT = re.compile(
 _EMPLOYMENT_TEXT = re.compile(
     r"(?:employment type|employment|contract type)\s*:\s*"
     r"(?P<kind>full[- ]time(?: employee)?|part[- ]time(?: employee)?|"
-    r"permanent(?: employee)?|regular employee|employee|contractor|"
+    r"permanent(?: employee)?|fixed[- ]term employee|regular employee|employee|contractor|"
     r"freelance|internship|intern)", re.I)
 _DIRECT_NEGATIVE = re.compile(
     r"\b(?:hybrid|hybride|on[- ]site|office attendance required|"
@@ -646,6 +646,8 @@ def _visible_role_facts(markup, today):
             employment_types = ["FULL_TIME", "EMPLOYEE"]
         elif kind.startswith("part time"):
             employment_types = ["PART_TIME", "EMPLOYEE"]
+        elif kind == "fixed term employee":
+            employment_types = ["FIXED_TERM", "EMPLOYEE"]
         elif kind.startswith("permanent") or kind in {"regular employee", "employee"}:
             employment_types = ["PERMANENT", "EMPLOYEE"]
         elif kind in {"contractor", "freelance"}:
