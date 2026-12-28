@@ -1,8 +1,10 @@
 import json
 import unittest
+from unittest.mock import patch
 
 from scripts.github_public_vacancy_search import (
     load_plan, public_role, verify_role, verify_batch, authorized_collected,
+    collect, review_metadata,
 )
 
 URL="https://jobs.lever.co/kinsta/1131121f-95b2-41d8-ac04-5774ce5b901d"
@@ -44,6 +46,93 @@ class GithubPublicTests(unittest.TestCase):
         result=verify_batch(json.dumps([dict(ROW,url="https://remotejobs.org/remote-jobs/wordpress-dev-company")]),r)
         self.assertEqual(result["candidates"][0]["status"],"link_pending")
         self.assertFalse(r.calls)
+    def test_review_metadata_prioritizes_but_never_decides_fit(self):
+        full = {"text": "Develop WordPress plugins. Fully remote worldwide.", "text_status": "provided_text"}
+        result = review_metadata("Senior PHP Developer", full)
+        self.assertEqual(result["review_priority"], "first")
+        self.assertTrue(result["review_signals"]["wp_near_work_words"])
+        self.assertEqual(result["review_text_status"], "provided_text")
+        self.assertNotIn(full["text"], json.dumps(result))
+        restriction = review_metadata("WordPress Developer", dict(full, text="Remote – Canada only"))
+        self.assertEqual(restriction["review_priority"], "next")
+        self.assertTrue(restriction["review_signals"]["country_presence_words"])
+        unspecified = review_metadata("WordPress Developer", dict(full, text="Fully remote."))
+        self.assertEqual(unspecified["review_priority"], "next")
+        self.assertFalse(unspecified["review_signals"]["country_presence_words"])
+        self.assertFalse(unspecified["review_signals"]["unrestricted_location_words"])
+        hybrid = review_metadata("WordPress Developer", dict(full, text="Hybrid with two office days"))
+        self.assertEqual(hybrid["review_priority"], "next")
+        self.assertTrue(hybrid["review_signals"]["onsite_words"])
+        self.assertFalse(hybrid["review_signals"]["country_presence_words"])
+        worldwide = review_metadata("WordPress Developer", dict(full, text="Work from anywhere."))
+        self.assertEqual(worldwide["review_priority"], "first")
+        self.assertFalse(worldwide["review_signals"]["country_presence_words"])
+
+        incidental = review_metadata("Paid Media Specialist", {"text": "WordPress is a bonus.", "text_status": "summary_only"})
+        self.assertEqual(incidental["review_priority"], "other")
+        self.assertEqual(incidental["review_text_status"], "summary_only")
+        self.assertEqual(review_metadata("WordPress Support", {})["review_text_status"], "unknown")
+        self.assertEqual(review_metadata("WordPress Support", {})["review_priority"], "next")
+
+    def test_collect_metadata_is_not_text_export_or_eligibility_filter(self):
+        shared = {"text": "Develop WordPress plugins remotely worldwide. Keep PRIVATE-SENTINEL here.", "text_status": "provided_text"}
+        candidates = [
+            {"title": "WordPress Developer", "employer": "Example", "url": "https://example.org/careers/wp", "source_ids": ["unknown"], "listing_evidence": shared},
+            {"title": "Senior WordPress Developer", "employer": "Example", "url": "https://example.org/careers/wp", "source_ids": ["unknown"], "listing_evidence": shared},
+            {"title": "Marketing", "employer": "Example", "url": "https://example.org/careers/marketing", "source_ids": ["unknown"], "listing_evidence":{"text":"WordPress is a bonus", "text_status":"summary_only"}},
+        ]
+        state={"tasks":{"one":{"status":"complete_query", "candidates":candidates}}}
+        plan={"sources":[], "tasks":[{"task_id":"one","base_url":"https://example.org/careers"}]}
+        reader=FakeReader({})
+        with patch("scripts.github_public_vacancy_search.run_batch",return_value=state), patch("scripts.github_public_vacancy_search.task_ready",return_value=False):
+            result=collect(plan,reader,".")
+        self.assertEqual(result["raw_candidates"],3)
+        self.assertEqual([x["title"] for x in result["candidates"]],[x["title"] for x in candidates])
+        self.assertEqual(result["review_priority_counts"],{"first":2,"next":0,"other":1})
+        self.assertEqual(result["link_attempts"],0)
+        self.assertEqual((result["verified_eligibility"],result["register_writes"],result["applications"]),(0,0,0))
+        self.assertNotIn("PRIVATE-SENTINEL",json.dumps(result))
+        self.assertFalse(reader.calls)
+
+    def test_canonical_wordpress_aliases_and_negative(self):
+        for phrase in ("Word Press", "Gutenberg", "ACF", "Advanced Custom Fields", "WP developer", "WP-engineer"):
+            self.assertTrue(review_metadata(phrase,{})["review_signals"]["wp_in_title"])
+        for phrase in ("Word spreadsheet", "Shopify Designer", "General web application developer"):
+            self.assertFalse(review_metadata(phrase,{})["review_signals"]["wp_in_title"])
+        candidates=[{"title":phrase,"employer":"Example","url":"https://example.org/careers/"+str(i),"source_ids":["unknown"],"listing_evidence":{}}
+                    for i,phrase in enumerate(("Gutenberg Developer","ACF Specialist","WP engineer","Word spreadsheet"))]
+        state={"tasks":{"one":{"status":"complete_query","candidates":candidates}}}
+        plan={"sources":[],"tasks":[{"task_id":"one","base_url":"https://example.org/careers"}]}
+        with patch("scripts.github_public_vacancy_search.run_batch",return_value=state), patch("scripts.github_public_vacancy_search.task_ready",return_value=False):
+            result=collect(plan,FakeReader({}),".")
+        self.assertEqual([x["title"] for x in result["candidates"]],["Gutenberg Developer","ACF Specialist","WP engineer"])
+        self.assertEqual(result["raw_candidates"],4)
+
+    def test_board_first_direct_later_preserves_sources_and_own_authority(self):
+        k=next(t for t in load_plan()["tasks"] if t["kind"]=="lever" and (t.get("registered_employer_hint") or {}).get("name")=="Kinsta")
+        board={"task_id":"board","base_url":"https://remotejobs.org/"}
+        plan={"sources":[],"tasks":[board,k]}
+        role=dict(ROW,source_ids=k["source_ids"],listing_evidence={"text":"WordPress support, fully remote worldwide.","text_status":"provided_text","scope":"tenant_listing"})
+        board_role=dict(ROW,url="https://remotejobs.org/remote-jobs/support-engineer-kinsta",apply_url_hint=URL,source_ids=["remotejobs-org"],
+                        listing_evidence={"text":"WordPress","text_status":"summary_only","scope":"bounded_discovery"})
+        # The board's explicit ATS hint and tenant role bind to the same job key.
+        # Only the independently authorized tenant observation can grant a GET.
+        for tenant,expect_pass in ((role,True),(dict(role,employer="Wrong employer"),False)):
+            state={"tasks":{"board":{"status":"complete_query","candidates":[board_role]},k["task_id"]:{"status":"complete_query","candidates":[tenant]}}}
+            reader=FakeReader({URL:page(),URL+"/apply":FORM})
+            with patch("scripts.github_public_vacancy_search.run_batch",return_value=state), patch("scripts.github_public_vacancy_search.task_ready",return_value=False):
+                result=collect(plan,reader,".")
+            self.assertEqual(result["raw_candidates"],2)
+            self.assertEqual(len(result["candidates"]),1)
+            row=result["candidates"][0]
+            self.assertEqual(row["source_ids"],sorted(set(k["source_ids"]+["remotejobs-org"])))
+            self.assertEqual(row["url"],URL)
+            self.assertEqual(row["review_text_status"],"provided_text")
+            self.assertEqual(row["review_priority"],"first")
+            self.assertEqual(result["link_attempts"],int(expect_pass))
+            self.assertEqual(row["status"],"link_pass" if expect_pass else "discovery_only")
+            self.assertEqual(reader.calls,[URL,URL+"/apply"] if expect_pass else [])
+
     def test_pinned_greenhouse_board_account(self):
         p=load_plan()
         row={"title":"Full Stack Web Engineer","employer":"Fueled","url":"https://job-boards.greenhouse.io/fueledcareers/jobs/5428960008","source_ids":["company-10up","greenhouse"]}

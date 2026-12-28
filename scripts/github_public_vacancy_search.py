@@ -12,14 +12,14 @@ from pathlib import Path
 from urllib.parse import urlsplit, urljoin
 
 from vacature_ingestion.source_batch import (
-    PublicReader, StopScan, digest, job_key, run_batch, safe_url, task_ready,
+    MATCH as KEYWORDS, PublicReader, StopScan, digest, job_key, run_batch, safe_url, task_ready,
+    _listing_preference,
 )
 from vacature_ingestion.ats_resolver import resolve_ats_url
 from vacature_engine.observations import is_role_specific_vacancy_url
 
 ROOT = Path(__file__).resolve().parents[1]
 PLAN = ROOT / "ingestion/github-public-plan.json"
-KEYWORDS = re.compile(r"\b(?:wordpress|woocommerce|elementor)\b", re.I)
 MAX_ROLES = 50
 NO_BOARD = {"remotejobs.org", "himalayas.app", "4dayweek.io", "jobicy.com",
             "linkedin.com", "indeed.com", "upwork.com", "fiverr.com",
@@ -28,6 +28,36 @@ NO_BOARD = {"remotejobs.org", "himalayas.app", "4dayweek.io", "jobicy.com",
 
 def norm(value):
     return " ".join(unicodedata.normalize("NFKC", value or "").casefold().split())
+
+# These literal wording signals are for operator triage only. They are not
+# evidence of job suitability, remote eligibility, or a working apply link.
+WP_WORK_WORDS = re.compile(r"\b(?:develop(?:er|ment|ing)?|engineer(?:ing)?|build(?:ing)?|maintain(?:ing)?|support|test(?:er|ing)?|design(?:er|ing)?|plugins?|themes?|gutenberg|acf)\b", re.I)
+REMOTE_WORDS = re.compile(r"\b(?:remote(?:ly)?|distributed|work from home|work from anywhere|fully remote)\b", re.I)
+UNRESTRICTED_WORDS = re.compile(r"\b(?:worldwide|work from anywhere|remote from anywhere|global remote|location independent|no geographic restrictions)\b", re.I)
+COUNTRY_PRESENCE_WORDS = re.compile(r"\b(?:must (?:be based|reside|live|remain|stay|be located|be authorized to work)|(?:citizens|residents) only|local residency required|work permit required|required work authorization|remote\s*[-–—,:]?\s+[a-z][a-z .-]{1,39}\s+only)\b", re.I)
+ONSITE_WORDS = re.compile(r"\b(?:hybrid|on[- ]?site|office attendance required|in[- ]person required)\b", re.I)
+REVIEW_BANDS = ("first", "next", "other")
+
+def review_metadata(title, listing):
+    body = listing.get("text") or ""
+    # Nearby work-related terms are merely a lexical flag (not a fit score).
+    wp_work = any(WP_WORK_WORDS.search(body[max(0, m.start()-96):m.end()+96])
+                  for m in KEYWORDS.finditer(body))
+    signals = {
+        "wp_in_title": bool(KEYWORDS.search(title)),
+        "wp_near_work_words": wp_work,
+        "remote_words": bool(REMOTE_WORDS.search(title + " " + body)),
+        "unrestricted_location_words": bool(UNRESTRICTED_WORDS.search(title + " " + body)),
+        "country_presence_words": bool(COUNTRY_PRESENCE_WORDS.search(title + " " + body)),
+        "onsite_words": bool(ONSITE_WORDS.search(title + " " + body)),
+    }
+    text_status = listing.get("text_status")
+    if text_status not in {"provided_text", "truncated", "summary_only", "missing"}:
+        text_status = "unknown"
+    wp_focus = signals["wp_in_title"] or signals["wp_near_work_words"]
+    first = wp_focus and signals["remote_words"] and signals["unrestricted_location_words"] and not (signals["country_presence_words"] or signals["onsite_words"])
+    return {"review_signals": signals, "review_text_status": text_status,
+            "review_priority": "first" if first else "next" if wp_focus else "other"}
 
 def public_label(value):
     return isinstance(value, str) and 0 < len(value.strip()) <= 240 and not re.search(r"@|https?://|[\x00-\x1f]",value)
@@ -177,27 +207,41 @@ def collect(plan, reader, directory):
     for _ in range(20):
         state=run_batch(plan,checkpoint,reader=reader,limit=8,workers=4,page_cap=6,resume_partial=True,retry_transient=False)
         if not any(task_ready(t,resume_partial=True) for t in state["tasks"].values()):break
-    rows=[];seen=set();n=0;checked=0
+    by_key={};n=0;checked=0
     for task in state["tasks"].values():
         for c in task["candidates"]:
             n+=1
             title,emp=c.get("title") or "",c.get("employer") or ""
-            text=(c.get("listing_evidence") or {}).get("text") or ""
+            listing=c.get("listing_evidence") or {}
+            text=listing.get("text") or ""
             if not KEYWORDS.search(title+" "+text) or not public_label(title) or (emp and not public_label(emp)):continue
             try:safe_url(c["url"])
             except (StopScan,ValueError,TypeError):continue
             try:key=job_key(c)
             except (StopScan,ValueError,KeyError):continue
-            if key in seen:continue
-            seen.add(key)
-            row={"title":title,"employer":emp,"url":c["url"],"source_ids":c.get("source_ids",[]),"status":"discovery_only"}
+            row={"title":title,"employer":emp,"url":c["url"],"source_ids":list(c.get("source_ids",[])),"status":"discovery_only"}
+            row.update(review_metadata(title,listing))
             hint=c.get("apply_url_hint")
             if public_role(hint):row["public_role_hint"]=hint
-            if checked < MAX_ROLES and authorized_collected(row,plan):
-                checked+=1
-                row.update(verify_role(row,reader))
-            rows.append(row)
-    return {"schema":"public-vacancy-discovery.v1","source_count":len(plan["sources"]),"task_count":len(plan["tasks"]),"raw_candidates":n,"link_attempts":checked,"candidates":rows,"task_statuses":{t["task_id"]:state["tasks"][t["task_id"]]["status"] for t in plan["tasks"]},"verified_eligibility":0,"register_writes":0,"applications":0}
+            # Authorize each original observation before adding provenance from
+            # duplicates. Never grant a link request based on the merged IDs.
+            authorized=authorized_collected(row,plan)
+            preference=(not authorized,*_listing_preference(c))
+            if key in by_key:
+                prior,_,prior_preference=by_key[key]
+                ids=sorted(set(prior["source_ids"]+row["source_ids"]))
+                if preference < prior_preference:
+                    by_key[key]=(row,authorized,preference)
+                by_key[key][0]["source_ids"]=ids
+            else:
+                by_key[key]=(row,authorized,preference)
+    rows=[]
+    for row,authorized,_ in by_key.values():
+        if checked < MAX_ROLES and authorized:
+            checked+=1
+            row.update(verify_role(row,reader))
+        rows.append(row)
+    return {"schema":"public-vacancy-discovery.v1","source_count":len(plan["sources"]),"task_count":len(plan["tasks"]),"raw_candidates":n,"link_attempts":checked,"review_priority_counts":{band:sum(r["review_priority"]==band for r in rows) for band in REVIEW_BANDS},"candidates":rows,"task_statuses":{t["task_id"]:state["tasks"][t["task_id"]]["status"] for t in plan["tasks"]},"verified_eligibility":0,"register_writes":0,"applications":0}
 
 def owner_page_links_role(row,reader):
     """Direct-employer pages need a genuine same-host public careers link."""
