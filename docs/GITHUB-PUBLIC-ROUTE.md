@@ -9,7 +9,7 @@ fit, no private history, no full page bodies and no register writes.
 
 One operator: run collect on request, use the existing authorized public search
 leg for unresolved links, supply independently verified exact public ATS role
-URLs to the verify mode. The fixed bridge on the VPS reviews public vacancy text;
+URLs or same-host employer careers-page + role URLs to the verify mode. The fixed bridge on the VPS reviews public vacancy text;
 the private controller alone does register deduplication, evidence validation and
 any authorized register write. A link pass is not GESCHIKT.
 

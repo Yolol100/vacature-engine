@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "Collect approved feeds or verify independently reviewed public ATS role URLs"
+        description: "Collect approved feeds or verify independently reviewed public role URLs"
         required: true
         type: choice
         default: collect
         options: [collect, verify]
       roles:
-        description: "Verify only: JSON array of public title, employer and exact role URL (no personal data)"
+        description: "Verify only: JSON array of public title, employer and exact role URL; direct roles also employer_url (no personal data)"
         required: false
         type: string
         default: '[]'
