@@ -172,15 +172,18 @@ def verify_role(row, reader):
     title,employer,url=(row.get(k) for k in ("title","employer","url"))
     result={"title":title,"employer":employer,"url":url,"status":"link_pending"}
     if not all(isinstance(x,str) and x.strip() for x in (title,employer,url)) or not public_role(url):
-        return result
+        return dict(result,reason="invalid_public_role")
     try:
         meta,raw=reader.get(url)
-        if meta["status"]!=200 or "html" not in meta["content_type"].lower():return result
+        if meta["status"]!=200 or "html" not in meta["content_type"].lower():
+            return dict(result,reason="role_page_unavailable")
         page=RolePage();page.feed(raw.decode("utf-8",errors="replace"));page.close()
         visible="\n".join(page.text)
         if (page.override or sum(norm(h)==norm(title) for h in page.headings)!=1
-                or norm(employer) not in norm(visible) or re.search(r"\b(?:no longer accepting applications|position has been filled|position is no longer active|ad has expired|job closed|vacature gesloten)\b",visible,re.I)):
-            return result
+                or norm(employer) not in norm(visible)):
+            return dict(result,reason="role_identity_unconfirmed")
+        if re.search(r"\b(?:no longer accepting applications|position has been filled|position is no longer active|ad has expired|job closed|vacature gesloten)\b",visible,re.I):
+            return dict(result,reason="closed_role")
         apply=candidate_form(page,url)
         for href,label in page.links:
             if apply:break
@@ -195,6 +198,8 @@ def verify_role(row, reader):
             break
         if apply:
             result.update(status="link_pass",checked_url=url,body_sha256=hashlib.sha256(raw).hexdigest())
+        else:
+            result["reason"]="application_route_unconfirmed"
         return result
     except StopScan as e:
         result["reason"]=e.reason if re.fullmatch(r"[a-z0-9_]{1,80}",e.reason) else "source_unavailable"
@@ -276,6 +281,8 @@ def collect(plan, reader, directory):
         if checked < MAX_ROLES and authorized:
             checked+=1
             row.update(verify_role(row,reader))
+        else:
+            row["reason"]="link_budget_deferred" if authorized else "no_independently_authorized_observation"
         rows.append(row)
     # Comma OR batches; status is shared, not a result count or proof for
     # every individual family. Each supplemental query is capped at one page.
