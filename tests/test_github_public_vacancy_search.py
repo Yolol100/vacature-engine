@@ -66,11 +66,65 @@ class GithubPublicTests(unittest.TestCase):
         result=verify_role(ROW,r)
         self.assertEqual(result["status"],"link_pass")
         self.assertEqual(result["checked_url"],URL)
+        self.assertNotIn("reason",result)
         self.assertEqual(r.calls,[URL,URL+"/apply"])
-    def test_wrong_heading_or_missing_apply(self):
-        for h in [page("Different role"),page(apply=False)]:
-            r=FakeReader({URL:h})
-            self.assertEqual(verify_role(ROW,r)["status"],"link_pending")
+    def test_pending_reasons_are_bounded_and_do_not_export_page(self):
+        from vacature_ingestion.source_batch import StopScan
+        cases=[
+            (dict(ROW,url="https://remotejobs.org/remote-jobs/wordpress-developer"), {}, "invalid_public_role", []),
+            (ROW, {URL:page("Different role")}, "role_identity_unconfirmed", [URL]),
+            (ROW, {URL:page(apply=False)}, "application_route_unconfirmed", [URL]),
+            (ROW, {URL:page(apply=False)+"<p>job closed PRIVATE-SENTINEL</p>"}, "closed_role", [URL]),
+            (ROW, {URL:page(),URL+"/apply":"<p>Not a role form</p>"},
+             "application_route_unconfirmed", [URL,URL+"/apply"]),
+        ]
+        for row,pages,reason,calls in cases:
+            with self.subTest(reason=reason):
+                reader=FakeReader(pages)
+                out=verify_role(row,reader)
+                self.assertEqual((out["status"],out["reason"]),("link_pending",reason))
+                self.assertEqual(reader.calls,calls)
+                self.assertNotIn("PRIVATE-SENTINEL",json.dumps(out))
+        for status,ctype in ((404,"text/html"),(200,"application/json")):
+            reader=FakeReader({})
+            with patch.object(reader,"get",return_value=({"status":status,"content_type":ctype},b"PRIVATE-SENTINEL")):
+                out=verify_role(ROW,reader)
+            self.assertEqual(out["reason"],"role_page_unavailable")
+            self.assertNotIn("PRIVATE-SENTINEL",json.dumps(out))
+        for provider_reason,expected in (("http_301_no_redirect_or_retry","http_301_no_redirect_or_retry"),
+                                         ("raw secret?=PRIVATE-SENTINEL","source_unavailable")):
+            reader=FakeReader({})
+            with patch.object(reader,"get",side_effect=StopScan(provider_reason)):
+                self.assertEqual(verify_role(ROW,reader)["reason"],expected)
+        reader=FakeReader({})
+        with patch.object(reader,"get",side_effect=OSError("PRIVATE-SENTINEL")):
+            self.assertEqual(verify_role(ROW,reader)["reason"],"source_unavailable")
+
+    def test_discovery_reason_distinguishes_authority_from_actual_budget(self):
+        from scripts.github_public_vacancy_search import MAX_ROLES
+        self.assertEqual(MAX_ROLES,50)
+        candidates=[{"title":"WordPress Developer "+str(i),"employer":"Example",
+                     "url":"https://example.org/careers/wp-"+str(i),"source_ids":["unknown"],
+                     "listing_evidence":{"text":"WordPress PRIVATE-SENTINEL","text_status":"provided_text"}}
+                    for i in range(MAX_ROLES+2)]
+        state={"tasks":{"one":{"status":"complete_query","candidates":candidates}}}
+        plan={"sources":[],"tasks":[{"task_id":"one","base_url":"https://example.org/careers"}]}
+        reader=FakeReader({})
+        with patch("scripts.github_public_vacancy_search.run_batch",return_value=state), \
+                patch("scripts.github_public_vacancy_search.task_ready",return_value=False), \
+                patch("scripts.github_public_vacancy_search.authorized_collected",
+                      side_effect=lambda row,plan: row["url"] != candidates[-1]["url"]), \
+                patch("scripts.github_public_vacancy_search.verify_role",
+                      side_effect=lambda row,reader: {"status":"link_pass","checked_url":row["url"]}) as verify:
+            result=collect(plan,reader,".")
+        self.assertEqual((result["raw_candidates"],len(result["candidates"]),result["link_attempts"],verify.call_count),(52,52,50,50))
+        self.assertTrue(all(row["status"]=="link_pass" and "reason" not in row for row in result["candidates"][:50]))
+        self.assertEqual([(row["status"],row["reason"]) for row in result["candidates"][-2:]],[
+            ("discovery_only","link_budget_deferred"),
+            ("discovery_only","no_independently_authorized_observation")])
+        self.assertEqual((result["verified_eligibility"],result["register_writes"],result["applications"]),(0,0,0))
+        self.assertNotIn("PRIVATE-SENTINEL",json.dumps(result))
+        self.assertFalse(reader.calls)
     def test_reject_generic_or_board(self):
         self.assertFalse(public_role("https://remotejobs.org/remote-jobs/wordpress-dev-company"))
         self.assertFalse(public_role("https://jobs.lever.co/kinsta"))
@@ -80,6 +134,7 @@ class GithubPublicTests(unittest.TestCase):
         r=FakeReader({})
         result=verify_batch(json.dumps([dict(ROW,url="https://remotejobs.org/remote-jobs/wordpress-dev-company")]),r)
         self.assertEqual(result["candidates"][0]["status"],"link_pending")
+        self.assertEqual(result["candidates"][0]["reason"],"public_controller_review_required")
         self.assertFalse(r.calls)
     def test_review_metadata_prioritizes_but_never_decides_fit(self):
         full = {"text": "Develop WordPress plugins. Fully remote worldwide.", "text_status": "provided_text"}
