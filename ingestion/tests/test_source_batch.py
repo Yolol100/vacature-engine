@@ -219,6 +219,25 @@ class SourceBatchTests(unittest.TestCase):
         s.update(page=2,cursor=a["next"])
         self.assertIn("cursor=opaque%2B%2F%3D",task_url(t,s))
         with self.assertRaises(ValueError):parse_page(t,task_url(t,s),encoded({"jobs":[],"hasMore":True}),{},s)
+    def test_public_jobicy_family_batch_has_one_page_cap_and_no_resume(self):
+        from vacature_ingestion.source_batch import PUBLIC_ROLE_FAMILY_SCOPE
+        p=plan_for(row("jobicy-api","https://jobicy.com/api/jobs"))
+        t=p["tasks"][0]
+        t.update(scope=PUBLIC_ROLE_FAMILY_SCOPE,public_github_collection=True,params={"tag":"WordPress developer,WooCommerce developer","count":100})
+        p["tasks"]=[t]
+        p["plan_sha256"]=digest({k:v for k,v in p.items() if k!="plan_sha256"})
+        first=task_url(t,{"cursor":None})
+        reader=FixtureReader({first:{"jobs":[record()],"nextCursor":"opaque+/="}})
+        with tempfile.TemporaryDirectory() as td:
+            path=Path(td)/"state.json"
+            state=run_batch(p,path,reader=reader,limit=1,workers=1,page_cap=6,resume_partial=True)
+            result=state["tasks"][t["task_id"]]
+            self.assertEqual(result["status"],"partial")
+            self.assertEqual(result["reason"],"provider_page_cap_reached_cursor_preserved")
+            self.assertEqual(result["cursor"],"opaque+/=")
+            run_batch(p,path,reader=reader,limit=1,workers=1,page_cap=6,resume_partial=True)
+            self.assertEqual(reader.urls,[first])
+
     def test_repeated_page_blocked(self):
         p=plan_for(row("himalayas","https://himalayas.app/jobs"))
         t=p["tasks"][0];s=initial_state(p)["tasks"][t["task_id"]];u=task_url(t,s);raw=encoded({"jobs":[record()]})

@@ -264,7 +264,11 @@
         "73cd948cf309518591eb9c97",
         "6ae92efb4fd75806697222cc",
         "de2ea05a7a144d76cf690593",
-        "adc62f36a82af33e8233f17d"
+        "adc62f36a82af33e8233f17d",
+        "7294adf41424cdeea9ff3cab",
+        "d5127e09a8baab238f5dea8b",
+        "093610c7edea582a6b7b944b",
+        "ef20e369c986762359d0e4b0"
       ]
     },
     {
@@ -1128,6 +1132,58 @@
         "working-nomads"
       ],
       "task_id": "ff0eda90fa251029d7382548"
+    },
+    {
+      "base_url": "https://jobicy.com/api/jobs",
+      "kind": "jobicy",
+      "params": {
+        "count": 100,
+        "tag": "WordPress developer,WooCommerce developer,PHP plugin theme engineer,Full stack web software engineer,CMS engineer frontend developer"
+      },
+      "scope": "public_role_family_query",
+      "source_ids": [
+        "jobicy-api"
+      ],
+      "task_id": "7294adf41424cdeea9ff3cab"
+    },
+    {
+      "base_url": "https://jobicy.com/api/jobs",
+      "kind": "jobicy",
+      "params": {
+        "count": 100,
+        "tag": "Elementor Gutenberg ACF developer,UX UI web designer,WordPress platform hosting engineer,Technical support engineer"
+      },
+      "scope": "public_role_family_query",
+      "source_ids": [
+        "jobicy-api"
+      ],
+      "task_id": "d5127e09a8baab238f5dea8b"
+    },
+    {
+      "base_url": "https://jobicy.com/api/jobs",
+      "kind": "jobicy",
+      "params": {
+        "count": 100,
+        "tag": "Happiness VIP support engineer,QA plugin tester,Performance accessibility technical SEO,Website manager,Implementation migration consultant"
+      },
+      "scope": "public_role_family_query",
+      "source_ids": [
+        "jobicy-api"
+      ],
+      "task_id": "093610c7edea582a6b7b944b"
+    },
+    {
+      "base_url": "https://jobicy.com/api/jobs",
+      "kind": "jobicy",
+      "params": {
+        "count": 100,
+        "tag": "Technical lead,Direct freelance ZZP engineer"
+      },
+      "scope": "public_role_family_query",
+      "source_ids": [
+        "jobicy-api"
+      ],
+      "task_id": "ef20e369c986762359d0e4b0"
     }
   ]
 }

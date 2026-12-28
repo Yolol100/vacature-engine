@@ -46,6 +46,8 @@ from .recruitee_public import (
     SHOPWARE_SOURCE, SHOPWARE_CAREERS, SHOPWARE_FEED,
 )
 
+PUBLIC_ROLE_FAMILY_SCOPE = "public_role_family_query"
+
 RETIRED_SOURCE_IDS = frozenset({"google-jobs", "serpapi", "searxng"})
 TERMS = ("wordpress", "woocommerce", "elementor", "gutenberg", "acf")
 MATCH = re.compile(r"\b(?:word\s?press|woocommerce|elementor|gutenberg|advanced custom fields|acf|wp[- ]developer|wp[- ]engineer)\b", re.I)
@@ -2108,8 +2110,13 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                     raise
                 except (OSError,http.client.HTTPException,ValueError,RecursionError):
                     raise StopScan("legacy_remotejobs_checkpoint_unverifiable","unavailable")
-            page_limit=(min(2, len(s["pages"])+remaining)
-                        if task["kind"]=="remotejobs" else len(s["pages"])+remaining)
+            family_query=(task.get("public_github_collection") is True
+                and task.get("scope")==PUBLIC_ROLE_FAMILY_SCOPE
+                and task["kind"]=="jobicy" and task["base_url"]=="https://jobicy.com/api/jobs"
+                and task["source_ids"]==["jobicy-api"])
+            provider_page_limit=2 if task["kind"]=="remotejobs" else 1 if family_query else None
+            page_limit=(min(provider_page_limit,len(s["pages"])+remaining)
+                        if provider_page_limit is not None else len(s["pages"])+remaining)
             while len(s["pages"])<page_limit:
                 url=task_url(task,s)
                 s["attempted_at"]=now()
@@ -2181,7 +2188,7 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
                     if len(s["pages"])>=page_limit:
                         s["status"]="partial"
                         s["reason"]=("provider_page_cap_reached_cursor_preserved"
-                                     if task["kind"]=="remotejobs" and len(s["pages"])>=2
+                                     if provider_page_limit is not None and len(s["pages"])>=provider_page_limit
                                      else "page_budget_reached_cursor_preserved")
                 # A terminal page and its completion timestamp are one atomic
                 # checkpoint. Intermediate pages are still saved before the
@@ -2192,7 +2199,7 @@ def _run_batch(plan,path,*,reader=None,limit=32,workers=4,page_cap=6,resume_part
             if s["status"]=="in_progress":
                 s["status"]="partial"
                 s["reason"]=("provider_page_cap_reached_cursor_preserved"
-                             if task["kind"]=="remotejobs" and len(s["pages"])>=2
+                             if provider_page_limit is not None and len(s["pages"])>=provider_page_limit
                              else "page_budget_reached_cursor_preserved")
         except StopScan as e:
             s["status"],s["reason"],s["http_status"]=e.status,e.reason,e.http_status

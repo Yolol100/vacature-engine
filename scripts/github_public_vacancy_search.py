@@ -13,7 +13,7 @@ from urllib.parse import urlsplit, urljoin
 
 from vacature_ingestion.source_batch import (
     MATCH as KEYWORDS, PublicReader, StopScan, digest, job_key, run_batch, safe_url, task_ready,
-    _listing_preference,
+    _listing_preference, PUBLIC_ROLE_FAMILY_SCOPE,
 )
 from vacature_ingestion.ats_resolver import resolve_ats_url
 from vacature_engine.observations import is_role_specific_vacancy_url
@@ -91,10 +91,25 @@ def load_plan():
     plan = json.loads(PLAN.read_bytes())
     if set(plan) != {"source_strategy", "sources", "tasks"} or plan["source_strategy"] != "api_ats_feed_first":
         raise ValueError("reviewed_public_plan_required")
-    if len(plan["sources"]) != 33 or len(plan["tasks"]) != 54:
+    if len(plan["sources"]) != 33 or len(plan["tasks"]) != 58:
         raise ValueError("reviewed_inventory_changed")
+    role_tasks=[t for t in plan["tasks"] if t.get("scope")==PUBLIC_ROLE_FAMILY_SCOPE]
+    if len(role_tasks)!=4:
+        raise ValueError("reviewed_role_family_inventory_changed")
+    terms=[]
+    for t in role_tasks:
+        params=t.get("params",{})
+        tag=params.get("tag")
+        if (t["kind"]!="jobicy" or t["base_url"]!="https://jobicy.com/api/jobs"
+                or t["source_ids"]!=["jobicy-api"] or set(params)!={"count","tag"} or params["count"]!=100
+                or not isinstance(tag,str) or not 2<=len(tag)<=140
+                or any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 -]{1,79}",term) for term in tag.split(","))):
+            raise ValueError("invalid_role_family_query")
+        terms.extend(tag.split(","))
+    if len(terms)!=16 or len({norm(term) for term in terms})!=16:
+        raise ValueError("reviewed_role_family_inventory_changed")
     ids = {x["source_id"] for x in plan["sources"]}
-    if len(ids) != 33 or len({x["task_id"] for x in plan["tasks"]}) != 54:
+    if len(ids) != 33 or len({x["task_id"] for x in plan["tasks"]}) != 58:
         raise ValueError("duplicate_source_or_task")
     for t in plan["tasks"]:
         if t["kind"] == "html" or not set(t["source_ids"]) <= ids:
@@ -262,7 +277,12 @@ def collect(plan, reader, directory):
             checked+=1
             row.update(verify_role(row,reader))
         rows.append(row)
-    return {"schema":"public-vacancy-discovery.v1","source_count":len(plan["sources"]),"task_count":len(plan["tasks"]),"raw_candidates":n,"link_attempts":checked,"review_priority_counts":{band:sum(r["review_priority"]==band for r in rows) for band in REVIEW_BANDS},"candidates":rows,"task_statuses":{t["task_id"]:state["tasks"][t["task_id"]]["status"] for t in plan["tasks"]},"verified_eligibility":0,"register_writes":0,"applications":0}
+    # Comma OR batches; status is shared, not a result count or proof for
+    # every individual family. Each supplemental query is capped at one page.
+    family_queries=[{"task_id":t["task_id"],"provider":"jobicy","families":t["params"]["tag"].split(","),
+                     "status":state["tasks"][t["task_id"]]["status"]}
+                    for t in plan["tasks"] if t.get("scope")==PUBLIC_ROLE_FAMILY_SCOPE]
+    return {"schema":"public-vacancy-discovery.v1","role_family_queries":family_queries,"source_count":len(plan["sources"]),"task_count":len(plan["tasks"]),"raw_candidates":n,"link_attempts":checked,"review_priority_counts":{band:sum(r["review_priority"]==band for r in rows) for band in REVIEW_BANDS},"candidates":rows,"task_statuses":{t["task_id"]:state["tasks"][t["task_id"]]["status"] for t in plan["tasks"]},"verified_eligibility":0,"register_writes":0,"applications":0}
 
 def owner_page_links_role(row,reader):
     """Direct-employer pages need a genuine same-host public careers link."""
