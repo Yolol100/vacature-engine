@@ -154,10 +154,20 @@ def authorized_collected(row, plan):
         hint=task.get("registered_employer_hint") or {}
         if hint.get("source_id") not in row.get("source_ids",[]) or norm(hint.get("name"))!=norm(emp):
             continue
-        if host==urlsplit(task["base_url"]).hostname:return True
+        base=urlsplit(task["base_url"])
         resolved=resolve_ats_url(url)
+        if task["kind"]=="greenhouse":
+            # The pinned feed ends in /jobs, not the board tenant. Do not
+            # authorize an API/listing URL or a different provider/account.
+            match=re.fullmatch(r"/v1/boards/([A-Za-z0-9][A-Za-z0-9_-]{0,80})/jobs/?",base.path)
+            if (base.hostname=="boards-api.greenhouse.io" and match and resolved
+                    and resolved["provider"]=="greenhouse"
+                    and norm(resolved["account"])==norm(match.group(1))):
+                return True
+            continue
+        if host==base.hostname:return True
         if resolved and resolved["provider"]==task["kind"]:
-            account=urlsplit(task["base_url"]).path.rstrip("/").rsplit("/",1)[-1]
+            account=base.path.rstrip("/").rsplit("/",1)[-1]
             if norm(resolved["account"])==norm(account):return True
     return False
 
