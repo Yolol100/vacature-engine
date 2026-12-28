@@ -411,6 +411,22 @@ class TenantBatchFollowupTests(unittest.TestCase):
         with self.assertRaises(ValueError):parse_page(task,task_url(task,state),encoded({"name":"Other","jobs":[first]}),{},state)
         with self.assertRaises(ValueError):parse_page(task,task_url(task,state),encoded({"name":"Human Made, makers of Altis DXP","jobs":[{**first,"state":"draft"}]}),{},state)
 
+    def test_public_workable_preserves_only_explicit_tenant_url(self):
+        p=self.tenant_plan("workable","humanmade",employer="Human Made")
+        task=p["tasks"][0]; state=initial_state(p)["tasks"][task["task_id"]]
+        task=dict(task,public_github_collection=True)
+        opaque="https://apply.workable.com/j/ABC123"
+        scoped="https://apply.workable.com/humanmade/j/ABC123"
+        r=record(shortcode="ABC123",shortlink=opaque,url=scoped)
+        def parse(item):
+            return parse_page(task,task_url(task,state),encoded({"name":"Human Made, makers of Altis DXP","jobs":[item]}),{},state)["candidates"][0]
+        self.assertEqual(parse(r)["url"],scoped)
+        self.assertEqual(parse(dict(r,url=opaque))["url"],opaque)
+        self.assertEqual(parse(dict(r,detail_url="https://example.org/careers/fake"))["url"],scoped)
+        self.assertEqual(parse(dict(r,url="https://apply.workable.com/wrong/j/ABC123"))["url"],opaque)
+        for bad in ("https://apply.workable.com/wrong/j/ABC123","http://apply.workable.com/humanmade/j/ABC123"):
+            with self.assertRaises(ValueError):parse(dict(r,shortlink=bad,url=bad))
+
     def test_verified_employer_route_bindings(self):
         source=row("company-netguru","https://apply.workable.com/netguru/","employer_direct","official_careers")
         provider=row("workable","https://apply.workable.com/","ats","public_api")

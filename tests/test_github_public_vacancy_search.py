@@ -57,7 +57,7 @@ class GithubPublicTests(unittest.TestCase):
         self.assertEqual(restriction["review_priority"], "next")
         self.assertTrue(restriction["review_signals"]["country_presence_words"])
         unspecified = review_metadata("WordPress Developer", dict(full, text="Fully remote."))
-        self.assertEqual(unspecified["review_priority"], "next")
+        self.assertEqual(unspecified["review_priority"], "first")
         self.assertFalse(unspecified["review_signals"]["country_presence_words"])
         self.assertFalse(unspecified["review_signals"]["unrestricted_location_words"])
         hybrid = review_metadata("WordPress Developer", dict(full, text="Hybrid with two office days"))
@@ -72,7 +72,7 @@ class GithubPublicTests(unittest.TestCase):
         self.assertEqual(incidental["review_priority"], "other")
         self.assertEqual(incidental["review_text_status"], "summary_only")
         self.assertEqual(review_metadata("WordPress Support", {})["review_text_status"], "unknown")
-        self.assertEqual(review_metadata("WordPress Support", {})["review_priority"], "next")
+        self.assertEqual(review_metadata("WordPress Support", {})["review_priority"], "first")
 
     def test_collect_metadata_is_not_text_export_or_eligibility_filter(self):
         shared = {"text": "Develop WordPress plugins remotely worldwide. Keep PRIVATE-SENTINEL here.", "text_status": "provided_text"}
@@ -132,6 +132,45 @@ class GithubPublicTests(unittest.TestCase):
             self.assertEqual(result["link_attempts"],int(expect_pass))
             self.assertEqual(row["status"],"link_pass" if expect_pass else "discovery_only")
             self.assertEqual(reader.calls,[URL,URL+"/apply"] if expect_pass else [])
+
+    def test_title_and_deliverable_priority_not_incidental(self):
+        full={"text_status":"provided_text"}
+        core=[
+            ("WordPress Developer","Remote"),
+            ("Gutenberg Engineer","Fully remote"),
+            ("ACF Developer","Remote"),
+            ("PHP Developer","Develop WordPress plugins. Fully remote worldwide."),
+            ("Web Designer","Build websites using WordPress. Work from anywhere."),
+        ]
+        adjacent=[
+            ("Marketing Operations Manager","Build marketing campaigns. WordPress experience is a bonus. Remote worldwide."),
+            ("Copywriter","WordPress familiarity. Develop compelling articles. Remote worldwide."),
+            ("Ruby on Rails Engineer","Develop Rails APIs. Our WordPress product is growing. Work from anywhere."),
+            ("Customer Support Specialist","Support customers via API. WordPress knowledge desired. Work from anywhere."),
+            ("Graphic Designer","Design graphics. WordPress exposure useful. Fully remote worldwide."),
+        ]
+        self.assertTrue(all(review_metadata(t,dict(full,text=b))["review_priority"]=="first" for t,b in core))
+        self.assertTrue(all(review_metadata(t,dict(full,text=b))["review_priority"]!="first" for t,b in adjacent))
+
+    def test_scoped_workable_preferred_only_with_independent_authority(self):
+        t=next(t for t in load_plan()["tasks"] if t["kind"]=="workable" and (t.get("registered_employer_hint") or {}).get("name")=="Rocket.net")
+        opaque="https://apply.workable.com/j/ABC123"
+        scoped="https://apply.workable.com/rocket-dot-n-et/j/ABC123"
+        title="WordPress Developer"
+        row={"title":title,"employer":"Rocket.net","source_ids":t["source_ids"],"listing_evidence":{"text":"Build WordPress plugins.","scope":"tenant_listing","text_status":"provided_text"}}
+        self.assertTrue(authorized_collected(dict(row,url=scoped),{"tasks":[t]}))
+        self.assertTrue(authorized_collected(dict(row,url=opaque),{"tasks":[t]}))
+        for bad in ("https://apply.workable.com/wrong/j/ABC123","http://apply.workable.com/rocket-dot-n-et/j/ABC123"):
+            self.assertFalse(authorized_collected(dict(row,url=bad),{"tasks":[t]}))
+        plan={"sources":[],"tasks":[t]}
+        state={"tasks":{t["task_id"]:{"status":"complete_query","candidates":[dict(row,url=opaque),dict(row,url=scoped)]}}}
+        role=f'<h1>{title}</h1><p>Rocket.net</p><form action=""><input name="full_name"><input type="email"><button>Apply</button></form>'
+        reader=FakeReader({scoped:role})
+        with patch("scripts.github_public_vacancy_search.run_batch",return_value=state), patch("scripts.github_public_vacancy_search.task_ready",return_value=False):
+            result=collect(plan,reader,".")
+        self.assertEqual(len(result["candidates"]),1)
+        self.assertEqual(result["candidates"][0]["checked_url"],scoped)
+        self.assertEqual(reader.calls,[scoped])
 
     def test_pinned_greenhouse_board_account(self):
         p=load_plan()

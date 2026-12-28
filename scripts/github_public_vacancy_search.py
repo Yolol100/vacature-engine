@@ -32,6 +32,15 @@ def norm(value):
 # These literal wording signals are for operator triage only. They are not
 # evidence of job suitability, remote eligibility, or a working apply link.
 WP_WORK_WORDS = re.compile(r"\b(?:develop(?:er|ment|ing)?|engineer(?:ing)?|build(?:ing)?|maintain(?:ing)?|support|test(?:er|ing)?|design(?:er|ing)?|plugins?|themes?|gutenberg|acf)\b", re.I)
+# Require a bounded work/deliverable phrase in the same clause, not merely
+# nearby generic terms such as marketing, support or company descriptions.
+WP_DELIVERABLE_WORDS = r"\b(?:plugins?|themes?|websites?|sites?|pages?|blocks?|CMS|hosting|platform|development|support|testing)\b"
+WP_TASK_VERBS = r"\b(?:build(?:s|ing)?|develop(?:s|ing|ment)?|maintain(?:s|ing)?|customiz(?:e|es|ing)|implement(?:s|ing)?|test(?:s|ing)?|debug(?:s|ging)?|troubleshoot(?:s|ing)?|design(?:s|ing)?|optimi[sz](?:e|es|ing)|migrat(?:e|es|ing)|support(?:s|ing)?|manag(?:e|es|ing))\b"
+WP_TASK_PHRASE = re.compile(
+    rf"(?:{WP_TASK_VERBS}[^\n.;!?]{{0,35}}{KEYWORDS.pattern}[^\n.;!?]{{0,25}}{WP_DELIVERABLE_WORDS}|"
+    rf"{WP_TASK_VERBS}[^\n.;!?]{{0,25}}{WP_DELIVERABLE_WORDS}[^\n.;!?]{{0,25}}{KEYWORDS.pattern}|"
+    rf"{KEYWORDS.pattern}[^\n.;!?]{{0,20}}{WP_DELIVERABLE_WORDS}[^\n.;!?]{{0,25}}{WP_TASK_VERBS}|"
+    rf"{KEYWORDS.pattern}\s+(?:(?:plugin|theme|site|hosting)\s+)?(?:development|support|testing|maintenance)\b)", re.I)
 REMOTE_WORDS = re.compile(r"\b(?:remote(?:ly)?|distributed|work from home|work from anywhere|fully remote)\b", re.I)
 UNRESTRICTED_WORDS = re.compile(r"\b(?:worldwide|work from anywhere|remote from anywhere|global remote|location independent|no geographic restrictions)\b", re.I)
 COUNTRY_PRESENCE_WORDS = re.compile(r"\b(?:must (?:be based|reside|live|remain|stay|be located|be authorized to work)|(?:citizens|residents) only|local residency required|work permit required|required work authorization|remote\s*[-–—,:]?\s+[a-z][a-z .-]{1,39}\s+only)\b", re.I)
@@ -46,6 +55,7 @@ def review_metadata(title, listing):
     signals = {
         "wp_in_title": bool(KEYWORDS.search(title)),
         "wp_near_work_words": wp_work,
+        "wp_task_phrase_words": bool(WP_TASK_PHRASE.search(body)),
         "remote_words": bool(REMOTE_WORDS.search(title + " " + body)),
         "unrestricted_location_words": bool(UNRESTRICTED_WORDS.search(title + " " + body)),
         "country_presence_words": bool(COUNTRY_PRESENCE_WORDS.search(title + " " + body)),
@@ -54,8 +64,9 @@ def review_metadata(title, listing):
     text_status = listing.get("text_status")
     if text_status not in {"provided_text", "truncated", "summary_only", "missing"}:
         text_status = "unknown"
-    wp_focus = signals["wp_in_title"] or signals["wp_near_work_words"]
-    first = wp_focus and signals["remote_words"] and signals["unrestricted_location_words"] and not (signals["country_presence_words"] or signals["onsite_words"])
+    wp_focus = signals["wp_in_title"] or signals["wp_task_phrase_words"]
+    restricted = signals["country_presence_words"] or signals["onsite_words"]
+    first = not restricted and (signals["wp_in_title"] or (signals["wp_task_phrase_words"] and bool(WP_WORK_WORDS.search(title)) and signals["remote_words"] and signals["unrestricted_location_words"]))
     return {"review_signals": signals, "review_text_status": text_status,
             "review_priority": "first" if first else "next" if wp_focus else "other"}
 
@@ -195,6 +206,15 @@ def authorized_collected(row, plan):
                     and norm(resolved["account"])==norm(match.group(1))):
                 return True
             continue
+        if task["kind"]=="workable":
+            account="rocket-dot-n-et" if base.path=="/api/v1/widget/accounts/587418" else base.path.rstrip("/").rsplit("/",1)[-1]
+            path=urlsplit(url).path
+            if (host=="apply.workable.com" and base.hostname==host
+                    and (re.fullmatch(r"/j/[A-Za-z0-9_-]+/?",path)
+                         or (resolved and resolved["provider"]=="workable" and norm(resolved["account"])==norm(account)
+                             and re.fullmatch(r"/[A-Za-z0-9_-]+/j/[A-Za-z0-9_-]+/?",path)))):
+                return True
+            continue
         if host==base.hostname:return True
         if resolved and resolved["provider"]==task["kind"]:
             account=base.path.rstrip("/").rsplit("/",1)[-1]
@@ -226,7 +246,8 @@ def collect(plan, reader, directory):
             # Authorize each original observation before adding provenance from
             # duplicates. Never grant a link request based on the merged IDs.
             authorized=authorized_collected(row,plan)
-            preference=(not authorized,*_listing_preference(c))
+            explicit_workable=authorized and urlsplit(row["url"]).hostname=="apply.workable.com" and bool(resolve_ats_url(row["url"]))
+            preference=(not authorized,not explicit_workable,*_listing_preference(c))
             if key in by_key:
                 prior,_,prior_preference=by_key[key]
                 ids=sorted(set(prior["source_ids"]+row["source_ids"]))
