@@ -23,9 +23,44 @@ FORM=f'<h2>{TITLE}</h2><form action=""><input name="full_name"><input type="emai
 class GithubPublicTests(unittest.TestCase):
     def test_reviewed_scope(self):
         p=load_plan()
-        self.assertEqual((len(p["sources"]),len(p["tasks"])),(33,54))
+        self.assertEqual((len(p["sources"]),len(p["tasks"])),(33,58))
         self.assertTrue(all(t["kind"]!="html" for t in p["tasks"]))
         self.assertTrue(all("posted_after" not in t["params"] for t in p["tasks"] if t["kind"]=="fourdayweek"))
+    def test_role_family_query_coverage_and_scope(self):
+        from vacature_ingestion.source_batch import PUBLIC_ROLE_FAMILY_SCOPE, task_url
+        from urllib.parse import urlsplit, parse_qs
+        p=load_plan()
+        supplemental=[t for t in p["tasks"] if t["scope"]==PUBLIC_ROLE_FAMILY_SCOPE]
+        self.assertEqual(len(supplemental),4)
+        expected=[
+            "WordPress developer","WooCommerce developer","PHP plugin theme engineer","Full stack web software engineer","CMS engineer frontend developer",
+            "Elementor Gutenberg ACF developer","UX UI web designer","WordPress platform hosting engineer","Technical support engineer",
+            "Happiness VIP support engineer","QA plugin tester","Performance accessibility technical SEO","Website manager","Implementation migration consultant",
+            "Technical lead","Direct freelance ZZP engineer",
+        ]
+        self.assertEqual([term for t in supplemental for term in t["params"]["tag"].split(",")],expected)
+        core={"wordpress","woocommerce","elementor","gutenberg","acf"}
+        for kind in ("himalayas","remotejobs","jobicy","fourdayweek"):
+            self.assertEqual({t["params"].get("tag") if kind=="jobicy" else t["params"].get("q") for t in p["tasks"] if t["kind"]==kind and t not in supplemental},core)
+        for t in supplemental:
+            self.assertEqual((t["kind"],t["base_url"],t["source_ids"]),("jobicy","https://jobicy.com/api/jobs",["jobicy-api"]))
+            self.assertLessEqual(len(t["params"]["tag"]),140)
+            self.assertEqual(parse_qs(urlsplit(task_url(t,{"cursor":None})).query),{"count":["100"],"tag":[t["params"]["tag"]]})
+        j=next(s for s in p["sources"] if s["source_id"]=="jobicy-api")
+        self.assertEqual(set(j["task_ids"]),{t["task_id"] for t in p["tasks"] if t["kind"]=="jobicy"})
+        self.assertEqual(len(p["tasks"])-len(supplemental),54)
+
+    def test_family_batch_status_not_individual_result_claim(self):
+        from vacature_ingestion.source_batch import PUBLIC_ROLE_FAMILY_SCOPE
+        t={"task_id":"one","base_url":"https://jobicy.com/api/jobs","kind":"jobicy",
+           "scope":PUBLIC_ROLE_FAMILY_SCOPE,"params":{"count":100,"tag":"WordPress developer,WooCommerce developer"},"source_ids":["jobicy-api"]}
+        state={"tasks":{"one":{"status":"partial","candidates":[]}}}
+        with patch("scripts.github_public_vacancy_search.run_batch",return_value=state), patch("scripts.github_public_vacancy_search.task_ready",return_value=False):
+            result=collect({"sources":[],"tasks":[t]},FakeReader({}),".")
+        self.assertEqual(result["role_family_queries"],[{"task_id":"one","provider":"jobicy","families":["WordPress developer","WooCommerce developer"],"status":"partial"}])
+        self.assertEqual(result["verified_eligibility"],0)
+        self.assertEqual(result["link_attempts"],0)
+
     def test_lever_h2_and_role_form(self):
         r=FakeReader({URL:page(),URL+"/apply":FORM})
         result=verify_role(ROW,r)
