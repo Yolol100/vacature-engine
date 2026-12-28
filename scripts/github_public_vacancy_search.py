@@ -1,0 +1,213 @@
+"""Manual public collection and role-link evidence. No applicant data or writes."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import tempfile
+import unicodedata
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urlsplit, urljoin
+
+from vacature_ingestion.source_batch import (
+    PublicReader, StopScan, digest, job_key, run_batch, safe_url, task_ready,
+)
+from vacature_ingestion.ats_resolver import resolve_ats_url
+from vacature_engine.observations import is_role_specific_vacancy_url
+
+ROOT = Path(__file__).resolve().parents[1]
+PLAN = ROOT / "ingestion/github-public-plan.json"
+KEYWORDS = re.compile(r"\b(?:wordpress|woocommerce|elementor)\b", re.I)
+MAX_ROLES = 50
+NO_BOARD = {"remotejobs.org", "himalayas.app", "4dayweek.io", "jobicy.com",
+            "linkedin.com", "indeed.com", "upwork.com", "fiverr.com",
+            "remoteok.com", "remotive.com", "jobs.wordpress.net", "weworkremotely.com",
+            "workingnomads.com", "arbeitnow.com"}
+
+def norm(value):
+    return " ".join(unicodedata.normalize("NFKC", value or "").casefold().split())
+
+def public_label(value):
+    return isinstance(value, str) and 0 < len(value.strip()) <= 240 and not re.search(r"@|https?://|[\x00-\x1f]",value)
+
+def public_role(url):
+    if not isinstance(url, str) or not is_role_specific_vacancy_url(url):
+        return False
+    try:
+        host = safe_url(url).hostname
+        resolved = resolve_ats_url(url)
+        if resolved and urlsplit(url).path.rstrip("/") == urlsplit(resolved["careers_url"]).path.rstrip("/"):
+            return False
+        if any(host == d or host.endswith("." + d) for d in NO_BOARD):
+            return False
+        return not any(part in {"staging", "stage", "test", "dev", "preview"} for part in host.split("."))
+    except (StopScan, ValueError):
+        return False
+
+def load_plan():
+    plan = json.loads(PLAN.read_bytes())
+    if set(plan) != {"source_strategy", "sources", "tasks"} or plan["source_strategy"] != "api_ats_feed_first":
+        raise ValueError("reviewed_public_plan_required")
+    if len(plan["sources"]) != 33 or len(plan["tasks"]) != 54:
+        raise ValueError("reviewed_inventory_changed")
+    ids = {x["source_id"] for x in plan["sources"]}
+    if len(ids) != 33 or len({x["task_id"] for x in plan["tasks"]}) != 54:
+        raise ValueError("duplicate_source_or_task")
+    for t in plan["tasks"]:
+        if t["kind"] == "html" or not set(t["source_ids"]) <= ids:
+            raise ValueError("unreviewed_collection_task")
+        safe_url(t["base_url"])
+        t["public_github_collection"] = True
+    plan["plan_sha256"] = digest(plan)
+    return plan
+
+class RolePage(HTMLParser):
+    """Read visible headings and actual applicant controls, never submit."""
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack=[]; self.headings=[]; self.heading=None; self.text=[]; self.links=[]
+        self.anchor=None; self.form=None; self.forms=[]; self.override=False
+    def handle_starttag(self, tag, attrs):
+        a=dict(attrs)
+        hidden=any(x[1] for x in self.stack) or tag in {"script","style","noscript","template","nav","footer","aside","header"} or "hidden" in a or a.get("aria-hidden")=="true" or "display:none" in re.sub(r"\s","",a.get("style") or "").lower()
+        if tag not in {"input","img","br","meta","link","hr","base","wbr","source"}:
+            self.stack.append((tag,hidden))
+        if tag=="base" or "formaction" in a or "form" in a: self.override=True
+        if hidden: return
+        if tag in ("h1","h2"): self.heading=[tag,[]]
+        if tag=="a":self.anchor=[a.get("href") or "",[]]
+        if tag=="form":self.form={"action":a.get("action") or "", "email":False,"candidate":False,"submit":False}
+        if self.form is not None and "disabled" not in a:
+            typ=(a.get("type") or "").lower(); name=(a.get("name") or "").lower()
+            if tag=="input" and typ!="hidden":
+                self.form["email"] |= typ=="email" or name=="email"
+                self.form["candidate"] |= typ=="file" or bool(re.search(r"(?:first.?name|last.?name|full.?name|resume|cv)",name))
+            self.form["submit"] |= tag=="button" and typ in ("","submit") or tag=="input" and typ=="submit"
+    def handle_data(self,data):
+        if any(x[1] for x in self.stack):return
+        x=" ".join(data.split())
+        if not x:return
+        self.text.append(x)
+        if self.heading is not None:self.heading[1].append(x)
+        if self.anchor is not None:self.anchor[1].append(x)
+    def handle_endtag(self,tag):
+        if self.heading is not None and tag==self.heading[0]:
+            self.headings.append(" ".join(self.heading[1])); self.heading=None
+        if tag=="a" and self.anchor is not None:
+            self.links.append((self.anchor[0]," ".join(self.anchor[1]))); self.anchor=None
+        if tag=="form" and self.form is not None:
+            self.forms.append(self.form); self.form=None
+        for i in range(len(self.stack)-1,-1,-1):
+            if self.stack[i][0]==tag:del self.stack[i:];break
+
+def same_role(base, href):
+    u,v=urlsplit(base),urlsplit(urljoin(base,href))
+    return (v.scheme=="https" and v.netloc==u.netloc and not v.query and not v.fragment
+            and v.path.rstrip("/") in {u.path.rstrip("/"),u.path.rstrip("/")+"/apply",u.path.rstrip("/")+"/application"})
+
+def candidate_form(page, url):
+    return not page.override and any(all(f[k] for k in ("email","candidate","submit")) and same_role(url,f["action"]) for f in page.forms)
+
+def verify_role(row, reader):
+    title,employer,url=(row.get(k) for k in ("title","employer","url"))
+    result={"title":title,"employer":employer,"url":url,"status":"link_pending"}
+    if not all(isinstance(x,str) and x.strip() for x in (title,employer,url)) or not public_role(url):
+        return result
+    try:
+        meta,raw=reader.get(url)
+        if meta["status"]!=200 or "html" not in meta["content_type"].lower():return result
+        page=RolePage();page.feed(raw.decode("utf-8",errors="replace"));page.close()
+        visible="\n".join(page.text)
+        if (page.override or not page.headings or norm(page.headings[0])!=norm(title)
+                or norm(employer) not in norm(visible) or re.search(r"\b(?:no longer accepting applications|position has been filled|job closed|vacature gesloten)\b",visible,re.I)):
+            return result
+        apply=candidate_form(page,url)
+        for href,label in page.links:
+            if apply:break
+            if not re.fullmatch(r"(?:apply(?: now| for (?:this|the) (?:job|role|position))?|solliciteer(?: nu)?)",label,re.I):continue
+            if not same_role(url,href):continue
+            target=urljoin(url,href)
+            if target.rstrip("/")==url.rstrip("/"):continue
+            am,ar=reader.get(target)
+            if am["status"]==200 and "html" in am["content_type"].lower():
+                form=RolePage();form.feed(ar.decode("utf-8",errors="replace"));form.close()
+                apply=candidate_form(form,target) and norm(title) in norm(" ".join(form.text))
+            break
+        if apply:
+            result.update(status="link_pass",checked_url=url,body_sha256=hashlib.sha256(raw).hexdigest())
+        return result
+    except StopScan as e:
+        result["reason"]=e.reason if re.fullmatch(r"[a-z0-9_]{1,80}",e.reason) else "source_unavailable"
+        return result
+    except (OSError,ValueError,KeyError,TypeError):
+        result["reason"]="source_unavailable";return result
+
+def authorized_collected(row, plan):
+    url,emp=row["url"],row["employer"]
+    if not public_role(url) or not emp:return False
+    host=urlsplit(url).hostname
+    for task in plan["tasks"]:
+        hint=task.get("registered_employer_hint") or {}
+        if hint.get("source_id") not in row.get("source_ids",[]) or norm(hint.get("name"))!=norm(emp):
+            continue
+        if host==urlsplit(task["base_url"]).hostname:return True
+        resolved=resolve_ats_url(url)
+        if resolved and resolved["provider"]==task["kind"]:
+            account=urlsplit(task["base_url"]).path.rstrip("/").rsplit("/",1)[-1]
+            if norm(resolved["account"])==norm(account):return True
+    return False
+
+def collect(plan, reader, directory):
+    state=None
+    checkpoint=Path(directory)/"checkpoint.json"
+    for _ in range(20):
+        state=run_batch(plan,checkpoint,reader=reader,limit=8,workers=4,page_cap=6,resume_partial=True,retry_transient=False)
+        if not any(task_ready(t,resume_partial=True) for t in state["tasks"].values()):break
+    rows=[];seen=set();n=0;checked=0
+    for task in state["tasks"].values():
+        for c in task["candidates"]:
+            n+=1
+            title,emp=c.get("title") or "",c.get("employer") or ""
+            text=(c.get("listing_evidence") or {}).get("text") or ""
+            if not KEYWORDS.search(title+" "+text) or not public_label(title) or (emp and not public_label(emp)):continue
+            try:safe_url(c["url"])
+            except (StopScan,ValueError,TypeError):continue
+            try:key=job_key(c)
+            except (StopScan,ValueError,KeyError):continue
+            if key in seen:continue
+            seen.add(key)
+            row={"title":title,"employer":emp,"url":c["url"],"source_ids":c.get("source_ids",[]),"status":"discovery_only"}
+            if checked < MAX_ROLES and authorized_collected(row,plan):
+                checked+=1
+                row.update(verify_role(row,reader))
+            rows.append(row)
+    return {"schema":"public-vacancy-discovery.v1","source_count":len(plan["sources"]),"task_count":len(plan["tasks"]),"raw_candidates":n,"link_attempts":checked,"candidates":rows,"task_statuses":{t["task_id"]:state["tasks"][t["task_id"]]["status"] for t in plan["tasks"]},"verified_eligibility":0,"register_writes":0,"applications":0}
+
+def verify_batch(raw, reader):
+    rows=json.loads(raw)
+    if not isinstance(rows,list) or len(rows)>MAX_ROLES or any(not isinstance(r,dict) or set(r)!={"title","employer","url"} or not public_label(r.get("title")) or not public_label(r.get("employer")) or not isinstance(r.get("url"),str) or len(r["url"])>600 for r in rows):
+        raise ValueError("exact_public_role_batch_required")
+    # The operator has already checked employer ownership. This is only a live
+    # read of exact public roles, not a grant to new source feeds or credentials.
+    results=[]
+    for row in rows:
+        try: safe_url(row["url"])
+        except (StopScan,ValueError,TypeError): raise ValueError("unsafe_public_role_url") from None
+        if not public_role(row["url"]) or not resolve_ats_url(row["url"]):
+            results.append(dict(row,status="link_pending",reason="public_controller_review_required"))
+        else:results.append(verify_role(row,reader))
+    return {"schema":"public-vacancy-link-check.v1","candidates":results,"verified_eligibility":0,"register_writes":0,"applications":0}
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument("--mode",choices=["collect","verify"],required=True);p.add_argument("--roles-file",type=Path);p.add_argument("--out",type=Path,required=True);a=p.parse_args()
+    reader=PublicReader()
+    if a.mode=="collect":
+        with tempfile.TemporaryDirectory() as td: result=collect(load_plan(),reader,td)
+    else:
+        if a.roles_file is None:raise ValueError("public_roles_required")
+        result=verify_batch(a.roles_file.read_text(encoding="utf-8"),reader)
+    a.out.write_text(json.dumps(result,ensure_ascii=False),encoding="utf-8")
+    print(json.dumps({"schema":result["schema"],"candidates":len(result["candidates"]),"link_pass":sum(r["status"]=="link_pass" for r in result["candidates"]),"register_writes":0,"applications":0}))
+if __name__=="__main__":main()

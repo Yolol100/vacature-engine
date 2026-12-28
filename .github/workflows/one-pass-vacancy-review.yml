@@ -1,0 +1,49 @@
+name: One-pass vacancy discovery (public only)
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Collect approved feeds or verify independently reviewed public ATS role URLs"
+        required: true
+        type: choice
+        default: collect
+        options: [collect, verify]
+      roles:
+        description: "Verify only: JSON array of public title, employer and exact role URL (no personal data)"
+        required: false
+        type: string
+        default: '[]'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: one-pass-vacancy-review
+  cancel-in-progress: false
+
+jobs:
+  discovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e . -e ingestion
+      - name: Public collection and exact link checks
+        env:
+          MODE: ${{ inputs.mode }}
+          PUBLIC_ROLES: ${{ inputs.roles }}
+        run: |
+          printf '%s' "$PUBLIC_ROLES" > "$RUNNER_TEMP/public-roles.json"
+          python -m scripts.github_public_vacancy_search --mode "$MODE" --roles-file "$RUNNER_TEMP/public-roles.json" --out "$RUNNER_TEMP/public-vacancies.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: public-vacancy-evidence
+          path: ${{ runner.temp }}/public-vacancies.json
+          if-no-files-found: error
+          retention-days: 1
