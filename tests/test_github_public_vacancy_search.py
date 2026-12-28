@@ -44,6 +44,21 @@ class GithubPublicTests(unittest.TestCase):
         result=verify_batch(json.dumps([dict(ROW,url="https://remotejobs.org/remote-jobs/wordpress-dev-company")]),r)
         self.assertEqual(result["candidates"][0]["status"],"link_pending")
         self.assertFalse(r.calls)
+    def test_pinned_greenhouse_board_account(self):
+        p=load_plan()
+        row={"title":"Full Stack Web Engineer","employer":"Fueled","url":"https://job-boards.greenhouse.io/fueledcareers/jobs/5428960008","source_ids":["company-10up","greenhouse"]}
+        self.assertTrue(authorized_collected(row,p))
+        for candidate in (
+            dict(row,url="https://job-boards.greenhouse.io/other/jobs/5428960008"),
+            dict(row,url="https://job-boards.greenhouse.io/fueledcareers"),
+            dict(row,url="https://boards-api.greenhouse.io/v1/boards/other/jobs/5428960008"),
+            dict(row,url="https://jobs.lever.co/fueledcareers/1131121f-95b2-41d8-ac04-5774ce5b901d"),
+            dict(row,employer="Different employer"),
+            dict(row,source_ids=["remotejobs-org"]),
+        ):
+            self.assertFalse(authorized_collected(candidate,p))
+        for job in ("5496712008","5434016008"):
+            self.assertTrue(authorized_collected(dict(row,url="https://job-boards.greenhouse.io/fueledcareers/jobs/"+job),p))
     def test_direct_employer_link_and_same_role_form(self):
         url="https://example.org/careers/wordpress-developer"
         owner="https://example.org/careers/"
