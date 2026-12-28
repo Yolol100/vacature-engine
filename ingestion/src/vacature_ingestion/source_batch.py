@@ -1276,6 +1276,10 @@ def candidate(record,task):
         company=textval(task["registered_employer_hint"].get("name"),180)
     url=next((v for key in _ROLE_URL_FIELDS if (v:=linkval(record.get(key),task["base_url"] if key=="link" else None))),None)
     apply=linkval(record.get("applicationLink") or record.get("apply_url") or record.get("applyUrl") or record.get("absolute_url") or record.get("jobUrl"))
+    if kind=="workable" and task.get("public_github_collection") is True:
+        # Only the widget URL validated below is an admissible role link;
+        # unrelated raw provider URL fields may not replace its identity.
+        url,apply=record["url"],None
     if kind=="workingnomads":
         url,apply=record["url"],None
     if kind in PUBLIC_FEED_PROVIDER_IDS:
@@ -1840,12 +1844,19 @@ def parse_page(task,url,raw,meta,state):
                             or str(r.get("state","")).casefold() in {"draft","closed","archived","internal","confidential"}
                             or str(r.get("status","")).casefold() in {"draft","closed","archived","internal","confidential"}):
                         raise ValueError("workable_invalid_job")
-                    allowed={f"https://apply.workable.com/j/{code}",f"https://apply.workable.com/{account}/j/{code}"}
-                    link=next((v for v in (r.get("shortlink"),r.get("url")) if isinstance(v,str) and v in allowed),None)
+                    opaque=f"https://apply.workable.com/j/{code}"
+                    scoped=f"https://apply.workable.com/{account}/j/{code}"
+                    allowed={opaque,scoped}
+                    supplied=(r.get("shortlink"),r.get("url"))
+                    link=next((v for v in supplied if isinstance(v,str) and v in allowed),None)
                     if not link or (rocket and code in seen):
                         raise ValueError("workable_invalid_job_link")
                     seen.add(code)
-                    normalized.append({**r,"id":code,"url":f"https://apply.workable.com/j/{code}",
+                    # Never synthesize a tenant-scoped link from an opaque ID.
+                    # Preserve the exact supplied, validated scoped link only
+                    # for the public collector; private/legacy behavior stays.
+                    role_url=scoped if task.get("public_github_collection") is True and scoped in supplied else opaque
+                    normalized.append({**r,"id":code,"url":role_url,
                         "company":data.get("name") or r.get("company") or account,
                         "description":r.get("full_description") or r.get("description"),
                         "datePosted":r.get("published_on") or r.get("created_at")})
