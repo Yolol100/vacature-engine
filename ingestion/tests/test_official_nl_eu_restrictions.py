@@ -132,3 +132,56 @@ class OfficialNLAndEURestrictions(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RemoteGeneralV3Tests(unittest.TestCase):
+    def test_explicit_foreign_country_restriction_is_recorded_not_rejected(self):
+        policy = policy_from_config({
+            "vacancy_policy_revision": "andrew-2026-12-20-v3",
+            "vacancy_allowed_employer_regions": "rich_america_canada_europe",
+            "vacancy_income_classification_id": "world_bank_fy2027",
+            "allowed_work_locations": "REMOTE_GENERAL",
+            "vacancy_require_verified_salary_for_final": "FALSE",
+            "vacancy_browser_fallback_if_under_target": "TRUE",
+            "min_monthly_salary_eur": "0", "max_posting_age_days": "28",
+            "max_output_roles": "5", "min_output_score": "0",
+            "min_core_fit": "0", "min_evidence_fit": "0",
+            "allowed_listing_languages": "nl,en",
+            "target_role_families": "wordpress_ecosystem",
+        })
+        page = {**BASE_PAGE,
+                "visible_text": "WordPress Developer. Fully remote. Applicants must be based in the United States.",
+                "structured": {**BASE_PAGE["structured"], "applicant_locations": ["United States"]}}
+        candidate = {**CANDIDATE, "official_checks": {**CANDIDATE["official_checks"], "netherlands": "restricted"}}
+        missing = automated_ranking_blockers(candidate, page, policy, TODAY)
+        self.assertNotIn("exclusive_non_nl_residence_on_official_page", missing)
+        self.assertNotIn("explicit_nl_applicant_exclusion_on_official_page", missing)
+        self.assertNotIn("netherlands_executable_from_employer", missing)
+        self.assertNotIn("applicant_restriction_data_invalid", missing)
+
+    def test_v3_still_requires_genuinely_fully_remote(self):
+        policy = policy_from_config({
+            "vacancy_policy_revision": "andrew-2026-12-20-v3",
+            "vacancy_allowed_employer_regions": "rich_america_canada_europe",
+            "vacancy_income_classification_id": "world_bank_fy2027",
+            "allowed_work_locations": "REMOTE_GENERAL",
+            "vacancy_require_verified_salary_for_final": "FALSE",
+            "vacancy_browser_fallback_if_under_target": "TRUE",
+            "min_monthly_salary_eur": "0", "max_posting_age_days": "28",
+            "max_output_roles": "5", "min_output_score": "0",
+            "min_core_fit": "0", "min_evidence_fit": "0",
+            "allowed_listing_languages": "nl,en",
+            "target_role_families": "wordpress_ecosystem",
+        })
+        page = {**BASE_PAGE, "visible_text": "WordPress Developer. Hybrid, 3 days in office.",
+                "structured": {**BASE_PAGE["structured"], "remote_signal": False}}
+        candidate = {**CANDIDATE, "official_checks": {**CANDIDATE["official_checks"], "remote": "not_confirmed"}}
+        self.assertIn("fully_remote_from_first_party", automated_ranking_blockers(candidate, page, policy, TODAY))
+
+
+class DiscoveryRemoteGeneralV3Tests(unittest.TestCase):
+    def test_foreign_country_restriction_is_not_a_discovery_blocker_in_v3(self):
+        from vacature_ingestion.official_review import discovery_region_conflict
+        row = {"source_type": "discovery", "location": "Remote US only",
+               "description": "Applicants must be based in the United States."}
+        self.assertIsNone(discovery_region_conflict(row, remote_general=True))

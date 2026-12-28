@@ -7,7 +7,11 @@ import math
 import re
 from typing import Any
 
-from .current_search_policy import current_scope, current_role_errors
+from .current_search_policy import (
+    current_scope, current_role_errors, revised_policy, remote_general_policy,
+    conditional_salary_exception_policy, strict_v2_policy, v4_policy,
+)
+from .observations import normalize_canonical_url
 
 CORE_FIT_ANCHORS = {0.0, 25.0, 40.0, 50.0}
 EVIDENCE_FIT_ANCHORS = {0.0, 10.0, 18.0, 25.0}
@@ -37,6 +41,11 @@ class VacancyPolicy:
     allowed_listing_languages: frozenset[str] | None = None
     target_role_families: frozenset[str] = DEFAULT_TARGET_ROLE_FAMILIES
     high_income_required: bool = False
+    revised_review_policy: bool = False
+    conditional_salary_exception: bool = False
+    remote_general: bool = False
+    strict_v2: bool = False
+    v4: bool = False
 
 
 def _number(value: Any) -> float | None:
@@ -152,11 +161,18 @@ def policy_from_config(config: Mapping[str, Any]) -> VacancyPolicy:
         allowed_listing_languages=_policy_languages(config, "allowed_listing_languages"),
         target_role_families=target_role_families,
         high_income_required=current_scope(config),
+        revised_review_policy=revised_policy(config),
+        conditional_salary_exception=conditional_salary_exception_policy(config),
+        remote_general=remote_general_policy(config),
+        strict_v2=strict_v2_policy(config),
+        v4=v4_policy(config),
     )
     if policy.high_income_required:
-        if (policy.min_monthly_salary_eur < 3000
-                or not 1 <= policy.max_posting_age_days <= 14 or policy.max_output_roles < 5):
-            raise ValueError("Current policy requires EUR 3000, at most 14 days and five roles")
+        if ((v4_policy(config) and (policy.min_monthly_salary_eur != 2500 or policy.max_posting_age_days != 14 or policy.max_output_roles != 5))
+                or (not v4_policy(config) and not revised_policy(config) and (policy.min_monthly_salary_eur < 3000 or not 1 <= policy.max_posting_age_days <= 14))
+                or (revised_policy(config) and (policy.min_monthly_salary_eur != 0 or policy.max_posting_age_days != 28))
+                or policy.max_output_roles < 5):
+            raise ValueError("Current policy age/salary revision and five roles mismatch")
         if (policy.target_role_families != DEFAULT_TARGET_ROLE_FAMILIES
                 or not policy.allowed_listing_languages
                 or not policy.allowed_listing_languages <= {"nl", "en"}):
@@ -229,6 +245,17 @@ def _salary_status(vacancy: Mapping[str, Any], minimum: float) -> tuple[bool, st
             return True, "salary_below_preference"
         return True, None
     return False, "salary_unknown"
+
+
+def _guaranteed_monthly_salary(vacancy: Mapping[str, Any]) -> float | None:
+    exact = _number(vacancy.get("salary_monthly_eur"))
+    if exact is not None:
+        return exact
+    minimum_raw = vacancy.get("salary_min_monthly_eur")
+    if minimum_raw is None:
+        return None
+    minimum = _number(minimum_raw)
+    return minimum if minimum is not None and minimum >= 0 else None
 
 
 def _required_languages(value: Any) -> tuple[bool, set[str]]:
@@ -313,7 +340,23 @@ def eligibility(
 
     if vacancy.get("fully_remote") is not True:
         reasons.append("not_remote")
-    if vacancy.get("geography_compatible") is not True:
+    if runtime_policy.remote_general:
+        employment = vacancy.get("employment_type")
+        if isinstance(employment, str):
+            employment_values = {x.strip().upper().replace("-", "_") for x in re.split(r"[,/|]", employment) if x.strip()}
+        elif isinstance(employment, (list, tuple, set, frozenset)):
+            employment_values = {str(x).strip().upper().replace("-", "_") for x in employment if str(x).strip()}
+        else:
+            employment_values = set()
+        regular_evidence = employment_values.intersection(
+            {"FULL_TIME", "PART_TIME", "PERMANENT", "EMPLOYEE", "REGULAR"}
+        )
+        non_regular_evidence = employment_values.intersection(
+            {"CONTRACTOR", "FREELANCE", "INTERN", "INTERNSHIP"}
+        )
+        if not regular_evidence or non_regular_evidence:
+            reasons.append("non_regular_employment")
+    if not runtime_policy.remote_general and vacancy.get("geography_compatible") is not True:
         reasons.append("country_restriction")
     vacancy_role_families = _vacancy_role_families(vacancy)
     if not vacancy_role_families.intersection(runtime_policy.target_role_families):
@@ -341,10 +384,27 @@ def eligibility(
         elif required_languages - runtime_policy.allowed_listing_languages:
             reasons.append("required_language_not_allowed")
 
+    if runtime_policy.revised_review_policy or runtime_policy.strict_v2 or runtime_policy.v4:
+        from vacature_ingestion.source_batch import is_marketplace
+        if is_marketplace(vacancy.get("canonical_url", "")):
+            reasons.append("freelance_marketplace")
+        if vacancy.get("clearly_too_low_wage") is True:
+            reasons.append("clearly_too_low_wage")
+        if vacancy.get("low_wage_targeted_offshore") is True:
+            reasons.append("low_wage_country_targeted")
+        if vacancy.get("already_applied") is True:
+            reasons.append("already_applied")
     if runtime_policy.high_income_required:
         if posted is None:
             reasons.append("original_publication_date_required")
-        reasons.extend(current_role_errors(vacancy, today, runtime_policy.min_monthly_salary_eur))
+        reasons.extend(current_role_errors(
+            vacancy, today, runtime_policy.min_monthly_salary_eur,
+            revised=runtime_policy.revised_review_policy,
+            remote_general=runtime_policy.remote_general,
+            conditional_salary_exception=runtime_policy.conditional_salary_exception,
+            require_gross_salary=runtime_policy.strict_v2 or runtime_policy.v4,
+            v4=runtime_policy.v4,
+        ))
         if re.search(r"\bshopify\b", str(vacancy.get("title", "")), re.I):
             reasons.append("excluded_shopify_role")
     salary_known, salary_status = _salary_status(vacancy, runtime_policy.min_monthly_salary_eur)
@@ -352,7 +412,15 @@ def eligibility(
         reasons.append(salary_status)
     elif salary_status is not None:
         warnings.append(salary_status)
+    if runtime_policy.revised_review_policy or runtime_policy.conditional_salary_exception:
+        guaranteed_salary = _guaranteed_monthly_salary(vacancy)
+        if guaranteed_salary is not None and guaranteed_salary < 2500:
+            reasons.append("salary_below_hard_floor")
+        elif guaranteed_salary is not None and guaranteed_salary < 3000:
+            warnings.append("salary_exception_requires_strong_fit")
 
+    if (runtime_policy.revised_review_policy or runtime_policy.conditional_salary_exception) and not salary_known and salary_status == "salary_unknown":
+        warnings.append("SALARY_UNKNOWN")
     return {
         "pass": not reasons,
         "reasons": reasons,
@@ -408,6 +476,35 @@ def top_vacancies(
             continue
         if evidence_fit < runtime_policy.min_evidence_fit:
             continue
+        if runtime_policy.conditional_salary_exception:
+            guaranteed_salary = _guaranteed_monthly_salary(item)
+            if guaranteed_salary is None:
+                ranked["salary_known"] = False
+                if "SALARY_UNKNOWN" not in ranked["warnings"]:
+                    ranked["warnings"] = [*ranked["warnings"], "SALARY_UNKNOWN"]
+                unknown_salary.append(ranked)
+                continue
+            if guaranteed_salary < 2500:
+                continue
+            if guaranteed_salary < 3000 and not (
+                ranked["score"] >= 75 and core_fit >= 40 and evidence_fit >= 18
+                and item.get("mandatory_requirements_verified") is True
+            ):
+                continue
+        elif runtime_policy.revised_review_policy:
+            guaranteed_salary = _guaranteed_monthly_salary(item)
+            if guaranteed_salary is None:
+                ranked["salary_known"] = False
+                if "SALARY_UNKNOWN" not in ranked["warnings"]:
+                    ranked["warnings"] = [*ranked["warnings"], "SALARY_UNKNOWN"]
+                unknown_salary.append(ranked)
+                continue
+            if guaranteed_salary < 2500:
+                continue
+            if guaranteed_salary < 3000 and not (
+                ranked["score"] >= 75 and core_fit >= 40 and evidence_fit >= 18
+            ):
+                continue
         (known_salary if gate["salary_known"] else unknown_salary).append(ranked)
 
     def key(row: dict[str, Any]) -> tuple[float, float, float, int, str, str]:
@@ -423,6 +520,13 @@ def top_vacancies(
 
     known_salary.sort(key=key, reverse=True)
     unknown_salary.sort(key=key, reverse=True)
+    if runtime_policy.strict_v2 or runtime_policy.v4:
+        unique = {}
+        for row in known_salary + unknown_salary:
+            key_url = normalize_canonical_url(row.get("canonical_url") or row.get("url"))
+            if key_url is not None:
+                unique.setdefault(key_url, row)
+        return list(unique.values())[: runtime_policy.max_output_roles]
     return (known_salary + unknown_salary)[: runtime_policy.max_output_roles]
 
 

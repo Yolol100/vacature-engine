@@ -110,7 +110,7 @@ class BoundedFeedTests(unittest.TestCase):
                 s.update(status="partial", reason="bounded_feed_or_unproven_listing_end",
                          pages=[{"empty_employer_feed": {"evidence_kind": "empty_validated_personio_xml"}}])
         x = task_continuation(p, st)
-        self.assertEqual(x["counts"], {"complete": 33, "unproven_listing_end_no_cursor": 8})
+        self.assertEqual(x["counts"], {"complete": 43, "unproven_listing_end_no_cursor": 8})
         self.assertEqual(sum("required_evidence" in r for r in x["items"]), 8)
         self.assertFalse(x["automatic_fetch"])
 

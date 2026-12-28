@@ -234,7 +234,7 @@ class SourceSpecTests(unittest.TestCase):
             self.assertTrue(all(s["max_jobs"] <= (120 if adapter == "himalayas" else 300) for s in rows))
             self.assertTrue(all(s["options"].get("attribution_required") for s in rows))
         himalayas = [s for s in specs if s["adapter"] == "himalayas"]
-        self.assertTrue(all(s["options"]["country"] == "NL" and
+        self.assertTrue(all("country" not in s["options"] and
                             1 <= s["options"]["max_pages"] <= 6 for s in himalayas))
         jobicy = [s for s in specs if s["adapter"] == "jobicy"]
         self.assertTrue(all(1 <= s["options"]["max_pages"] <= 3 for s in jobicy))

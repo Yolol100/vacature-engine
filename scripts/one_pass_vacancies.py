@@ -791,14 +791,13 @@ def screen_review_candidates(observations: list[dict[str, Any]],
             counted["non_job_page"] += 1
             continue
         # All board/feed/Google providers are discovery only. A clear negative
-        # location or exclusive foreign residency condition may withhold them
-        # from the shortlist, but can NEVER verify NL eligibility or close a
-        # vacancy. The exact same rule applies to each existing free source.
-        # A provider may return a custom employer URL (e.g. Greenhouse
-        # Pantheon). Unknown official ownership does not erase an explicit
-        # US-only location, and a positive location hint still proves nothing.
+        # Under v3, foreign applicant-country restrictions are preserved for
+        # the specialist review and do not suppress discovery. Under v2, the
+        # negative-only NL compatibility hint remains active. Discovery never
+        # verifies employer eligibility or closes a vacancy.
         if discovery_region_conflict(
             row, include_ats=verified_source_account(row, active_ids=active_ids) is None,
+            remote_general=policy.remote_general,
         ) is not None:
             counted["source_location_restricted"] += 1
             continue
@@ -855,7 +854,7 @@ def screen_review_candidates(observations: list[dict[str, Any]],
             )
         if (verified_signals["official_role"] in {"confirmed_current_public_ats",
                                                 "confirmed_current_public_direct"}
-                and (verified_signals["netherlands"] == "restricted"
+                and ((not policy.remote_general and verified_signals["netherlands"] == "restricted")
                      or verified_signals["remote"] == "not_remote"
                      or verified_signals["original_publication"] == "too_old")):
             counted["official_region_rejected"] += 1

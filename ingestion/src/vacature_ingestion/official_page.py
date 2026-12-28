@@ -576,7 +576,7 @@ _NL_TEXT = re.compile(
     r"work entirely from the Netherlands|werken vanuit Nederland|"
     r"je mag volledig vanuit Nederland werken)[.]?", re.I)
 _SALARY_TEXT = re.compile(
-    r"(?:guaranteed actual contract base pay|guaranteed base salary for this contract:|"
+    r"(?:guaranteed (?:gross )?actual contract base pay|guaranteed (?:gross )?base salary for this contract:|"
     r"gegarandeerd bruto basissalaris voor dit contract:)\s+"
     r"(?P<currency>[A-Z]{3}|€)\s*(?P<low>[0-9]{1,9}(?:[.][0-9]{1,2})?)"
     r"(?:\s*[-–]\s*(?P<high>[0-9]{1,9}(?:[.][0-9]{1,2})?))?"
@@ -584,6 +584,11 @@ _SALARY_TEXT = re.compile(
 _HOURS_TEXT = re.compile(
     r"(?:guaranteed hours per week:|gegarandeerde uren per week:)"
     r"\s+([0-9]{1,3}(?:[.][0-9]{1,2})?)[.]?", re.I)
+_EMPLOYMENT_TEXT = re.compile(
+    r"(?:employment type|employment|contract type)\s*:\s*"
+    r"(?P<kind>full[- ]time(?: employee)?|part[- ]time(?: employee)?|"
+    r"permanent(?: employee)?|regular employee|employee|contractor|"
+    r"freelance|internship|intern)", re.I)
 _DIRECT_NEGATIVE = re.compile(
     r"\b(?:hybrid|hybride|on[- ]site|office attendance required|"
     r"required (?:office|in-person) attendance|must (?:work|attend) (?:in|at|from) (?:the )?office|"
@@ -633,6 +638,20 @@ def _visible_role_facts(markup, today):
     negative = any(_DIRECT_NEGATIVE.search(c) for c in clauses)
     remote, nl = unique(_REMOTE_TEXT), unique(_NL_TEXT)
     salary = unique(_SALARY_TEXT)
+    employment_quote = unique(_EMPLOYMENT_TEXT)
+    employment_types = None
+    if employment_quote:
+        kind = _EMPLOYMENT_TEXT.fullmatch(employment_quote)["kind"].casefold().replace("-", " ")
+        if kind.startswith("full time"):
+            employment_types = ["FULL_TIME", "EMPLOYEE"]
+        elif kind.startswith("part time"):
+            employment_types = ["PART_TIME", "EMPLOYEE"]
+        elif kind.startswith("permanent") or kind in {"regular employee", "employee"}:
+            employment_types = ["PERMANENT", "EMPLOYEE"]
+        elif kind in {"contractor", "freelance"}:
+            employment_types = ["CONTRACTOR"]
+        elif kind in {"internship", "intern"}:
+            employment_types = ["INTERN"]
     # Reject alternate or conditional pay statements instead of selecting a
     # favourable number. An absent/unsupported amount remains unknown.
     if salary and any(c != salary and _SALARY_CUE.search(c) for c in clauses):
@@ -645,6 +664,8 @@ def _visible_role_facts(markup, today):
             deadline is not None and date.fromisoformat(deadline) < today),
         "deadline_quote": deadline_quote, "open_status_conflict": negative or deadline_unknown,
         "base_salary_present": False,
+        "employment_types": employment_types,
+        "employment_quote": employment_quote,
     }
     if salary:
         match = _SALARY_TEXT.fullmatch(salary)

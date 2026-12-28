@@ -69,7 +69,6 @@ def import_handoff(plan, handoff, *, registered_role_urls, prior_role_urls,
     """Pure offline importer; never treats snippets as verified evidence."""
     from .current_discovery import prepare_external_hits
     from .role_scope import imported_scope_review
-    from .final_review import _has_exclusive_non_nl_residency, _has_explicit_nl_applicant_exclusion
     planned = _plan_queries(plan)
     if (not isinstance(handoff, dict) or set(handoff) != {"schema", "plan_sha256", "engine",
             "status", "reason", "attempted_queries", "hits"}
@@ -96,9 +95,7 @@ def import_handoff(plan, handoff, *, registered_role_urls, prior_role_urls,
     for hit in hits:
         page = {"visible_text": hit["title"] + "\n" + hit["snippet"]}
         scope = imported_scope_review(hit["title"], hit["snippet"], "summary_only")
-        if _has_exclusive_non_nl_residency(page) or _has_explicit_nl_applicant_exclusion(page):
-            held.append({**hit, "reason": "explicit_non_nl_restriction_hint"})
-        elif not scope["automatic_detail_candidate"]:
+        if not scope["automatic_detail_candidate"]:
             held.append({**hit, "reason": scope["reason"]})
         else:
             candidates.append(hit)

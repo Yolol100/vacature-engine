@@ -525,6 +525,28 @@ class OnePassTests(unittest.TestCase):
         self.assertEqual(results, [])
         self.assertEqual(counts["unapproved_source"], 1)
 
+    def test_v3_does_not_reject_us_only_official_ats_on_netherlands_signal(self):
+        t = tables()
+        config = {**CONFIG, "policy_version": "andrew-2026-12-20-v3",
+                  "vacancy_policy_revision": "andrew-2026-12-20-v3",
+                  "max_posting_age_days": "28", "min_monthly_salary_eur": "0",
+                  "max_output_roles": "5", "target_role_families": "wordpress_ecosystem",
+                  "allowed_listing_languages": "nl,en",
+                  "allowed_work_locations": "REMOTE_GENERAL",
+                  "vacancy_allowed_employer_regions": "rich_america_canada_europe",
+                  "vacancy_income_classification_id": "world_bank_fy2027",
+                  "vacancy_browser_fallback_if_under_target": "TRUE"}
+        policy = policy_from_config(config)
+        candidate = dict(observation(
+            "https://jobs.ashbyhq.com/acme/us-only-wp", title="WordPress Developer",
+            location="Remote - United States", remote=True,
+            source_metadata={"provider": "ashby", "provider_job_id": "us-only-wp"},
+            applicant_locations=["United States"],
+        ), source_instance="ashby:acme", employer="Acme")
+        rows, counts = screen_review_candidates([candidate], t, policy, today=date(2026, 12, 20))
+        self.assertEqual(counts["official_region_rejected"], 0)
+        self.assertEqual(counts["source_location_restricted"], 0)
+
     def test_official_ats_costa_rica_role_excluded(self):
         rows, counts = screen_review_candidates([
             dict(
@@ -956,7 +978,9 @@ class OnePassTests(unittest.TestCase):
                 run_once(current_tables(), ROOT, "page-1", max_free_sources=3)
 
     def test_rotating_deploy_instances_reaches_sources_after_twenty(self):
-        specs = json.loads((ROOT / "ingestion/source-specs.deploy.json").read_text())
+        specs = [s for s in json.loads((ROOT / "ingestion/source-specs.deploy.json").read_text())
+                 if s.get("adapter") != "publicfeeds"
+                 and not s.get("options", {}).get("release_candidate")]
         t = tables()
         from vacature_ingestion.registry_filter import required_registry_ids
         # ATS tenants are separately gated by employer-specific Register IDs.

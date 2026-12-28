@@ -16,8 +16,9 @@ TIMEOUT = 7
 
 
 def scoped_plan(config, specs):
-    if config.get("allowed_work_locations") != "NL":
-        raise ValueError("NL-only policy required")
+    expected_location = "REMOTE_GENERAL" if config.get("vacancy_policy_revision") == "andrew-2026-12-20-v3" else "NL"
+    if config.get("allowed_work_locations") != expected_location:
+        raise ValueError("Current policy work-location scope required")
     a = data_first_plan(config, specs)
     b = data_first_plan(config, specs, include_release_candidates=True)
     old = {t["task_id"] for t in a["tasks"]}
