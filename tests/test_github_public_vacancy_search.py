@@ -44,6 +44,17 @@ class GithubPublicTests(unittest.TestCase):
         result=verify_batch(json.dumps([dict(ROW,url="https://remotejobs.org/remote-jobs/wordpress-dev-company")]),r)
         self.assertEqual(result["candidates"][0]["status"],"link_pending")
         self.assertFalse(r.calls)
+    def test_direct_employer_link_and_same_role_form(self):
+        url="https://example.org/careers/wordpress-developer"
+        owner="https://example.org/careers/"
+        row={"title":"WordPress Developer","employer":"Example","url":url,"employer_url":owner}
+        role='<h1>WordPress Developer</h1><p>Example remote WordPress</p><form action=""><input name="full_name"><input type="file" name="resume"><button>Send</button></form>'
+        r=FakeReader({owner:f'<p>Example Careers</p><a href="{url}">WordPress Developer</a>',url:role})
+        out=verify_batch(json.dumps([row]),r)
+        self.assertEqual(out["candidates"][0]["status"],"link_pass")
+        r=FakeReader({owner:'<p>No role link</p>'})
+        self.assertEqual(verify_batch(json.dumps([row]),r)["candidates"][0]["status"],"link_pending")
+        self.assertEqual(r.calls,[owner])
     def test_reject_private_fields(self):
         with self.assertRaises(ValueError):
             verify_batch(json.dumps([dict(ROW,applicant_email="a@example.test")]),FakeReader({}))

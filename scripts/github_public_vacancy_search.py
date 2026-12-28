@@ -78,12 +78,14 @@ class RolePage(HTMLParser):
         if hidden: return
         if tag in ("h1","h2"): self.heading=[tag,[]]
         if tag=="a":self.anchor=[a.get("href") or "",[]]
-        if tag=="form":self.form={"action":a.get("action") or "", "email":False,"candidate":False,"submit":False}
+        if tag=="form":self.form={"action":a.get("action") or "", "email":False,"candidate":False,"name":False,"resume":False,"submit":False}
         if self.form is not None and "disabled" not in a:
             typ=(a.get("type") or "").lower(); name=(a.get("name") or "").lower()
             if tag=="input" and typ!="hidden":
                 self.form["email"] |= typ=="email" or name=="email"
-                self.form["candidate"] |= typ=="file" or bool(re.search(r"(?:first.?name|last.?name|full.?name|resume|cv)",name))
+                self.form["name"] |= bool(re.search(r"(?:first.?name|last.?name|full.?name)",name))
+                self.form["resume"] |= typ=="file" or bool(re.search(r"(?:resume|cv)",name))
+                self.form["candidate"] |= self.form["name"] or self.form["resume"]
             self.form["submit"] |= tag=="button" and typ in ("","submit") or tag=="input" and typ=="submit"
     def handle_data(self,data):
         if any(x[1] for x in self.stack):return
@@ -105,10 +107,10 @@ class RolePage(HTMLParser):
 def same_role(base, href):
     u,v=urlsplit(base),urlsplit(urljoin(base,href))
     return (v.scheme=="https" and v.netloc==u.netloc and not v.query and not v.fragment
-            and v.path.rstrip("/") in {u.path.rstrip("/"),u.path.rstrip("/")+"/apply",u.path.rstrip("/")+"/application"})
+            and v.path.rstrip("/") in {u.path.rstrip("/"),u.path.rstrip("/")+"/apply",u.path.rstrip("/")+"/application",u.path.rstrip("/")+"/applications/new"})
 
 def candidate_form(page, url):
-    return not page.override and any(all(f[k] for k in ("email","candidate","submit")) and same_role(url,f["action"]) for f in page.forms)
+    return not page.override and any(f["submit"] and ((f["email"] and f["candidate"]) or (f["name"] and f["resume"])) and same_role(url,f["action"]) for f in page.forms)
 
 def verify_role(row, reader):
     title,employer,url=(row.get(k) for k in ("title","employer","url"))
@@ -120,8 +122,8 @@ def verify_role(row, reader):
         if meta["status"]!=200 or "html" not in meta["content_type"].lower():return result
         page=RolePage();page.feed(raw.decode("utf-8",errors="replace"));page.close()
         visible="\n".join(page.text)
-        if (page.override or not page.headings or norm(page.headings[0])!=norm(title)
-                or norm(employer) not in norm(visible) or re.search(r"\b(?:no longer accepting applications|position has been filled|job closed|vacature gesloten)\b",visible,re.I)):
+        if (page.override or sum(norm(h)==norm(title) for h in page.headings)!=1
+                or norm(employer) not in norm(visible) or re.search(r"\b(?:no longer accepting applications|position has been filled|position is no longer active|ad has expired|job closed|vacature gesloten)\b",visible,re.I)):
             return result
         apply=candidate_form(page,url)
         for href,label in page.links:
@@ -179,23 +181,42 @@ def collect(plan, reader, directory):
             if key in seen:continue
             seen.add(key)
             row={"title":title,"employer":emp,"url":c["url"],"source_ids":c.get("source_ids",[]),"status":"discovery_only"}
+            hint=c.get("apply_url_hint")
+            if public_role(hint):row["public_role_hint"]=hint
             if checked < MAX_ROLES and authorized_collected(row,plan):
                 checked+=1
                 row.update(verify_role(row,reader))
             rows.append(row)
     return {"schema":"public-vacancy-discovery.v1","source_count":len(plan["sources"]),"task_count":len(plan["tasks"]),"raw_candidates":n,"link_attempts":checked,"candidates":rows,"task_statuses":{t["task_id"]:state["tasks"][t["task_id"]]["status"] for t in plan["tasks"]},"verified_eligibility":0,"register_writes":0,"applications":0}
 
+def owner_page_links_role(row,reader):
+    """Direct-employer pages need a genuine same-host public careers link."""
+    owner=row.get("employer_url")
+    url=row["url"]
+    if not isinstance(owner,str) or not public_role(url):return False
+    try:
+        a,b=safe_url(owner),safe_url(url)
+        if a.hostname!=b.hostname or a.query or a.fragment or a.path.rstrip("/")==b.path.rstrip("/"):return False
+        meta,raw=reader.get(owner)
+        if meta["status"]!=200 or "html" not in meta["content_type"].lower():return False
+        page=RolePage();page.feed(raw.decode("utf-8",errors="replace"));page.close()
+        if page.override or norm(row["employer"]) not in norm(" ".join(page.text)):return False
+        return any(urljoin(owner,href).rstrip("/")==url.rstrip("/") and norm(row["title"]) in norm(label) for href,label in page.links)
+    except (StopScan,OSError,ValueError,KeyError,TypeError):return False
+
 def verify_batch(raw, reader):
     rows=json.loads(raw)
-    if not isinstance(rows,list) or len(rows)>MAX_ROLES or any(not isinstance(r,dict) or set(r)!={"title","employer","url"} or not public_label(r.get("title")) or not public_label(r.get("employer")) or not isinstance(r.get("url"),str) or len(r["url"])>600 for r in rows):
+    if not isinstance(rows,list) or len(rows)>MAX_ROLES or any(not isinstance(r,dict) or set(r) not in ({"title","employer","url"},{"title","employer","url","employer_url"}) or not public_label(r.get("title")) or not public_label(r.get("employer")) or not isinstance(r.get("url"),str) or len(r["url"])>600 or ("employer_url" in r and (not isinstance(r["employer_url"],str) or len(r["employer_url"])>600)) for r in rows):
         raise ValueError("exact_public_role_batch_required")
     # The operator has already checked employer ownership. This is only a live
     # read of exact public roles, not a grant to new source feeds or credentials.
     results=[]
     for row in rows:
-        try: safe_url(row["url"])
+        try:
+            safe_url(row["url"])
+            if "employer_url" in row:safe_url(row["employer_url"])
         except (StopScan,ValueError,TypeError): raise ValueError("unsafe_public_role_url") from None
-        if not public_role(row["url"]) or not resolve_ats_url(row["url"]):
+        if not public_role(row["url"]) or not (resolve_ats_url(row["url"]) or owner_page_links_role(row,reader)):
             results.append(dict(row,status="link_pending",reason="public_controller_review_required"))
         else:results.append(verify_role(row,reader))
     return {"schema":"public-vacancy-link-check.v1","candidates":results,"verified_eligibility":0,"register_writes":0,"applications":0}
