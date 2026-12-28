@@ -242,6 +242,12 @@ EXPLICIT_FEED_SOURCES = {
     **{f"https://weworkremotely.com/categories/remote-{cat}-jobs.rss": ("rss", "we-work-remotely")
        for cat in ("front-end-programming", "customer-support", "design", "programming")},
 }
+V6_WWR_EXTRA_FEEDS = {
+    f"https://weworkremotely.com/categories/remote-{cat}-programming-jobs.rss": ("rss", "we-work-remotely")
+    for cat in ("full-stack", "back-end")
+}
+V6_WWR_SCOPE = "bounded_discovery_v6_wwr"
+V6_FOURDAY_SCOPE = "keyword_query_v6_no_age_parameter"
 FEED_PAGE_KEYS = frozenset({"page", "paged", "offset", "per_page", "limit", "cursor", "start", "page_size"})
 
 
@@ -251,6 +257,8 @@ class FeedContractError(ValueError):
 
 def explicit_feed_task(task):
     spec = EXPLICIT_FEED_SOURCES.get(task.get("base_url"))
+    if task.get("scope") == V6_WWR_SCOPE:
+        spec = V6_WWR_EXTRA_FEEDS.get(task.get("base_url"))
     return bool(spec and task.get("kind") == spec[0]
                 and task.get("source_ids") == [spec[1]]
                 and task.get("params") == {})
@@ -1249,7 +1257,7 @@ def candidate(record,task):
             return None
     ext=record.get("_job") if isinstance(record.get("_job"),dict) else {}
     title=textval(record.get("jobTitle") or record.get("job_title") or record.get("position") or record.get("title") or record.get("text") or record.get("name"),240)
-    if not title or not (ROLE.search(title) or MATCH.search(title)):
+    if not title or (task.get("public_github_collection") is not True and not (ROLE.search(title) or MATCH.search(title))):
         return None
     # Read the full bounded imported description (including Lever lists),
     # rather than discarding it after the preliminary title/body filter.
@@ -1498,10 +1506,11 @@ def parse_page(task,url,raw,meta,state):
         data=json.loads(raw)
         params=task.get("params",{})
         page=state.get("page")
+        legacy = (task.get("scope")=="keyword_query" and set(params)=={"q","posted_after","limit"}
+                  and type(params["posted_after"]) is int and 1<=params["posted_after"]<=14)
+        no_age = (task.get("scope")==V6_FOURDAY_SCOPE and set(params)=={"q","limit"})
         if (task.get("source_ids") != [FOURDAY_SOURCE] or task.get("base_url") != FOURDAY_API
-                or task.get("scope") != "keyword_query" or set(params)!={"q","posted_after","limit"}
-                or params["q"] not in TERMS or type(params["posted_after"]) is not int
-                or not 1<=params["posted_after"]<=14 or params["limit"]!=25
+                or not (legacy or no_age) or params["q"] not in TERMS or params["limit"]!=25
                 or url != task_url(task,state) or not isinstance(data,dict)
                 or type(page) is not int or page<1
                 or type(data.get("page")) is not int or data["page"]!=page

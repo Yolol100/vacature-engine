@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class ManualOnlyWorkflowTests(unittest.TestCase):
     def test_offline_ci_only(self):
         workflows = ROOT / ".github" / "workflows"
-        self.assertEqual(["ingestion-tests.yml"],
+        self.assertEqual(["ingestion-tests.yml", "one-pass-vacancy-review.yml"],
                          sorted(p.name for p in workflows.glob("*.yml")))
         ci = (workflows / "ingestion-tests.yml").read_text(encoding="utf-8")
         self.assertIn("pull_request:", ci)
@@ -17,6 +17,10 @@ class ManualOnlyWorkflowTests(unittest.TestCase):
         self.assertIn("python -m scripts.run_offline_tests -s ingestion/tests", ci)
         self.assertNotIn("schedule:", ci)
         self.assertNotIn("apps-script-regression", ci)
+        public=(workflows/"one-pass-vacancy-review.yml").read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch:",public)
+        for value in ("schedule:","pull_request:","secrets.","contents: write"):
+            self.assertNotIn(value,public)
 
     def test_offline_guard_fails_even_when_attempt_exception_is_caught(self):
         # Trigger a synthetic audit event rather than performing real DNS.

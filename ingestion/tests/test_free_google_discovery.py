@@ -310,15 +310,19 @@ class FreeDiscoveryTests(unittest.TestCase):
             runner.close()
 
 
-    def test_only_offline_ci_remains(self):
+    def test_ci_and_manual_public_discovery_only(self):
         root = Path(__file__).resolve().parents[2]
         workflows = root / ".github/workflows"
-        self.assertEqual(["ingestion-tests.yml"], sorted(p.name for p in workflows.glob("*.yml")))
+        self.assertEqual(["ingestion-tests.yml","one-pass-vacancy-review.yml"], sorted(p.name for p in workflows.glob("*.yml")))
         ci = (workflows / "ingestion-tests.yml").read_text(encoding="utf-8")
         self.assertIn("pull_request:", ci)
         self.assertIn("contents: read", ci)
         self.assertNotIn("schedule:", ci)
         self.assertFalse((root / "automation").exists())
+        public=(workflows/"one-pass-vacancy-review.yml").read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch:",public)
+        for forbidden in ("schedule:","pull_request:","secrets.","contents: write"):
+            self.assertNotIn(forbidden,public)
 
     @patch("vacature_ingestion.adapters.serpapi_google._get_json")
     def test_repeating_query_terms_do_not_spend_extra_requests(self, get):
