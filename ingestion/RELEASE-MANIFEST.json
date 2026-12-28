@@ -5,7 +5,7 @@
   "python": ">=3.11",
   "runtime_dependencies": [
     "extruct==0.18.0",
-    "trafilatura==2.2.0"
+    "trafilatura==2.4.0"
   ],
   "job_observation_contract": "1.1",
   "vacature_engine_reference": {
