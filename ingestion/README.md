@@ -5,14 +5,7 @@ RSS and JobPosting data **only when explicitly requested**.
 
 ## Boundaries
 
-New searches use the [data-first plan](docs/PROVIDER-CHAIN.md) with live
-Config, a compact reviewed data-source catalog and optional current reviewed
-ATS bindings. Do not read Bronnen for the primary acquisition plan.
-Existing pure adapters and legacy technical receipt readers remain available
-for compatibility and explicitly authorized maintenance only. They are not a
-second normal search entrypoint. The specialist verifies exact official
-role facts and uses the original private history and candidate evidence.
-No Register writes, automatic application, background work or paid API.
+New searches use the single [current five-step route](../docs/GITHUB-PUBLIC-ROUTE.md), with Webactueel Workflow as controller and Muse as register and policy owner. Public ingestion supplies discovery evidence, not suitability decisions or private history. The [old data-first plan](docs/PROVIDER-CHAIN.md), pure adapters and legacy technical receipt readers remain available for compatibility and explicitly authorized maintenance only. They are not a second normal search entrypoint. No Register writes by public ingestion, automatic application, background work or paid API.
 
 ## Packages and tests
 
@@ -25,8 +18,6 @@ No Register writes, automatic application, background work or paid API.
 The deterministic scoring and eligibility engine lives separately in the
 repository root package `src/vacature_engine/`.
 
-## Retired routes
+## Historical and standby routes
 
-Working Nomads, RemoteJobs, old HTML catalog scanning, Google/SerpApi and
-SearXNG are not part of the new primary plan. Historical adapter fixtures
-and observations may be read offline; no live authorization follows.
+Use the reviewed sources and permitted search legs documented in the [current route](../docs/GITHUB-PUBLIC-ROUTE.md); historical adapter availability is not live authorization. Preserve historical fixtures, observations and standby VPS components for maintenance or rollback until the documented cutover conditions are proven.
