@@ -1,9 +1,8 @@
 # vacature-engine repository agent contract
 
 ## Scope
-- This repository provides deterministic vacancy normalization, filtering/ranking helpers and an isolated public-ingestion component for `vacature-search`.
-- The live Vacature Register and `vacature-search` remain authoritative for candidate evidence, source policy, application state and user-facing application content.
-- `webactueel-workflow` remains the cross-skill controller; this repository must not become a second scheduler or policy owner.
+- This repository provides deterministic vacancy normalization, filtering/ranking helpers and isolated public ingestion.
+- Muse owns vacancy policy and the live Vacature Register; `webactueel-workflow` remains the sole cross-skill controller. The register remains authoritative for candidate evidence and application history; this repository must not become a second scheduler or policy owner.
 - Never infer candidate experience, application status, work authorization or sensitive facts.
 
 ## Agent capability and impact policy
@@ -19,13 +18,7 @@ GitHub Trending and external repositories are discovery-only. Reuse patterns onl
 
 ## On-demand vacancy discovery
 
-For new explicitly requested searches, use the data-first planner documented
-in ingestion/docs/PROVIDER-CHAIN.md. The trusted controller supplies current
-policy, independently reviewed dynamic public ATS bindings, and real outcomes.
-The old Bronnen inventory is optional research context only after zero verified
-results; never use it as a primary fetch plan. Keep the Register authoritative
-for history, candidate evidence and policy. Never invent visits, bypass refusal,
-spend paid credits, create another worker, or schedule scans.
+For new explicitly requested searches, follow the single [current five-step route](docs/GITHUB-PUBLIC-ROUTE.md). Keep policy and private evidence in the trusted controller, not public collector artifacts. The old [data-first provider contract](ingestion/docs/PROVIDER-CHAIN.md) and Bronnen inventory are historical or authorized maintenance context, not a second live search plan. Never invent visits, bypass refusal, spend paid credits, create another worker, or schedule scans. Preserve the standby VPS route until the documented cutover conditions are proven.
 
 ## Validation
 Run the repository's existing deterministic, boundary, property/metamorphic and adversarial tests for every affected behavior. Preserve the separation between ingestion state, engine policy and caller-owned application workflows.
