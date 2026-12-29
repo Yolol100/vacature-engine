@@ -15,8 +15,10 @@ Cv, motivatie en sollicitatievoorbereiding zijn geen standaard zoekstappen; volg
 ## Grenzen
 
 - `vacature-engine` does not generate CV or motivation prose; it does not infer candidate experience.
-- Preserve the canonical Register, candidate evidence, feedback and application history; no private history leaves the authorized private review route or enters public GitHub artifacts.
-- GitHub Actions provides offline CI and the explicit on-request public workflow, never scheduled vacancy searches.
+- Before preparing a shortlist, always review prior vacancies/applications and
+   `Feedback` in the canonical Register as part of the necessary private register batch.
+- No personal application history leaves Google Sheets. Private evidence does not enter public GitHub artifacts; preserve candidate evidence and history.
+- GitHub Actions retains offline CI and the explicit on-request public workflow, never scheduled vacancy searches.
 - No automatic source promotion, new score model, second collector or fabricated verification.
 
 ## Historische en technische naslag
