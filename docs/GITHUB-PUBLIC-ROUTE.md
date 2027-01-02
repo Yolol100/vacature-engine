@@ -22,8 +22,9 @@ One operator, one run on request — complete this five-step checklist:
    access, add an API, scrape protected sites, perform automated mass extraction,
    incur costs or repeat collect. Current SearXNG availability is ONBEWEZEN.
 2. **Deduplicate.** Consult Muse's existing private register. Match on exact URL
-   (and company + normalized role title); consolidate duplicate observations
-   before review. No register data in the public collector artifact.
+   or stable ATS ID; company + normalized role title is a review hint, not
+   automatic identity. Consolidate confirmed duplicate observations before review.
+   No register data in the public collector artifact.
 3. **Assess fit privately.** The live engine-run alone applies the current
    canonical policy and the owner skill's step 4. At most one bridge chat per
    run; no chat per vacancy or manual assessment fallback. Werkchat Muse
@@ -35,8 +36,9 @@ One operator, one run on request — complete this five-step checklist:
    or same-host employer careers-page + role URL), with one targeted follow-up
    only for genuine ambiguity. Do not guess a URL or bypass a denial. A link
    pass alone is not GESCHIKT; checked, registered and shown URL must be identical.
-5. **Report and register.** Rank up to five verified suitable new roles by
-   evidenced fit, not guessed scores; if none, report zero. Update/read back
+5. **Report and register.** Show up to five verified suitable new roles; rank by
+   evidenced fit only when there are more than five suitable roles, not guessed
+   scores. If none, report zero. Update/read back
    the existing register only through Muse's authorized private route.
    Report actual completed steps (x/5), source and candidate counts,
    deduplicated and verified suitable counts, and pending reasons; no invented
