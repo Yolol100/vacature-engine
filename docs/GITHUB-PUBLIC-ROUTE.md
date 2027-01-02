@@ -12,27 +12,23 @@ no private history, no full page bodies and no register writes.
 
 One operator, one run on request — complete this five-step checklist:
 
-1. **Collect once.** In one requested batch, use the reviewed GitHub plan,
-   existing authorized SearXNG on the VPS if reachable through its approved
-   interface, and normal LinkedIn and Indeed searches in separate tabs of the
-   user's existing authorized signed-in Chrome/ChatGPT Browser session where
-   available. Use the approved role families. Current SearXNG availability is
-   ONBEWEZEN. Record unavailable legs; public search-index results are fallback
-   discovery only, never a means of bypassing site restrictions. Do not start
-   a second VPS collector, change access, add an API, scrape protected sites
-   or perform automated mass extraction, incur costs or repeat collect.
+1. **Collect once.** Follow the current owner-approved canonical policy in
+   `Config!B123` and the owner skill `vacature-search`. Use the reviewed
+   GitHub plan and authorized search-index legs in step 1a. Use LinkedIn and
+   Indeed in the authorized ChatGPT webbrowser in step 1b only if zero new
+   candidates remain after dedupe. Any returned roles pass through the same
+   dedupe, preselection, assessment and linkcheck. Record unavailable legs;
+   do not bypass provider restrictions, start a second VPS collector, change
+   access, add an API, scrape protected sites, perform automated mass extraction,
+   incur costs or repeat collect. Current SearXNG availability is ONBEWEZEN.
 2. **Deduplicate.** Consult Muse's existing private register. Match on exact URL
    (and company + normalized role title); consolidate duplicate observations
    before review. No register data in the public collector artifact.
-3. **Assess fit privately.** Use the best available genuine vacancy text via
-   the existing authorized ChatGPT Business route/manual review. Four questions:
-   material WordPress/WooCommerce/Elementor duties; fully remote from a
-   self-chosen location without explicit country-residence/physical-presence
-   requirements and within the approved employer region; a real vacancy with
-   a named party (agency allowed, no anonymous marketplace such as
-   Upwork/Fiverr); no explicit incompatible restriction. Contract, date,
-   salary and language are informational unless an explicit restriction
-   applies. Missing decisive evidence stays pending, not suitable.
+3. **Assess fit privately.** The live engine-run alone applies the current
+   canonical policy and the owner skill's step 4. At most one bridge chat per
+   run; no chat per vacancy or manual assessment fallback. Werkchat Muse
+   provides control and advice on the run report only. Missing decisive evidence
+   stays pending.
 4. **Verify one exact link.** Reuse same-run evidence where sufficient;
    otherwise check the actual current role and application route once through
    the authorized exact-link check (independently verified public ATS role URL
@@ -53,10 +49,11 @@ implement the external search legs, private register dedupe or fit decisions,
 private register writes or the controller checklist; those are private
 controller responsibilities, not new collector adapters.
 
-Before cutover: verify the actual workflow on GitHub, prove the private Business
-review consumes the public result, confirm exact URL equality and read back the
-register. Automatic backend assessment, the old VPS bridge and full cutover
-remain ONBEWEZEN. No parallel VPS collector or schedule; leave the VPS reserve
-on standby (do not start or remove it). Retire only the old vacancy collection
-runner/pins after successful cutover; preserve the bridge, register, skills,
-application history and unrelated services.
+Historical cutover notes: the #477 candidate described above did not prove
+automatic backend assessment or the old VPS bridge. This document is public
+collector documentation, not a live release pin, policy or run receipt. Follow
+the current canonical policy and owner skill; verify the active engine and
+receipt before an explicitly requested run. No parallel VPS collector or
+schedule; leave the VPS reserve on standby (do not start or remove it).
+Preserve the existing bridge, register, skills, application history and
+unrelated services.
